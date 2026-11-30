@@ -14,7 +14,9 @@ export const CONFIG_BASE = {
   mult_lista: 3,
   redondeo: 100,
   transfer_off: 30,                         // descuento extra pagando por transferencia, en %
-  impuestos_pct: 6.2, publicidad_pct: 0, tn_pct: 0, envio_pct: 0,
+  // Impuestos que NO vienen ya descontados en la comisión de Pago Nube: IIBB 5 % + créditos y débitos 1,2 % = 6,2 %, menos
+  // ~0,5 % de retenciones de IIBB (IIBB y SIRTAC) que Pago Nube ya descuenta de cada venta y por eso están en su comisión real.
+  impuestos_pct: 5.7, publicidad_pct: 0, tn_pct: 0, envio_pct: 0,
   medios: null,                             // claves de las formas de pago que se tienen en cuenta (null = todas)
 };
 

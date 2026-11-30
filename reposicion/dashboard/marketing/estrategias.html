@@ -74,11 +74,11 @@ function pintarEditor() {
       <p class="small" style="margin:12px 0 4px;font-weight:600">La ganancia tiene que cumplirse en:</p>
       <div class="mk-medios">${base.medios.map((m) => `<label><input type="checkbox" data-medio="${esc(claveMedio(m))}" ${elegido(m) ? 'checked' : ''}> <span><b>${esc(nombreMedio(m))}</b><small>Pago Nube ${pct(m.pct, 1)} · ${total ? pct(m.monto / total * 100, 0) : '—'} de lo cobrado</small></span></label>`).join('')
         || '<p class="muted small">No hay comisiones de Pago Nube cargadas (se importan en el Cashflow del Panel de control).</p>'}</div>
-      <p class="muted small" style="margin:8px 0 0">La comisión de Pago Nube es la real de los últimos 90 días.</p></div>
+      <p class="muted small" style="margin:8px 0 0">La comisión de Pago Nube es la real de los últimos 90 días: incluye el costo de procesamiento con IVA y las retenciones. No se contemplan cupones.</p></div>
     <div class="card"><h2>4. Qué más se resta de cada venta</h2>
-      <div class="mk-par">${campo('impuestos_pct', 'Impuestos', { ayuda: 'IIBB 5 % + créditos y débitos 1,2 %.' })}
+      <div class="mk-par">${campo('impuestos_pct', 'Impuestos', { ayuda: 'IIBB 5 % + créditos y débitos 1,2 %, menos 0,5 % de IIBB que Pago Nube ya te retiene en cada venta.' })}
         ${campo('publicidad_pct', 'Publicidad', { ayuda: base.publicidad == null ? '' : `Últimos 30 días: ${pct(base.publicidad, 1)} de las ventas.` })}
-        ${campo('tn_pct', 'Comisión de Tienda Nube', { ayuda: Number(c.tn_pct) ? '' : '<b style="color:#9A3A06">Sin cargar: poné la de tu plan.</b>' })}
+        ${campo('tn_pct', 'Comisión de Tienda Nube', { ayuda: 'Cobrando con Pago Nube es 0 % (plan Evolución). Con GOcuotas o pagos personalizados, 0,5 %.' })}
         ${campo('envio_pct', 'Envío gratis (opcional)', { ayuda: 'En 0 no se resta.' })}</div></div>
     <div class="row wrapRow" style="gap:8px;margin-top:4px"><button class="btn primary" id="guardar">Guardar estrategia</button><button class="btn" id="guardarElegir">Guardar y elegir productos</button>
       ${ed.id ? '<button class="btn" id="borrar" style="margin-left:auto">Borrar</button>' : ''}<span class="err small" id="msg" role="alert"></span></div>
