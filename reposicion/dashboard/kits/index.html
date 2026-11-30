@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kits Mercado Libre · Pret a Home</title>
+  <link rel="icon" href="../proveedores/icon-192.png">
+  <meta name="theme-color" content="#F5F4F0">
+  <link rel="stylesheet" href="../proveedores/estilo.css?v=12">
+  <style>
+    .btn[hidden], .kt-aviso[hidden] { display: none; }
+    .kt-filtros { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 16px; align-items: center; }
+    .kt-filtros > select, .kt-filtros > input { width: auto; max-width: 100%; }
+    .kt-grilla { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); }
+    .kt { display: flex; flex-direction: column; gap: 12px; margin: 0; }
+    .kt h3 { margin: 0; font-size: 15px; line-height: 1.3; }
+    .kt-prod { display: flex; gap: 10px; align-items: flex-start; }
+    .kt-prod img { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); background: #fff; flex: none; }
+    .kt-prod .t { font-size: 13px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .kt-precio { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; border-top: 1px solid var(--line-soft); padding-top: 10px; }
+    .kt-precio b { font-size: 22px; letter-spacing: -0.02em; }
+    .kt-precio s { color: var(--muted); }
+    .kt-cuentas { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; font-size: 13px; }
+    .kt-cuentas dt { color: var(--muted); } .kt-cuentas dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+    .kt-pie { display: flex; gap: 8px; flex-wrap: wrap; margin-top: auto; }
+    .kt-aviso { background: var(--warn-bg); color: var(--warn); border-radius: 8px; padding: 10px 12px; font-size: 13px; overflow-wrap: anywhere; }
+    .kt-aviso.malo { background: var(--bad-bg); color: var(--bad); }
+    dialog.kt-dlg { width: min(620px, calc(100vw - 24px)); max-height: calc(100vh - 24px); border: 0; border-radius: 14px; padding: 0; color: var(--ink); }
+    dialog.kt-dlg::backdrop { background: rgba(0,0,0,.45); }
+    .kt-dlg .cuerpo { padding: 20px; display: flex; flex-direction: column; gap: 12px; }
+    .kt-dlg label { margin: 0 0 4px; }
+    .kt-vista { max-width: 180px; max-height: 180px; border-radius: 8px; border: 1px solid var(--line); }
+    .kt-elegir, .kt-incluir { display: inline-flex; gap: 8px; align-items: center; margin: 0; cursor: pointer; }
+    .kt-elegir input, .kt-incluir input { width: 20px; height: 20px; }
+    .kt.elegida { border: 2px solid var(--brand); padding: 17px 19px; }
+    .kt-tanda { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 16px; padding: 12px 16px; background: var(--card); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: 0 -4px 16px rgba(0,0,0,.08); }
+    .kt-tanda[hidden] { display: none; }
+    .kt-fila { border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+    .kt-fila.fuera { background: var(--line-soft); }
+    .kt-fila h3 { margin: 0; font-size: 14px; }
+    .kt-tanda-pie { position: sticky; bottom: 0; background: var(--card); padding: 12px 0 4px; display: flex; flex-direction: column; gap: 10px; }
+    .kt-tanda-pie [hidden] { display: none; }
+    @media (max-width: 520px) { .kt-grilla { grid-template-columns: minmax(0, 1fr); } }
+  </style>
+</head>
+<body>
+<div class="wrap" id="app"><p class="muted"><span class="spin"></span> Cargando kits…</p></div>
+<dialog class="kt-dlg" id="dlg" aria-labelledby="dlgTit"></dialog>
+<script type="module">
+import { sb, $, $$, esc, qs, guard, salir, peso0, fechaHora, leerTodo, SUPABASE_URL, SUPABASE_ANON_KEY } from '../proveedores/app.js';
+import { MAX_TANDA, ventanaTanda } from './tanda.js';
+const perfil = await guard(['admin', 'dueno']);
+
+// Mismas claves que REGLAS en reposicion/kits_ml_core.py (un test controla que no falte ninguna).
+const FAMILIAS = {
+  Cama: { sabanas_cover: 'Sábanas + Cover', cover_cortina: 'Cover + Cortinas', sabanas_cover_cortina: 'Sábanas + Cover + Cortinas' },
+  Sillón: { sillon_manta: 'Funda de sillón + Manta' },
+  Baño: { bano_cortina_alfombra: 'Cortina de baño + Alfombra', bano_completo: 'Cortina de baño + Alfombra + Toallas' },
+  Mesa: { mesa_mantel: 'Mantel + Individuales o servilletas' },
+  Bazar: { bazar_cubiertos: 'Cubiertos + Cuchillos', bazar_mate: 'Termo + Mate', bazar_jarra: 'Jarra + Vasos', bazar_cocina: 'Olla + Sartén', bazar_cafe: 'Cafetera + Tazas' },
+};
+const REGLAS = Object.assign({}, ...Object.values(FAMILIAS));
+const familiaDe = (regla) => Object.keys(FAMILIAS).find((n) => regla in FAMILIAS[n]);
+const VISTAS = { propuesta: 'Propuestas', publicada: 'Publicados', descartada: 'Descartados' };
+const POR_PAGINA = 24;
+// Cada vista del menú es esta misma página con ?vista=…
+const vista = Object.hasOwn(VISTAS, qs('vista') || '') ? qs('vista') : 'propuesta';
+
+// Menú propio de la plataforma. Misma sesión y mismo estilo que el resto.
+function menu() {
+  const el = document.createElement('nav');
+  el.className = 'side';
+  el.setAttribute('aria-label', 'Kits Mercado Libre');
+  el.innerHTML = '<div class="marca"><img src="../assets/logo-white.png" alt="Pret a Home" onerror="this.remove()"><div class="titulo">Kits Mercado Libre</div></div>' +
+    '<div class="links"><a href="../inicio.html">← Inicio</a>' +
+    Object.keys(VISTAS).map((k) => `<a href="index.html${k === 'propuesta' ? '' : '?vista=' + k}" data-menu="${k}" class="${k === vista ? 'on' : ''}"${k === vista ? ' aria-current="page"' : ''}>${VISTAS[k]}</a>`).join('') +
+    `<span class="sp"></span></div><div class="usuario"><span>${esc(perfil.nombre)}</span><a href="#" id="salir">Salir</a></div>`;
+  document.body.classList.add('panel');
+  document.body.prepend(el);
+  $('.links', el).scrollLeft = Math.max(0, $('a.on', el).offsetLeft - 24); // en el celular el menú se desliza
+  $('#salir').onclick = (e) => { e.preventDefault(); salir(); };
+}
+menu();
+
+const f = { vista, full: '', familia: '', regla: '', talle: '', q: '', conviene: false, cuantos: POR_PAGINA };
+let kits = [];
+const elegidos = new Set(); // ids marcados para publicar en tanda
+
+try {
+  kits = await leerTodo('kits_ml', '*', ['id']);
+} catch (e) {
+  $('#app').innerHTML = `<h1>Kits Mercado Libre</h1><p class="err">No pude cargar los kits: ${esc(e.message)}</p>`;
+  throw e;
+}
+
+// ---- cuentas ----
+const cuentas = (k, precio = k.precio_publicado ?? k.precio_kit) => {
+  const e = k.estimacion || {};
+  const teQueda = e.kit ? e.kit.neto : null;
+  return { ...e, teQueda, ganancia: teQueda != null && e.costo != null ? teQueda - e.costo : null,
+    gananciaSueltos: e.sueltos_neto != null && e.costo != null ? e.sueltos_neto - e.costo : null, precio };
+};
+const plata = (n) => (n == null ? '—' : peso0(n));
+const stockDe = (c) => [c.stock_full ? `Full ${c.stock_full}` : '', c.stock_deposito ? `Depósito ${c.stock_deposito}` : ''].filter(Boolean).join(' · ') || 'Sin stock';
+const ofertaFuerte = (c) => c.precio_base && c.precio < c.precio_base * 0.7;
+const desactualizado = (k) => k.estado === 'publicada' && k.precio_publicado && Math.abs(k.precio_publicado - Math.floor(k.suma_hoy * 0.9)) > k.suma_hoy * 0.03;
+
+function producto(c) {
+  return `<div class="kt-prod">${c.foto ? `<img src="${esc(c.foto)}" alt="" loading="lazy">` : '<img alt="">'}<div class="grow">
+    <div class="t">${esc(c.titulo)}</div>
+    <div class="small muted">${esc(c.sku || c.up)} · <span class="num">${plata(c.precio)}</span> · ${stockDe(c)}</div>
+    ${ofertaFuerte(c) ? `<span class="chip warn" title="La publicación está a ${plata(c.precio_base)}: hoy tiene una oferta que puede durar poco y el precio del kit sale de ahí">Hoy en oferta fuerte</span>` : ''}</div></div>`;
+}
+
+function tarjeta(k) {
+  const c = cuentas(k), pub = k.estado === 'publicada';
+  const suma = pub ? k.suma_hoy : k.componentes.reduce((s, x) => s + Number(x.precio), 0);
+  const marcado = elegidos.has(k.id);
+  return `<article class="card kt ${marcado ? 'elegida' : ''}" data-id="${k.id}">
+    ${k.estado === 'propuesta' ? `<label class="kt-elegir"><input type="checkbox" data-elegir ${marcado ? 'checked' : ''} ${!marcado && elegidos.size >= MAX_TANDA ? 'disabled' : ''}> Elegir para publicar en tanda</label>` : ''}
+    <div class="row wrapRow" style="gap:6px">${k.componentes.every((x) => x.stock_full > 0) ? '<span class="chip ok">100% Full</span>' : '<span class="chip">Usa depósito</span>'}
+      <span class="chip info">${esc(REGLAS[k.regla] || k.regla)}</span>${k.talle ? `<span class="chip">${esc(k.talle)}</span>` : ''}
+      ${c.ganancia != null && c.ganancia < 0 ? '<span class="chip bad">Pierde plata</span>' : ''}</div>
+    <h3>${esc(k.titulo_publicado || k.titulo)}</h3>
+    ${k.componentes.map(producto).join('')}
+    <div class="kt-precio"><b class="num">${plata(c.precio)}</b><s class="num" title="Suma de lo que se paga hoy por separado">${plata(suma)}</s></div>
+    ${pub ? '' : `<dl class="kt-cuentas">
+      <dt>Te queda del kit (aprox.)</dt><dd>${plata(c.teQueda)}</dd>
+      <dt>Costo de los productos</dt><dd>${plata(c.costo)}</dd>
+      <dt>Ganancia del kit (antes de impuestos)</dt><dd class="${c.ganancia < 0 ? 'bad-t' : ''}">${plata(c.ganancia)}</dd>
+      <dt>Ganancia si se venden sueltos</dt><dd>${plata(c.gananciaSueltos)}</dd></dl>`}
+    ${desactualizado(k) ? `<div class="kt-aviso">Los productos cambiaron de precio: hoy el 10% menos sería ${plata(Math.floor(k.suma_hoy * 0.9))}. Cambialo en Mercado Libre.</div>` : ''}
+    ${k.aviso ? `<div class="kt-aviso ${k.estado === 'publicando' ? 'malo' : ''}">${esc(k.aviso)}</div>` : ''}
+    ${k.publicado_at ? `<div class="small muted">Publicado ${fechaHora(k.publicado_at)} por ${esc(k.publicado_por || '')}${k.foto_propia ? ' · con tu imagen' : ''}</div>` : ''}
+    <div class="kt-pie">${
+      k.estado === 'propuesta' ? '<button type="button" class="btn primary sm" data-a="revisar">Revisar y publicar</button><button type="button" class="btn sm" data-a="descartar">Descartar</button>'
+      : k.estado === 'publicando' ? '<button type="button" class="btn sm" data-a="liberar">Ya revisé ML: no se creó</button>'
+      : k.estado === 'descartada' ? '<button type="button" class="btn sm" data-a="restaurar">Volver a proponer</button>'
+      : `${k.permalink ? `<a class="btn sm" href="${esc(k.permalink)}" target="_blank" rel="noopener">Ver en Mercado Libre ↗</a>` : ''}${k.ml_item_id ? `<label class="btn sm" style="margin:0">Cambiar imagen<input type="file" accept="image/jpeg,image/png" data-foto hidden></label><span class="small muted">${esc(k.ml_item_id)}</span>` : ''}`
+    }</div></article>`;
+}
+
+function filtrados() {
+  const q = f.q.trim().toLowerCase();
+  return kits.filter((k) => (k.estado === f.vista || (f.vista === 'publicada' && k.estado === 'publicando'))
+    && (!f.full || String(k.componentes.every((x) => x.stock_full > 0)) === f.full)
+    && (!f.familia || familiaDe(k.regla) === f.familia) && (!f.regla || k.regla === f.regla) && (!f.talle || k.talle === f.talle)
+    && (!f.conviene || (cuentas(k).ganancia ?? 0) >= 0)
+    && (!q || [k.titulo, k.titulo_publicado, ...k.componentes.flatMap((c) => [c.sku, c.titulo])].join(' ').toLowerCase().includes(q)))
+    .sort((a, b) => (f.vista === 'publicada' ? String(b.publicado_at).localeCompare(String(a.publicado_at)) : b.puntaje - a.puntaje));
+}
+
+// La tanda se habilita cuando ya salió bien un kit publicado solo: hasta ahí no se sabe si ML acepta el formato.
+const probado = () => kits.some((k) => k.estado === 'publicada' && k.ml_item_id);
+function barraTanda() {
+  $('#tanda').hidden = f.vista !== 'propuesta' || !kits.length;
+  const n = elegidos.size;
+  $('#nElegidos').textContent = !probado() ? 'La tanda se habilita después de publicar el primer kit solo.'
+    : `${n} ${n === 1 ? 'elegido' : 'elegidos'} (hasta ${MAX_TANDA})`;
+  $('#limpiar').disabled = !n;
+  $('#publicarTanda').disabled = !n || !probado();
+}
+
+function pintar() {
+  for (const id of elegidos) if (!kits.some((k) => k.id === id && k.estado === 'propuesta')) elegidos.delete(id);
+  const v = filtrados();
+  $$('[data-menu]').forEach((a) => {
+    const n = kits.filter((k) => k.estado === a.dataset.menu || (a.dataset.menu === 'publicada' && k.estado === 'publicando')).length;
+    a.textContent = `${VISTAS[a.dataset.menu]} (${n})`;
+  });
+  $('#cuenta').textContent = `${v.length} ${v.length === 1 ? 'kit' : 'kits'}`;
+  $('#grilla').innerHTML = v.slice(0, f.cuantos).map(tarjeta).join('')
+    || `<p class="muted">${kits.length ? 'No hay kits con ese filtro.' : 'Todavía no hay propuestas: se arman una vez por día.'}</p>`;
+  $('#mas').hidden = v.length <= f.cuantos;
+  barraTanda();
+}
+
+// ---- llamadas a la función ----
+async function api(datos, foto) {
+  const { data } = await sb.auth.getSession();
+  const headers = { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${data.session?.access_token}` };
+  let body;
+  if (foto) { body = new FormData(); body.append('datos', JSON.stringify(datos)); body.append('foto', foto); }
+  else { body = JSON.stringify(datos); headers['Content-Type'] = 'application/json'; }
+  let r;
+  try { r = await fetch(`${SUPABASE_URL}/functions/v1/kits-api`, { method: 'POST', headers, body }); } catch {
+    throw Object.assign(new Error('Se cortó la conexión. Si estabas publicando, revisá en Mercado Libre antes de reintentar.'), { frenar: true });
+  }
+  const j = await r.json().catch(() => null);
+  if (!r.ok || !j) {
+    const e = new Error(r.status === 404 ? 'La función que publica kits todavía no está publicada.' : j?.error || j?.message || `Error ${r.status}`);
+    e.frenar = j?.frenar !== false; // en una tanda, solo se sigue si la función dice que el problema es de ese kit
+    throw e;
+  }
+  return j;
+}
+const reemplazar = (k) => { if (k) kits = kits.map((x) => (x.id === k.id ? k : x)); };
+async function releer(id) {
+  const { data } = await sb.from('kits_ml').select('*').eq('id', id).maybeSingle();
+  reemplazar(data);
+}
+
+// ---- revisar y publicar ----
+const dlg = $('#dlg');
+let publicando = false;
+// Mientras se publica, la ventana no se cierra (Escape) y el navegador avisa antes de salir de la página.
+dlg.addEventListener('cancel', (e) => { if (publicando) e.preventDefault(); });
+dlg.addEventListener('close', () => { if (publicando) dlg.showModal(); });
+window.addEventListener('beforeunload', (e) => { if (publicando) e.preventDefault(); });
+
+async function revisar(k) {
+  dlg.innerHTML = '<div class="cuerpo"><h2 id="dlgTit" style="margin:0">Revisar kit</h2><p class="muted"><span class="spin"></span> Leyendo precios de hoy en Mercado Libre…</p><button type="button" class="btn sm" data-cerrar>Cerrar</button></div>';
+  dlg.showModal();
+  const caja = dlg.firstElementChild; // si se cierra y se abre otra ventana, esta respuesta ya no se usa
+  $('[data-cerrar]', dlg).onclick = () => dlg.close();
+  let r;
+  try { r = await api({ accion: 'revisar', id: k.id }); } catch (e) {
+    $('p', caja).outerHTML = `<div class="kt-aviso malo">${esc(e.message)}</div>`;
+    return;
+  }
+  if (!dlg.open || !caja.isConnected) return;
+  const cambio = Math.abs(r.precio_kit - k.precio_kit) > 1;
+  dlg.innerHTML = `<form class="cuerpo" id="form">
+    <h2 id="dlgTit" style="margin:0">Revisar y publicar</h2>
+    ${r.componentes.map(producto).join('')}
+    ${r.problemas.length ? `<div class="kt-aviso malo">${r.problemas.map(esc).join('<br>')}</div>` : ''}
+    ${cambio ? `<div class="kt-aviso">Los precios cambiaron desde la propuesta (era ${plata(k.precio_kit)}). Las cuentas de la tarjeta son del precio anterior.</div>` : ''}
+    <div><label for="tit">Nombre en Mercado Libre</label><input id="tit" maxlength="60" required value="${esc(k.titulo)}"><div class="small muted" id="largo"></div></div>
+    <div><label for="precio">Precio del kit</label><input id="precio" type="number" min="1" max="${Math.floor(r.suma_hoy)}" step="1" required value="${r.precio_kit}">
+      <div class="small muted" id="desc"></div></div>
+    <div><label for="foto">Imagen del kit (opcional, JPG o PNG, ideal 1200 × 1200)</label><input id="foto" type="file" accept="image/jpeg,image/png"><img class="kt-vista" id="vista" alt="Vista previa de la imagen" hidden></div>
+    <div class="kt-aviso malo" id="err" hidden></div>
+    <p class="small muted" style="margin:0">Se crea una publicación nueva en la cuenta de Pret a Home. Los productos de un kit no se pueden cambiar después.</p>
+    <div class="row wrapRow" style="justify-content:flex-end"><button type="button" class="btn" data-cerrar>Cancelar</button>
+    <button type="submit" class="btn primary" id="ok" ${r.problemas.length ? 'disabled' : ''}>Publicar en Mercado Libre</button></div></form>`;
+  const cartel = () => {
+    $('#largo').textContent = `${$('#tit').value.length} de 60 letras`;
+    const p = Number($('#precio').value);
+    $('#desc').textContent = p > 0 ? `${Math.round((1 - p / r.suma_hoy) * 1000) / 10}% menos que ${plata(r.suma_hoy)} por separado` : '';
+  };
+  $('#tit').oninput = cartel; $('#precio').oninput = cartel; cartel();
+  $('#foto').onchange = () => {
+    const a = $('#foto').files[0], img = $('#vista');
+    img.hidden = !a; if (a) img.src = URL.createObjectURL(a);
+  };
+  $('[data-cerrar]', dlg).onclick = () => dlg.close();
+  $('#form').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const err = $('#err'), foto = $('#foto').files[0];
+    if (foto && foto.size > 10 * 1024 * 1024) { err.hidden = false; err.textContent = 'La imagen tiene que pesar menos de 10 MB.'; return; }
+    publicando = true; err.hidden = true;
+    $$('#form button, #form input').forEach((x) => (x.disabled = true));
+    $('#ok').textContent = 'Publicando…';
+    try {
+      const j = await api({ accion: 'publicar', id: k.id, titulo: $('#tit').value, precio: Number($('#precio').value), suma_revisada: r.suma_hoy }, foto);
+      reemplazar(j.kit);
+      dlg.innerHTML = `<div class="cuerpo"><h2 id="dlgTit" style="margin:0">Kit publicado</h2>${j.avisos.map((a) => `<div class="kt-aviso">${esc(a)}</div>`).join('')}
+        ${j.kit.permalink ? `<a class="btn primary" href="${esc(j.kit.permalink)}" target="_blank" rel="noopener">Ver en Mercado Libre ↗</a>` : ''}<button type="button" class="btn" data-cerrar>Cerrar</button></div>`;
+      $('[data-cerrar]', dlg).onclick = () => dlg.close();
+    } catch (e) {
+      await releer(k.id);
+      err.hidden = false; err.textContent = e.message;
+      $$('#form button, #form input').forEach((x) => (x.disabled = false));
+      $('#ok').textContent = 'Publicar en Mercado Libre';
+    }
+    publicando = false;
+    pintar();
+  };
+}
+
+function tanda() {
+  const lista = [...elegidos].map((id) => kits.find((k) => k.id === id)).filter(Boolean);
+  if (!lista.length || !probado()) return;
+  ventanaTanda({
+    dlg, kits: lista, api, producto, plata, releer,
+    ganancia: (k) => cuentas(k).ganancia,
+    publicado: (k) => { reemplazar(k); elegidos.delete(k.id); },
+    ocupado: (si) => { publicando = si; },
+    alTerminar: pintar,
+  });
+}
+
+// ---- armado de la pantalla ----
+const ultima = kits.reduce((m, k) => (k.visto_at > m ? k.visto_at : m), '');
+const talles = [...new Set(kits.map((k) => k.talle).filter(Boolean))].sort();
+$('#app').innerHTML = `<div class="cabecera"><div><h1>${VISTAS[vista]}</h1><p>Pret a Home · 10% menos que comprando por separado${ultima ? ` · propuestas actualizadas ${fechaHora(ultima)}` : ''}</p></div></div>
+  <div class="kt-filtros" style="margin-top:16px">
+    <select id="fFull" aria-label="Stock"><option value="">Full y depósito</option><option value="true">Solo 100% Full</option><option value="false">Con depósito</option></select>
+    <select id="fFamilia" aria-label="Familia"><option value="">Todas las familias</option>${Object.keys(FAMILIAS).map((n) => `<option>${n}</option>`).join('')}</select>
+    <select id="fRegla" aria-label="Combinación"></select>
+    <select id="fTalle" aria-label="Talle"><option value="">Todos los talles</option>${talles.map((t) => `<option>${esc(t)}</option>`).join('')}</select>
+    <input id="fQ" placeholder="Buscar producto o SKU…" aria-label="Buscar">
+    <label style="display:inline-flex;gap:6px;align-items:center;margin:0;font-weight:400"><input type="checkbox" id="fConviene"> Ocultar los que pierden plata</label>
+    <span class="muted small" id="cuenta"></span></div>
+  <div class="kt-grilla" id="grilla"></div>
+  <div style="margin-top:16px"><button type="button" class="btn" id="mas">Ver más</button></div>
+  <div class="kt-tanda" id="tanda"><span class="grow small" id="nElegidos" role="status"></span>
+    <button type="button" class="btn sm" id="elegirVisibles">Elegir los primeros ${MAX_TANDA} de este filtro</button>
+    <button type="button" class="btn sm" id="limpiar">Quitar selección</button>
+    <button type="button" class="btn primary" id="publicarTanda">Publicar en tanda</button></div>`;
+
+// Las combinaciones que se ofrecen son las de la familia elegida.
+const opcionesRegla = () => {
+  $('#fRegla').innerHTML = '<option value="">Todas las combinaciones</option>' + Object.entries(FAMILIAS).filter(([n]) => !f.familia || n === f.familia)
+    .map(([n, reglas]) => `<optgroup label="${n}">${Object.entries(reglas).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</optgroup>`).join('');
+  $('#fRegla').value = f.regla;
+};
+opcionesRegla();
+$('#fFamilia').onchange = (e) => {
+  f.familia = e.target.value; f.regla = ''; f.cuantos = POR_PAGINA;
+  if (f.familia && f.familia !== 'Cama') { f.talle = ''; $('#fTalle').value = ''; }
+  $('#fTalle').disabled = !!f.familia && f.familia !== 'Cama';
+  opcionesRegla(); pintar();
+};
+for (const [id, k] of [['fFull', 'full'], ['fRegla', 'regla'], ['fTalle', 'talle'], ['fQ', 'q']]) {
+  $('#' + id).oninput = (e) => { f[k] = e.target.value; f.cuantos = POR_PAGINA; pintar(); };
+}
+$('#fConviene').onchange = (e) => { f.conviene = e.target.checked; pintar(); };
+$('#mas').onclick = () => { f.cuantos += POR_PAGINA; pintar(); };
+$('#elegirVisibles').onclick = () => { elegidos.clear(); filtrados().slice(0, MAX_TANDA).forEach((k) => elegidos.add(k.id)); pintar(); };
+$('#limpiar').onclick = () => { elegidos.clear(); pintar(); };
+$('#publicarTanda').onclick = tanda;
+
+$('#grilla').onclick = async (e) => {
+  const b = e.target.closest('[data-a]');
+  if (!b) return;
+  const k = kits.find((x) => x.id === Number(b.closest('[data-id]').dataset.id)), a = b.dataset.a;
+  if (a === 'revisar') return revisar(k);
+  if (a === 'liberar' && !confirm('¿Confirmás que buscaste el kit en tus publicaciones de Mercado Libre y no está? Si está y lo publicás de nuevo, puede quedar duplicado.')) return;
+  b.disabled = true;
+  try { reemplazar((await api({ accion: a, id: k.id })).kit); pintar(); } catch (err) { b.disabled = false; alert(err.message); }
+};
+$('#grilla').onchange = async (e) => {
+  const marca = e.target.closest('[data-elegir]');
+  if (marca) {
+    const id = Number(marca.closest('[data-id]').dataset.id);
+    if (marca.checked) elegidos.add(id); else elegidos.delete(id);
+    pintar();
+    $(`[data-id="${id}"] [data-elegir]`)?.focus({ preventScroll: true });
+    return;
+  }
+  const input = e.target.closest('[data-foto]'), archivo = input?.files[0];
+  if (!archivo) return;
+  const k = kits.find((x) => x.id === Number(input.closest('[data-id]').dataset.id));
+  if (!confirm(`¿Poner "${archivo.name}" como primera imagen de la publicación ${k.ml_item_id}?`)) { input.value = ''; return; }
+  input.parentElement.firstChild.textContent = 'Subiendo…'; input.disabled = true;
+  try { reemplazar((await api({ accion: 'foto', id: k.id }, archivo)).kit); } catch (err) { alert(err.message); await releer(k.id); }
+  pintar();
+};
+pintar();
+</script>
+</body>
+</html>

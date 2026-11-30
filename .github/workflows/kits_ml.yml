@@ -1,0 +1,27 @@
+name: Kits de Mercado Libre — propuestas
+
+# Arma las propuestas de kits de Pret a Home (tabla kits_ml) que muestra la plataforma Kits Mercado Libre. Solo LEE Mercado Libre:
+# publicar un kit lo hace una persona desde esa pantalla. GitHub suele arrancar los crons con horas de retraso.
+on:
+  schedule:
+    - cron: "40 10 * * *"  # 07:40 AR
+  workflow_dispatch: {}
+
+concurrency:
+  group: kits-ml
+  cancel-in-progress: false
+
+jobs:
+  kits:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r reposicion/requirements.txt
+      - run: python3 -m reposicion.kits_ml_sync --aplicar
+        env:
+          CONFIG_JSON: ${{ secrets.CONFIG_JSON }}
+          ML_PRET_CLIENT_SECRET: ${{ secrets.ML_PRET_CLIENT_SECRET }}

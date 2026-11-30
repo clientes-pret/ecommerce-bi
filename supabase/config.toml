@@ -57,3 +57,7 @@ verify_jwt = false
 # Cambio de precios en Tienda Nube desde Marketing: la función valida ella la sesión y el rol (ver index.ts).
 [functions.marketing-api]
 verify_jwt = false
+
+# Publicación de kits desde la plataforma Kits Mercado Libre: la función valida ella la sesión y el rol (ver index.ts).
+[functions.kits-api]
+verify_jwt = false
