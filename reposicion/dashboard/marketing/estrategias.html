@@ -7,14 +7,15 @@
   <link rel="icon" href="../proveedores/icon-192.png">
   <meta name="theme-color" content="#F5F4F0">
   <link rel="stylesheet" href="../proveedores/estilo.css?v=12">
-  <link rel="stylesheet" href="marketing.css?v=4">
+  <link rel="stylesheet" href="marketing.css?v=5">
 </head>
 <body>
 <div class="wrap" id="app"></div>
 <script type="module">
 // Estrategias de precio: se define entre qué ganancia y qué ganancia sobre el costo se quiere vender, y de ahí salen el precio
 // promocional y el de lista (las cuentas están en precios-calc.js). Acá se crean y se prueban; en precios.html se eligen los productos.
-import { sb, $, $$, esc, guard, navMarketing } from '../proveedores/app.js';
+import { sb, $, $$, esc, guard, navMarketing, fechaHora } from '../proveedores/app.js';
+import { abrirDeshacer } from './aplicar.js';
 import { n0, pct, peso, sinDatos, SEM, hace } from './mkt-lib.js';
 import { CONFIG_BASE, calcularVariante, claveMedio, nombreMedio, detalle, problema, PUNTO_SEMAFORO } from './precios-calc.js';
 import { DECIDE, cargarBase, cargarAsignaciones, resumenConfig, fraseP } from './estrategias-lib.js';
@@ -33,18 +34,32 @@ const totalMonto = () => base.medios.reduce((a, m) => a + m.monto, 0);
 const nueva = () => ({ id: null, nombre: '', config: { ...CONFIG_BASE, publicidad_pct: base.publicidad ?? 0 } });
 const numero = (v) => { const n = Number(String(v).replace(',', '.')); return Number.isFinite(n) ? n : 0; };
 
+// Lo que se cambió en la tienda desde acá, con la opción de volver atrás.
+async function pintarHistorial() {
+  const { data, error } = await sb.rpc('mkt_precio_lotes');
+  const caja = $('#historial');
+  if (!caja || error || !data?.length) return;
+  const titulo = (l) => `${fechaHora(l.creado_at)} · ${l.usuario_nombre || '—'} aplicó «${l.estrategia_nombre || '—'}» a ${n0(l.productos)} ${Number(l.productos) === 1 ? 'producto' : 'productos'}`;
+  caja.innerHTML = `<div class="card"><h2 style="margin:0 0 4px">Últimos cambios en la tienda</h2><ul class="mk-lista">${data.map((l) => `<li><div class="row between wrapRow" style="gap:8px"><div><div class="t">${esc(titulo(l))}</div>
+    <div class="muted small">${n0(l.aplicados)} precios aplicados${Number(l.deshechos) ? ` · ${n0(l.deshechos)} deshechos` : ''}${Number(l.con_error) ? ` · ${n0(l.con_error)} con error` : ''}${Number(l.sin_deshacer) ? ` · ${n0(l.sin_deshacer)} no se pudieron deshacer` : ''}</div></div>
+    ${Number(l.aplicados) ? `<button type="button" class="btn sm" data-lote="${l.lote}">Deshacer</button>` : ''}</div></li>`).join('')}</ul></div>`;
+  $$('[data-lote]', caja).forEach((b) => { b.onclick = () => abrirDeshacer({ lote: b.dataset.lote, titulo: titulo(data.find((l) => l.lote === b.dataset.lote)), alTerminar: pintarHistorial }); });
+}
+
 function pintarLista() {
   ed = null;
   $('#app').innerHTML = `
   <div class="cabecera"><div><h1>Estrategias de precio</h1><p>Cuánto querés ganar sobre el costo, y de ahí el precio de lista y el promocional</p></div>
     <button class="btn primary" id="nueva">Nueva estrategia</button></div>
-  <div class="mk-aviso">Por ahora las estrategias sirven para <b>ver cómo quedarían los precios</b> y asignarlas a productos. Todavía no cambian nada en la tienda.</div>
+  <p class="muted small">Crear o asignar una estrategia no cambia nada en la tienda. Los precios cambian solo cuando elegís productos, tocás <b>Revisar y aplicar en la tienda</b> y confirmás.</p>
   ${base.estrategias.length ? base.estrategias.map((e) => `<div class="card"><div class="row between wrapRow" style="gap:12px">
       <div class="grow" style="min-width:240px"><h2 style="margin:0 0 4px">${esc(e.nombre)}</h2><p class="muted small" style="margin:0">${esc(resumenConfig(e.config))}</p>
         <p class="muted small" style="margin:4px 0 0">${n0(cuantos(e.id))} productos asignados · actualizada ${esc(hace(e.actualizada_at))}</p></div>
       <div class="row wrapRow" style="gap:8px"><button class="btn" data-ed="${e.id}">Editar</button><button class="btn" data-dup="${e.id}">Duplicar</button>
         <a class="btn primary" href="precios.html?e=${e.id}">Elegir productos</a></div></div></div>`).join('')
-    : '<div class="card"><h2 style="margin:0 0 4px">Todavía no hay estrategias</h2><p class="muted">Creá la primera: por ejemplo «Sábanas», con una ganancia de 15 a 40 % sobre el costo.</p></div>'}`;
+    : '<div class="card"><h2 style="margin:0 0 4px">Todavía no hay estrategias</h2><p class="muted">Creá la primera: por ejemplo «Sábanas», con una ganancia de 15 a 40 % sobre el costo.</p></div>'}
+  <div id="historial"></div>`;
+  pintarHistorial();
   $('#nueva').onclick = () => { ed = nueva(); pintarEditor(); };
   $$('[data-ed]').forEach((b) => { b.onclick = () => { const e = base.estrategias.find((x) => x.id === +b.dataset.ed); ed = { id: e.id, nombre: e.nombre, config: { ...e.config } }; pintarEditor(); }; });
   $$('[data-dup]').forEach((b) => { b.onclick = () => { const e = base.estrategias.find((x) => x.id === +b.dataset.dup); ed = { id: null, nombre: e.nombre + ' (copia)', config: { ...e.config } }; pintarEditor(); }; });

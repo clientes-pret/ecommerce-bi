@@ -7,15 +7,16 @@
   <link rel="icon" href="../proveedores/icon-192.png">
   <meta name="theme-color" content="#F5F4F0">
   <link rel="stylesheet" href="../proveedores/estilo.css?v=12">
-  <link rel="stylesheet" href="marketing.css?v=4">
+  <link rel="stylesheet" href="marketing.css?v=5">
 </head>
 <body>
 <div class="wrap" id="app"></div>
 <script type="module">
 // Publicaciones: todos los productos de la tienda con visitas, ventas, conversión, stock, precio y margen. Se filtra (color del
 // semáforo, categoría, marca, stock, homepage, alerta, texto) y se ordena por cualquier columna. "En homepage" es un filtro
-// aparte del semáforo. Fase 1: solo lectura; la selección masiva y las estrategias llegan en la fase de precios.
-import { $, $$, esc, guard, navMarketing, qs } from '../proveedores/app.js';
+// aparte del semáforo. Cada fila muestra la estrategia de precio asignada; acá es solo lectura (los precios se cambian en precios.html).
+import { sb, $, $$, esc, guard, navMarketing, qs, leerTodo } from '../proveedores/app.js';
+import { cargarAsignaciones } from './estrategias-lib.js';
 import { SEM, dotSem, chipSem, chipHome, chipMargen, linkTienda, n0, pct, peso, hace, cargarConfig, cargarTablero, sinDatos, tono, cargarAdsProducto, cargarAdsMeta, roas, fmtRoas } from './mkt-lib.js';
 
 const perfil = await guard(['admin', 'dueno', 'marketing']);
@@ -35,8 +36,27 @@ for (const r of rows) {
   r.vm = a?.vm ?? 0; r.cm = a?.cm ?? 0; r.vg = a?.vg ?? 0; r.cg = a?.cg ?? 0; r.va = r.vm + r.vg; r.ca = r.cm + r.cg;
 }
 
+// Estrategia de precio asignada a cada producto (si no se puede leer, la columna no aparece).
+let estrategias = null;
+try {
+  const [e, a] = await Promise.all([sb.from('mkt_estrategias').select('id,nombre').order('nombre'), cargarAsignaciones()]);
+  if (e.error) throw e.error;
+  estrategias = e.data;
+  const nombres = new Map(estrategias.map((x) => [x.id, x.nombre]));
+  for (const r of rows) { r.eid = a.get(r.product_id) ?? null; r.estrategia = nombres.get(r.eid) ?? null; }
+} catch (e) { console.error('No pude leer las estrategias', e); }
+
+// Buscador: nombre, link o SKU, sin importar acentos ni mayúsculas. Los SKU se cargan aparte para no frenar la pantalla.
+const sinAcentos = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+for (const r of rows) r.texto = sinAcentos(`${r.nombre} ${r.handle || ''}`);
+leerTodo('mkt_producto', 'product_id,variantes', ['product_id']).then((l) => {
+  const skus = new Map(l.map((p) => [p.product_id, p.variantes.map((v) => v.sku || '').join(' ')]));
+  for (const r of rows) r.texto += ' ' + sinAcentos(skus.get(r.product_id));
+  if (st.q) pintarTabla();
+}).catch((e) => console.error('No pude leer los SKU', e));
+
 const POR_PAGINA = 50;
-const st = { tab: 'gen', c: qs('c') || '', cat: '', mk: '', stock: '', conStock: false, home: qs('home') === '1', conAds: false, al: '', q: '', k: 'v7', dir: -1, pag: 0 };
+const st = { tab: 'gen', c: qs('c') || '', cat: '', mk: '', est: '', stock: '', conStock: false, home: qs('home') === '1', conAds: false, al: '', q: '', k: 'v7', dir: -1, pag: 0 };
 const ALERTAS = {
   sincosto: ['Sin costo', (r) => !(r.costo > 0)],
   perdida: ['Ganancia negativa', (r) => r.ganancia != null && r.ganancia < 0],
@@ -48,6 +68,7 @@ const COLS = {
   nombre: (r) => r.nombre.toLowerCase(), v24: (r) => r.visitas_24h, v7: (r) => r.visitas_7d, conv: (r) => r.conv_7d, stock: (r) => r.stock,
   vm: (r) => r.vm, cm: (r) => r.cm, vg: (r) => r.vg, cg: (r) => r.cg, va: (r) => r.va, gm: (r) => r.gm, roas: (r) => r.roas, pva: (r) => (r.visitas_7d > 0 ? r.va / r.visitas_7d : null),
   margen: (r) => r.margen, precio: (r) => r.precio_final, costo: (r) => r.costo, ganancia: (r) => r.ganancia, roi: (r) => r.roi,
+  est: (r) => r.estrategia?.toLowerCase() ?? null,
 };
 if (ads) ALERTAS.adssin = ['Anuncios sin compras', (r) => r.va >= 100 && r.ca === 0];
 const ultima = rows.reduce((m, r) => (r.actualizado_at > m ? r.actualizado_at : m), '');
@@ -55,11 +76,12 @@ const unicos = (k) => [...new Set(rows.map((r) => r[k]).filter(Boolean))].sort((
 const opciones = (lista, sel, todas) => `<option value="">${todas}</option>` + lista.map((x) => `<option ${x === sel ? 'selected' : ''}>${esc(x)}</option>`).join('');
 
 function filtradas() {
-  const q = st.q.trim().toLowerCase();
+  const palabras = sinAcentos(st.q).split(/\s+/).filter(Boolean);          // cada palabra tiene que estar, en cualquier orden
   return rows.filter((r) => (!st.c || r.semaforo === st.c) && (!st.cat || r.categoria === st.cat) && (!st.mk || r.marca === st.mk)
     && (!st.conStock || r.stock > 0) && (!st.home || r.en_home) && (!st.conAds || r.va > 0) && (!st.al || ALERTAS[st.al][1](r))
     && (!st.stock || (st.stock === 'sin' ? r.stock === 0 : r.stock != null && r.stock < (cfg.stock_bajo ?? 40)))
-    && (!q || r.nombre.toLowerCase().includes(q) || (r.handle || '').includes(q)));
+    && (!st.est || (st.est === '0' ? !r.eid : r.eid === Number(st.est)))
+    && palabras.every((p) => r.texto.includes(p)));
 }
 function ordenadas(l) {
   const g = COLS[st.k];
@@ -73,6 +95,8 @@ function ordenadas(l) {
 }
 
 const th = (k, txt, der = true) => `<th class="ord ${der ? 'r' : ''} ${st.k === k ? 'on' : ''}" data-k="${k}" data-flecha="${st.dir < 0 ? '▼' : '▲'}">${txt}</th>`;
+// El nombre de la estrategia lleva a la pantalla de precios con ese producto.
+const celdaEst = (r) => (!estrategias ? '' : `<td>${r.estrategia ? `<a class="chip info" data-est href="precios.html?e=${r.eid}&q=${encodeURIComponent(r.nombre)}" title="Ver cómo quedan sus precios">${esc(r.estrategia)}</a>` : '<span class="muted small">Sin estrategia</span>'}</td>`);
 function fila(r) {
   const prod = `<td><div class="mk-producto">${r.imagen ? `<img src="${esc(r.imagen)}" alt="" loading="lazy">` : ''}<div style="min-width:0">
     <a class="prov" href="producto.html?id=${r.product_id}">${esc(r.nombre)}</a> ${linkTienda(r.handle)}
@@ -84,10 +108,10 @@ function fila(r) {
   }
   if (st.tab === 'rent') {
     return `<tr class="click" data-id="${r.product_id}">${prod}<td class="r">${peso(r.precio_final)}${r.precio_lista > r.precio_final ? `<div class="muted small"><s>${peso(r.precio_lista)}</s></div>` : ''}</td>
-      <td class="r">${r.costo > 0 ? peso(r.costo) : '—'}</td><td class="r ${tono(r, cfg) === 'bad' ? 'bad-t' : ''}">${peso(r.ganancia)}</td><td class="r">${chipMargen(r, cfg)}</td><td class="r">${pct(r.roi, 0)}</td></tr>`;
+      <td class="r">${r.costo > 0 ? peso(r.costo) : '—'}</td><td class="r ${tono(r, cfg) === 'bad' ? 'bad-t' : ''}">${peso(r.ganancia)}</td><td class="r">${chipMargen(r, cfg)}</td><td class="r">${pct(r.roi, 0)}</td>${celdaEst(r)}</tr>`;
   }
   return `<tr class="click" data-id="${r.product_id}">${prod}<td class="r">${n0(r.visitas_24h)} / ${n0(r.unidades_24h)}</td><td class="r">${n0(r.visitas_7d)} / ${n0(r.unidades_7d)}</td>
-    <td class="r">${pct(r.conv_7d, 2)}</td><td class="r ${r.stock != null && r.stock < (cfg.stock_bajo ?? 40) ? 'warn-t' : ''}">${n0(r.stock)}</td><td class="r">${chipMargen(r, cfg)}</td></tr>`;
+    <td class="r">${pct(r.conv_7d, 2)}</td><td class="r ${r.stock != null && r.stock < (cfg.stock_bajo ?? 40) ? 'warn-t' : ''}">${n0(r.stock)}</td><td class="r">${chipMargen(r, cfg)}</td>${celdaEst(r)}</tr>`;
 }
 
 function pintarTabla() {
@@ -97,19 +121,21 @@ function pintarTabla() {
   $('#thead').innerHTML = `<tr>${th('nombre', 'Producto', false)}${st.tab === 'ads'
     ? th('vm', 'Meta<div class="muted small" style="font-weight:400">visitas / compras</div>') + th('vg', 'Google Ads<div class="muted small" style="font-weight:400">visitas / compras</div>') + th('va', 'Desde anuncios<div class="muted small" style="font-weight:400">visitas, 7 días</div>') + th('pva', '% de las visitas') + (gastoMeta ? th('gm', 'Gasto en Meta<div class="muted small" style="font-weight:400">7 días</div>') + th('roas', 'ROAS Meta<div class="muted small" style="font-weight:400">ventas ÷ gasto</div>') : '')
     : st.tab === 'rent'
-    ? th('precio', 'Precio final') + th('costo', 'Costo con IVA') + th('ganancia', 'Ganancia') + th('margen', 'Margen') + th('roi', 'ROI')
-    : th('v24', 'Últimas 24 h<div class="muted small" style="font-weight:400">visitas / unidades</div>') + th('v7', '7 días<div class="muted small" style="font-weight:400">visitas / unidades</div>') + th('conv', 'Conv. 7 d') + th('stock', 'Stock') + th('margen', 'Margen')}</tr>`;
-  $('#tbody').innerHTML = l.slice(st.pag * POR_PAGINA, (st.pag + 1) * POR_PAGINA).map(fila).join('') || '<tr><td colspan="6" class="muted" style="text-align:center;padding:24px">Ningún producto cumple estos filtros.</td></tr>';
+    ? th('precio', 'Precio final') + th('costo', 'Costo con IVA') + th('ganancia', 'Ganancia') + th('margen', 'Margen') + th('roi', 'ROI') + (estrategias ? th('est', 'Estrategia', false) : '')
+    : th('v24', 'Últimas 24 h<div class="muted small" style="font-weight:400">visitas / unidades</div>') + th('v7', '7 días<div class="muted small" style="font-weight:400">visitas / unidades</div>') + th('conv', 'Conv. 7 d') + th('stock', 'Stock') + th('margen', 'Margen') + (estrategias ? th('est', 'Estrategia', false) : '')}</tr>`;
+  $('#tbody').innerHTML = l.slice(st.pag * POR_PAGINA, (st.pag + 1) * POR_PAGINA).map(fila).join('') || '<tr><td colspan="8" class="muted" style="text-align:center;padding:24px">Ningún producto cumple la búsqueda y los filtros.</td></tr>';
   $('#pie').innerHTML = `<span>Página ${st.pag + 1} de ${paginas}</span><span class="row"><button class="btn sm" id="ant" ${st.pag ? '' : 'disabled'}>← Anterior</button><button class="btn sm" id="sig" ${st.pag < paginas - 1 ? '' : 'disabled'}>Siguiente →</button></span>`;
   $('#ant').onclick = () => { st.pag--; pintarTabla(); }; $('#sig').onclick = () => { st.pag++; pintarTabla(); };
-  $$('#thead th.ord').forEach((h) => { h.onclick = () => { st.dir = st.k === h.dataset.k ? -st.dir : (h.dataset.k === 'nombre' ? 1 : -1); st.k = h.dataset.k; st.pag = 0; pintarTabla(); }; });
+  $$('#thead th.ord').forEach((h) => { h.onclick = () => { st.dir = st.k === h.dataset.k ? -st.dir : (['nombre', 'est'].includes(h.dataset.k) ? 1 : -1); st.k = h.dataset.k; st.pag = 0; pintarTabla(); }; });
   $$('#tbody tr.click').forEach((t) => { t.onclick = () => { location.href = `producto.html?id=${t.dataset.id}`; }; });
+  $$('#tbody a').forEach((a) => { a.onclick = (e) => e.stopPropagation(); });                 // un link dentro de la fila no abre la ficha
 }
 
 function pintar() {
   const kpi = (k) => { const n = rows.filter(ALERTAS[k][1]).length; return `<button class="cc-card ${k === 'perdida' && n ? 'alerta' : ''}" data-al="${k}" style="${st.al === k ? 'border:2px solid var(--brand);padding:13px 15px' : ''}"><div class="cc-label">${ALERTAS[k][0]}</div><div class="cc-valor">${n0(n)}</div></button>`; };
   $('#app').innerHTML = `
   <div class="cabecera"><div><h1>Publicaciones</h1><p>Visitas, ventas y margen de cada producto · 7 días completos hasta ayer · actualizado ${esc(hace(ultima))}</p></div></div>
+  <div class="mk-buscador"><input id="fq" type="search" aria-label="Buscar productos" placeholder="🔍  Buscar por nombre o SKU" autocomplete="off" value="${esc(st.q)}"></div>
   <div class="mk-kpis">${Object.keys(ALERTAS).map(kpi).join('')}</div>
   <div class="card"><div class="row between wrapRow"><h2 style="margin:0">Filtrar</h2><button class="btn sm" id="limpiar">Limpiar filtros</button></div>
     <div class="seg" style="margin-top:10px" role="group" aria-label="Semáforo"><button data-c="" aria-pressed="${!st.c}">Todos</button>${Object.entries(SEM).map(([k, s]) => `<button data-c="${k}" aria-pressed="${st.c === k}" title="${esc(s[2])}">${dotSem(k)}${s[0]}</button>`).join('')}</div>
@@ -117,7 +143,7 @@ function pintar() {
       <div><label for="fcat">Categoría</label><select id="fcat">${opciones(unicos('categoria'), st.cat, 'Todas')}</select></div>
       <div><label for="fmk">Marca</label><select id="fmk">${opciones(unicos('marca'), st.mk, 'Todas')}</select></div>
       <div><label for="fst">Stock</label><select id="fst"><option value="">Todos</option><option value="sin" ${st.stock === 'sin' ? 'selected' : ''}>Sin stock</option><option value="bajo" ${st.stock === 'bajo' ? 'selected' : ''}>Stock bajo (menos de ${cfg.stock_bajo ?? 40})</option></select></div>
-      <div><label for="fq">Buscar</label><input id="fq" type="search" placeholder="Nombre o link del producto" value="${esc(st.q)}"></div>
+      ${estrategias ? `<div><label for="fest">Estrategia de precio</label><select id="fest"><option value="">Todas</option><option value="0" ${st.est === '0' ? 'selected' : ''}>Sin estrategia</option>${estrategias.map((x) => `<option value="${x.id}" ${st.est === String(x.id) ? 'selected' : ''}>${esc(x.nombre)}</option>`).join('')}</select></div>` : ''}
     </div>
     <label style="display:flex;gap:8px;align-items:center;font-weight:400;margin-top:12px"><input type="checkbox" id="fconstock" ${st.conStock ? 'checked' : ''}> Solo los que tienen stock</label>
     <label style="display:flex;gap:8px;align-items:center;font-weight:400;margin-top:8px"><input type="checkbox" id="fhome" ${st.home ? 'checked' : ''}> Solo los que están en la homepage</label>
@@ -131,11 +157,12 @@ function pintar() {
   $('#fcat').onchange = (e) => { st.cat = e.target.value; st.pag = 0; pintarTabla(); };
   $('#fmk').onchange = (e) => { st.mk = e.target.value; st.pag = 0; pintarTabla(); };
   $('#fst').onchange = (e) => { st.stock = e.target.value; st.pag = 0; pintarTabla(); };
+  if ($('#fest')) $('#fest').onchange = (e) => { st.est = e.target.value; st.pag = 0; pintarTabla(); };
   $('#fconstock').onchange = (e) => { st.conStock = e.target.checked; st.pag = 0; pintarTabla(); };
   $('#fhome').onchange = (e) => { st.home = e.target.checked; st.pag = 0; pintarTabla(); };
   if ($('#fads')) $('#fads').onchange = (e) => { st.conAds = e.target.checked; st.pag = 0; pintarTabla(); };
   $('#fq').oninput = (e) => { st.q = e.target.value; st.pag = 0; pintarTabla(); };
-  $('#limpiar').onclick = () => { Object.assign(st, { c: '', cat: '', mk: '', stock: '', conStock: false, home: false, conAds: false, al: '', q: '', pag: 0 }); pintar(); };
+  $('#limpiar').onclick = () => { Object.assign(st, { c: '', cat: '', mk: '', stock: '', est: '', conStock: false, home: false, conAds: false, al: '', q: '', pag: 0 }); pintar(); };
   pintarTabla();
 }
 pintar();

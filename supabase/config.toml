@@ -53,3 +53,7 @@ verify_jwt = false
 # valida contra la base (prov_links).
 [functions.proveedor-portal]
 verify_jwt = false
+
+# Cambio de precios en Tienda Nube desde Marketing: la función valida ella la sesión y el rol (ver index.ts).
+[functions.marketing-api]
+verify_jwt = false

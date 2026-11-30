@@ -7,17 +7,19 @@
   <link rel="icon" href="../proveedores/icon-192.png">
   <meta name="theme-color" content="#F5F4F0">
   <link rel="stylesheet" href="../proveedores/estilo.css?v=12">
-  <link rel="stylesheet" href="marketing.css?v=4">
+  <link rel="stylesheet" href="marketing.css?v=5">
 </head>
 <body>
 <div class="wrap" id="app"></div>
 <script type="module">
 // Elegir productos (por grupo, semáforo, texto…), ver cómo quedarían los precios con una estrategia y su rentabilidad, y asignarla.
-// No cambia nada en la tienda: la asignación queda guardada en mkt_estrategia_productos.
+// «Solo asignar» guarda la estrategia en mkt_estrategia_productos sin tocar la tienda; «Revisar y aplicar» (aplicar.js) cambia
+// los precios en Tienda Nube después de confirmar.
 import { sb, $, $$, esc, guard, navMarketing, leerTodo } from '../proveedores/app.js';
 import { n0, pct, peso, sinDatos, SEM, chipSem, linkTienda, cargarTablero } from './mkt-lib.js';
 import { resumirProducto, detalle, problema } from './precios-calc.js';
 import { cargarBase, cargarAsignaciones, resumenConfig, fraseP } from './estrategias-lib.js';
+import { abrirAplicacion } from './aplicar.js';
 
 const perfil = await guard(['admin', 'dueno', 'marketing']);
 navMarketing(perfil, 'estrategias');
@@ -25,7 +27,7 @@ navMarketing(perfil, 'estrategias');
 const q = new URLSearchParams(location.search);
 const POR_PAGINA = 40, TOPE_CAMBIO = 10;
 let base, asignadas, productos;
-try {
+async function cargarDatos() {
   const [b, a, cat, tab] = await Promise.all([cargarBase(), cargarAsignaciones(),
     leerTodo('mkt_producto', 'product_id,handle,nombre,categorias,publicado,variantes', ['product_id']), cargarTablero()]);
   base = b; asignadas = a;
@@ -33,11 +35,13 @@ try {
   productos = cat.map((p) => { const r = t.get(p.product_id) || {}; return { ...p, categorias: p.categorias || [], semaforo: r.semaforo, color: r.semaforo_base ?? r.semaforo,
     stock: p.variantes.reduce((s, v) => s + Math.max(0, Number(v.stock) || 0), 0), visitas: r.visitas_7d || 0, unidades: r.unidades_7d || 0 }; })
     .sort((x, y) => y.unidades - x.unidades || y.visitas - x.visitas || x.nombre.localeCompare(y.nombre));
-} catch (e) { $('#app').innerHTML = `<div class="cabecera"><div><h1>Precios por estrategia</h1></div></div>` + sinDatos(e); throw e; }
+}
+try { await cargarDatos(); } catch (e) { $('#app').innerHTML = `<div class="cabecera"><div><h1>Precios por estrategia</h1></div></div>` + sinDatos(e); throw e; }
 
 const grupos = [...new Set(productos.flatMap((p) => p.categorias))].sort((a, b) => a.localeCompare(b, 'es'));
 const nombreGrupo = (g) => { const n = g.split(' > '); return '   '.repeat(n.length - 1) + n[n.length - 1]; };
-const st = { e: Number(q.get('e')) || base.estrategias[0]?.id || 0, grupo: grupos.includes(q.get('g')) ? q.get('g') : '', color: '', texto: '', stock: true, pub: true, actual: '', orden: '', pag: 0 };
+// Si se llega buscando un producto puntual (?q=), se muestra aunque no tenga stock.
+const st = { e: Number(q.get('e')) || base.estrategias[0]?.id || 0, grupo: grupos.includes(q.get('g')) ? q.get('g') : '', color: '', texto: q.get('q') || '', stock: !q.get('q'), pub: !q.get('q'), actual: '', orden: '', pag: 0 };
 const sel = new Set(), abiertos = new Set();
 let calculos = new Map(), aviso = '';
 
@@ -121,10 +125,10 @@ function pintar() {
     <div class="mk-pie"><button class="btn sm" id="ant" ${st.pag <= 0 ? 'disabled' : ''}>← Anteriores</button><span>Página ${st.pag + 1} de ${paginas} · ${n0(f.length)} productos</span><button class="btn sm" id="sig" ${st.pag >= paginas - 1 ? 'disabled' : ''}>Siguientes →</button></div></div>
   <div class="mk-barra"><span><b>${n0(sel.size)}</b> marcados de ${n0(f.length)} filtrados</span>
     <button class="btn sm" id="marcar">Marcar los ${n0(f.length)} filtrados</button><button class="btn sm" id="limpiar" ${sel.size ? '' : 'disabled'}>Quitar marcas</button>
-    <span class="sp"></span><span class="small" id="aviso" role="status">${esc(aviso)}</span>
+    <span class="sp"></span><span class="small" id="aviso" role="status">${esc(aviso) || (sel.size ? '' : 'Marcá productos para cambiar sus precios.')}</span>
     <button class="btn sm" id="csv" ${sel.size ? '' : 'disabled'}>Descargar planilla</button><button class="btn sm" id="quitar" ${sel.size ? '' : 'disabled'}>Quitar estrategia</button>
-    <button class="btn primary" id="asignar" ${sel.size && !mal ? '' : 'disabled'}>Asignar «${esc(estrategia().nombre)}»</button>
-    <button class="btn" disabled title="Próximo paso: cambiar los precios en Tienda Nube con confirmación">Aplicar en la tienda · pronto</button></div>`;
+    <button class="btn sm" id="asignar" ${sel.size && !mal ? '' : 'disabled'} title="Guarda la estrategia en esos productos sin tocar la tienda">Solo asignar (sin cambiar precios)</button>
+    <button class="btn primary" id="aplicar" ${sel.size && !mal ? '' : 'disabled'} title="Primero se muestra la lista y se pide confirmación">Revisar y aplicar en la tienda</button></div>`;
   aviso = '';
 
   if (foco != null) { const b = $('#buscar'); b.focus(); b.setSelectionRange(foco, foco); }
@@ -142,6 +146,8 @@ function pintar() {
   $('#marcar').onclick = () => { f.forEach((p) => sel.add(p.product_id)); pintar(); };
   $('#limpiar').onclick = () => { sel.clear(); pintar(); };
   $('#asignar').onclick = () => guardar(st.e);
+  $('#aplicar').onclick = () => abrirAplicacion({ estrategia: estrategia(), productos: marcados.map((p) => ({ product_id: p.product_id, color: p.color })),
+    alTerminar: async () => { await cargarDatos(); calculos = new Map(); pintar(); } });
   $('#quitar').onclick = () => guardar(null);
   $('#csv').onclick = () => descargar(marcados);
 }
@@ -159,8 +165,8 @@ async function guardar(id) {
         : await sb.from('mkt_estrategia_productos').delete().in('product_id', lote);
       if (error) throw error;
     }
-    aviso = id ? `Listo: ${n0(ids.length)} productos con «${nombreEst(id)}». En la tienda no cambió nada.` : `Listo: ${n0(ids.length)} productos sin estrategia.`;
-    sel.clear();
+    // Las marcas quedan puestas: así se puede seguir con «Revisar y aplicar en la tienda».
+    aviso = id ? `Asignada a ${n0(ids.length)} ${ids.length === 1 ? 'producto' : 'productos'}. Los precios todavía no cambiaron.` : `Listo: ${n0(ids.length)} sin estrategia.`;
   } catch (e) { aviso = 'No se pudo guardar: ' + e.message; }
   asignadas = await cargarAsignaciones();
   pintar();

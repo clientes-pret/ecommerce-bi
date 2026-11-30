@@ -89,3 +89,24 @@ tr.mk-sub > td { background: #FAF9F6; }
 @media (max-width: 1000px) { .mk-dos { grid-template-columns: minmax(0, 1fr); } .mk-dos > div { min-width: 0; } .mk-fija { position: static; } }
 @media (max-width: 760px) { .mk-barra { position: static; } }
 .mk-fija .scroll { overflow-x: auto; }
+
+/* Buscador de Publicaciones */
+.mk-buscador { margin: 14px 0 0; }
+.mk-buscador input { font-size: 16px; padding: 12px 14px; }
+
+/* Ventana de "Aplicar en la tienda" */
+.mk-modal { position: fixed; inset: 0; z-index: 80; background: rgba(27, 29, 33, .55); display: flex; align-items: flex-start; justify-content: center; padding: 3vh 12px; }
+.mk-modal-caja { background: var(--card); border-radius: 14px; width: min(1100px, 100%); max-height: 94vh; overflow: auto; box-shadow: 0 20px 60px rgba(0, 0, 0, .35); }
+.mk-modal-cab { position: sticky; top: 0; z-index: 2; display: flex; justify-content: space-between; align-items: center; gap: 12px; background: var(--card); border-bottom: 1px solid var(--line); padding: 12px 18px; }
+.mk-modal-cab h2 { margin: 0; font-size: 17px; }
+.mk-modal-cuerpo { padding: 16px 18px 20px; }
+.mk-scroll { overflow-x: auto; border: 1px solid var(--line-soft); border-radius: 10px; }
+.mk-scroll table { width: 100%; }
+.mk-modal .mk-pie { padding: 10px 0 0; }
+.mk-confirmar { display: grid; gap: 10px; margin-top: 14px; padding: 14px; border: 2px solid var(--line-strong); border-radius: 12px; }
+.mk-confirmar label { display: flex; gap: 10px; align-items: flex-start; font-weight: 400; margin: 0; }
+.mk-confirmar input { margin-top: 3px; }
+.mk-confirmar .btn { justify-self: start; }
+.mk-progreso { height: 10px; background: var(--line-soft); border-radius: 999px; overflow: hidden; }
+.mk-progreso i { display: block; height: 100%; background: var(--brand); transition: width .3s; }
+.mk-modal-cuerpo .chip.info, a.chip { text-decoration: none; }
