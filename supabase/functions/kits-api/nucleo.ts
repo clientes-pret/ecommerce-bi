@@ -154,7 +154,8 @@ export async function publicar(d: Deps, pedido: { id: unknown; titulo?: unknown;
     else fotoPuesta = true;
   }
   const nueva = await d.cambiar(f.id, ["publicando"], {
-    estado: "publicada", ml_item_id: itemId, permalink, foto_propia: fotoPuesta, suma_hoy: hoy.suma_hoy,
+    // Los precios por producto que se guardan son los recién leídos: los mismos que suman `suma_hoy`.
+    estado: "publicada", ml_item_id: itemId, permalink, foto_propia: fotoPuesta, suma_hoy: hoy.suma_hoy, componentes: hoy.componentes,
     publicado_at: new Date().toISOString(), aviso: avisos.join(" ") || null,
   });
   return { kit: nueva, avisos };

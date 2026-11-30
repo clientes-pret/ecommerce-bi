@@ -113,7 +113,7 @@ def publicaciones(ml, uid):
             cuerpos = [b for s, b in (ml.get(f"/items/{x}", include_attributes="all") for x in ids[i:i + 20]) if s == 200]
         leidas += len(cuerpos)
         for it in cuerpos:
-            if it.get("domain_id") not in kits.GRUPOS:
+            if it.get("domain_id") not in kits.GRUPOS or "bundle" in (it.get("tags") or []):  # un kit no entra en otro
                 continue
             envio = it.get("shipping") or {}
             o = {k: it.get(k) for k in ("id", "title", "domain_id", "category_id", "price", "listing_type_id", "status",
@@ -169,6 +169,26 @@ def ventas_y_costos(config, componentes):
         k = c["sku"].strip().upper()
         c["vendidas"] = vendidas.get(k, 0)  # unidades vendidas en ML Pret en 90 días (ordena las propuestas)
         c["costo"] = costos.get(k)
+
+
+def actualizar_publicados(config, ml, guardadas):
+    """Precios de hoy de los productos de cada kit publicado, para avisar si el precio del kit quedó viejo."""
+    cuantos = 0
+    for g in guardadas:
+        if g["estado"] != "publicada":
+            continue
+        nuevos = []
+        for c in g["componentes"]:
+            st, venta = ml.get(f"/items/{c['item_id']}/sale_price", context="channel_marketplace")
+            st_item, item = ml.get(f"/items/{c['item_id']}")
+            if st != 200 or st_item != 200 or not venta.get("amount"):
+                break  # sin todos los precios no se toca: la suma quedaría mezclada
+            nuevos.append({**c, "precio": venta["amount"], "precio_base": item.get("price")})
+        else:
+            db.patch(config, "kits_ml", {"id": f"eq.{g['id']}"},
+                     {"componentes": nuevos, "suma_hoy": round(sum(c["precio"] for c in nuevos), 2)})
+            cuantos += 1
+    return cuantos
 
 
 def estimador(ml, uid):
@@ -251,11 +271,7 @@ def main(aplicar):
     # `estado` no va en la carga: las nuevas nacen "propuesta" y las demás conservan el que tienen.
     db.upsert(config, "kits_ml", [{**p, "visto_at": ahora} for p in propuestas], "clave")
     db.delete(config, "kits_ml", {"estado": "eq.propuesta", "visto_at": f"lt.{ahora}"})
-    # Publicados: se anota cuánto suman hoy sus productos, para avisar si el precio del kit quedó viejo.
-    hoy = {c["up"]: c["precio"] for c in componentes}
-    for g in guardadas:
-        if g["estado"] == "publicada" and all(c["up"] in hoy for c in g["componentes"]):
-            db.patch(config, "kits_ml", {"id": f"eq.{g['id']}"}, {"suma_hoy": round(sum(hoy[c["up"]] for c in g["componentes"]), 2)})
+    print(f"kits publicados con precios actualizados: {actualizar_publicados(config, ml, guardadas)}")
     print("guardado")
 
 

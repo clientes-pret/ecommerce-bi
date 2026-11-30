@@ -114,6 +114,32 @@ def test_pantalla_conoce_todas_las_combinaciones():
     assert all(g in {x for x, _ in k.GRUPOS.values()} for grupos in k.REGLAS.values() for g in grupos)
 
 
+def test_precios_de_los_publicados():
+    from reposicion import db, kits_ml_sync as s
+
+    class ML:
+        def get(self, path, **_):
+            item = path.split("/")[2]
+            if item == "MLA3":
+                return 404, {}
+            if path.endswith("sale_price"):
+                return 200, {"amount": {"MLA1": 100.5, "MLA2": 200}[item]}
+            return 200, {"price": 300}
+
+    escrito, original = [], db.patch
+    db.patch = lambda config, tabla, filtro, cuerpo: escrito.append((filtro, cuerpo))
+    try:
+        comp = lambda *ids: [{"item_id": i, "precio": 1, "sku": i} for i in ids]
+        n = s.actualizar_publicados({}, ML(), [
+            {"id": 1, "estado": "publicada", "componentes": comp("MLA1", "MLA2")},
+            {"id": 2, "estado": "publicada", "componentes": comp("MLA1", "MLA3")},   # falta un precio: no se toca
+            {"id": 3, "estado": "descartada", "componentes": comp("MLA1")}])
+    finally:
+        db.patch = original
+    assert n == 1 and escrito[0][0] == {"id": "eq.1"} and escrito[0][1]["suma_hoy"] == 300.5
+    assert [c["precio"] for c in escrito[0][1]["componentes"]] == [100.5, 200] and escrito[0][1]["componentes"][0]["sku"] == "MLA1"
+
+
 if __name__ == "__main__":
     for nombre, f in list(globals().items()):
         if nombre.startswith("test_"):

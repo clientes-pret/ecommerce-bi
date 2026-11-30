@@ -53,6 +53,14 @@ Deno.test("revisar calcula el 10 % sobre lo que se paga hoy", async () => {
   igual([r.suma_hoy, r.precio_kit, r.problemas], [300, 270, []]);
 });
 
+Deno.test("al publicar guarda los precios por producto que se leyeron en ese momento", async () => {
+  const m = mundo();
+  m.fila.componentes[0].precio = 80; // el de la propuesta; hoy vale 100
+  await publicar(m.d, pedido, null, quien);
+  igual([m.fila.componentes.map((c: any) => c.precio), m.fila.suma_hoy], [[100, 200], 300]);
+  igual(m.fila.componentes[0].foto_id, "F1"); // lo demás se conserva
+});
+
 Deno.test("el kit lleva cada producto una vez y precio manual", () => {
   const c = cuerpoKit(mundo().fila, "Kit", 270, null);
   igual(c.bundle.components, [{ type: "user_product", user_product_id: "MLAU1", quantity: 1, automatic_price: null }, { type: "user_product", user_product_id: "MLAU2", quantity: 1, automatic_price: null }]);
