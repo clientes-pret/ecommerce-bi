@@ -215,7 +215,7 @@ export function navMarketing(perfil, activa) {
   el.className = 'side';
   el.setAttribute('aria-label', 'Marketing');
   el.innerHTML = '<div class="marca"><img src="../assets/logo-white.png" alt="Pret a Home" onerror="this.remove()"><div class="titulo">Marketing</div></div>' +
-    '<div class="links">' + (['admin', 'dueno'].includes(perfil.rol) ? it('../inicio.html', '← Inicio', 'portada') : '') + it('dashboard.html', 'Dashboard', 'dashboard') + it('scorecard.html', 'Scorecard', 'scorecard') + it('publicaciones.html', 'Publicaciones', 'publicaciones') + it('tareas.html', 'Tareas', 'tareas') + it('publicidad.html', 'Publicidad', 'publicidad') + it('trafico.html', 'Tráfico', 'trafico') + '<span class="sp"></span></div>' +
+    '<div class="links">' + (['admin', 'dueno'].includes(perfil.rol) ? it('../inicio.html', '← Inicio', 'portada') : '') + it('dashboard.html', 'Dashboard', 'dashboard') + it('scorecard.html', 'Scorecard', 'scorecard') + it('publicaciones.html', 'Publicaciones', 'publicaciones') + it('estrategias.html', 'Estrategias', 'estrategias') + it('tareas.html', 'Tareas', 'tareas') + it('publicidad.html', 'Publicidad', 'publicidad') + it('trafico.html', 'Tráfico', 'trafico') + '<span class="sp"></span></div>' +
     `<div class="usuario"><span>${esc(perfil.nombre)}</span><a href="#" id="salir">Salir</a></div>`;
   document.body.classList.add('panel');
   document.body.prepend(el);

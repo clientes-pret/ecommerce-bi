@@ -57,8 +57,43 @@ def _txt(campo):
 
 # ── Catálogo de Tienda Nube ──────────────────────────────────────────────────────────────────────────────────────
 
-def resumir_producto(p):
-    """Una fila de mkt_producto + el resumen que va a mkt_producto_dia (precio y costo de la variante con más stock)."""
+def traer_categorias(cfg):
+    """Árbol de categorías de la tienda (lista de Tienda Nube). None si no se pudo leer (no se pisa lo guardado)."""
+    todas, page = [], 1
+    while True:
+        r = requests.get(f"https://api.tiendanube.com/v1/{cfg['store_id']}/categories", headers=core.tn_headers(cfg),
+                         params={"per_page": 200, "page": page}, timeout=60)
+        if r.status_code == 404 and page > 1:                 # TN responde 404 al pedir una página de más
+            return todas
+        if r.status_code != 200:
+            core.tnlog(f"  ⚠ no pude leer las categorías ({r.status_code}): los grupos quedan como estaban")
+            return None
+        lote = r.json()
+        todas.extend(lote)
+        if len(lote) < 200:
+            return todas
+        page += 1
+        time.sleep(0.5)
+
+
+def rutas_categorias(categorias):
+    """{id: ["CAMA", "CAMA > SÁBANAS", …]}: cada categoría con ella misma y todas las de arriba, de la más general a la propia."""
+    por_id = {c["id"]: c for c in categorias}
+    out = {}
+    for cid in por_id:
+        nombres, actual, vistos = [], cid, set()
+        while actual in por_id and actual not in vistos:
+            vistos.add(actual)
+            nombres.append(_txt(por_id[actual].get("name")).strip())
+            actual = por_id[actual].get("parent")
+        nombres.reverse()
+        out[cid] = [" > ".join(nombres[:i]) for i in range(1, len(nombres) + 1)]
+    return out
+
+
+def resumir_producto(p, rutas=None):
+    """Una fila de mkt_producto + el resumen que va a mkt_producto_dia (precio y costo de la variante con más stock).
+    Con `rutas` (ver rutas_categorias) guarda además los grupos del producto: todas sus categorías y las de arriba."""
     variantes = []
     for v in p.get("variants") or []:
         precio = _num(v.get("price"))
@@ -80,6 +115,8 @@ def resumir_producto(p):
         "publicado": bool(p.get("published", True)), "imagen": (imgs[0].get("src") if imgs else None),
         "variantes": variantes, "actualizado_at": datetime.now(timezone.utc).isoformat(),
     }
+    if rutas is not None:
+        fila["categorias"] = sorted({r for c in (p.get("categories") or []) for r in rutas.get(c.get("id"), [])})
     resumen = {
         "stock": sum(v["stock"] for v in variantes),
         "precio_lista": rep["precio"] if rep else None,
@@ -370,7 +407,9 @@ def main():
 
     core.tnlog(f"Catálogo de Tienda Nube ({cfg.get('label', CANAL)})…")
     crudos = core.tn_get_products(cfg)
-    productos = {p["id"]: resumir_producto(p) for p in crudos}
+    categorias = traer_categorias(cfg)
+    rutas = rutas_categorias(categorias) if categorias is not None else None
+    productos = {p["id"]: resumir_producto(p, rutas) for p in crudos}
     variante_a_producto = {str(v["id"]): p["id"] for p in crudos for v in (p.get("variants") or [])}
     core.tnlog(f"  {len(productos)} productos, {len(variante_a_producto)} variantes")
 
@@ -431,7 +470,13 @@ def main():
         core.tnlog(f"(simulación) guardaría {len(catalogo)} productos, {len(dia)} filas por día, {len(horas)} por hora y {len(home)} en homepage")
         return
 
-    db.upsert(config, "mkt_producto", catalogo, on_conflict="product_id")
+    try:
+        db.upsert(config, "mkt_producto", catalogo, on_conflict="product_id")
+    except RuntimeError as e:
+        if "categorias" not in str(e):
+            raise
+        core.tnlog("  ⚠ falta la migración de estrategias (columna categorias): guardo el catálogo sin los grupos")
+        db.upsert(config, "mkt_producto", [{k: v for k, v in f.items() if k != "categorias"} for f in catalogo], on_conflict="product_id")
     # Dos envíos con las mismas columnas cada uno: si se mezclaran, PostgREST completaría con vacío lo que falte y pisaría
     # el stock, el precio y el costo de los días anteriores.
     db.upsert(config, "mkt_producto_dia", [f for f in dia if "stock" in f], on_conflict="fecha,product_id")

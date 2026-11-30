@@ -172,6 +172,18 @@ def test_trafico_primer_contacto_lee_las_dimensiones_del_primer_usuario():
     assert agrupar_trafico(filas, "primer") == {("2026-11-20", "primer", "google", "organic"): [5, 0, 0, 0, 0, 1, 1000.0]}
 
 
+def test_grupos_incluyen_las_categorias_de_arriba():
+    from reposicion.mkt_sync import rutas_categorias
+    rutas = rutas_categorias([{"id": 1, "name": {"es": "CAMA"}, "parent": None}, {"id": 2, "name": {"es": "SÁBANAS "}, "parent": 1},
+                              {"id": 3, "name": {"es": "KING"}, "parent": 2}, {"id": 4, "name": {"es": "BAÑO"}, "parent": 0}])
+    assert rutas[3] == ["CAMA", "CAMA > SÁBANAS", "CAMA > SÁBANAS > KING"]
+    p = producto()
+    p["categories"] = [{"id": 3, "name": {"es": "KING"}}, {"id": 2, "name": {"es": "SÁBANAS"}}, {"id": 4, "name": {"es": "BAÑO"}}, {"id": 99}]
+    fila, _ = resumir_producto(p, rutas)
+    assert fila["categorias"] == ["BAÑO", "CAMA", "CAMA > SÁBANAS", "CAMA > SÁBANAS > KING"]      # sin repetidos
+    assert "categorias" not in resumir_producto(p)[0]                                              # sin árbol no se pisa lo guardado
+
+
 if __name__ == "__main__":
     for nombre, fn in list(globals().items()):
         if nombre.startswith("test_"):

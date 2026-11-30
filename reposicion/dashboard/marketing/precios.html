@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Precios por estrategia · Marketing Pret a Home</title>
+  <link rel="icon" href="../proveedores/icon-192.png">
+  <meta name="theme-color" content="#F5F4F0">
+  <link rel="stylesheet" href="../proveedores/estilo.css?v=12">
+  <link rel="stylesheet" href="marketing.css?v=4">
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<script type="module">
+// Elegir productos (por grupo, semáforo, texto…), ver cómo quedarían los precios con una estrategia y su rentabilidad, y asignarla.
+// No cambia nada en la tienda: la asignación queda guardada en mkt_estrategia_productos.
+import { sb, $, $$, esc, guard, navMarketing, leerTodo } from '../proveedores/app.js';
+import { n0, pct, peso, sinDatos, SEM, chipSem, linkTienda, cargarTablero } from './mkt-lib.js';
+import { resumirProducto, detalle, problema } from './precios-calc.js';
+import { cargarBase, cargarAsignaciones, resumenConfig, fraseP } from './estrategias-lib.js';
+
+const perfil = await guard(['admin', 'dueno', 'marketing']);
+navMarketing(perfil, 'estrategias');
+
+const q = new URLSearchParams(location.search);
+const POR_PAGINA = 40, TOPE_CAMBIO = 10;
+let base, asignadas, productos;
+try {
+  const [b, a, cat, tab] = await Promise.all([cargarBase(), cargarAsignaciones(),
+    leerTodo('mkt_producto', 'product_id,handle,nombre,categorias,publicado,variantes', ['product_id']), cargarTablero()]);
+  base = b; asignadas = a;
+  const t = new Map(tab.map((r) => [r.product_id, r]));
+  productos = cat.map((p) => { const r = t.get(p.product_id) || {}; return { ...p, categorias: p.categorias || [], semaforo: r.semaforo, color: r.semaforo_base ?? r.semaforo,
+    stock: p.variantes.reduce((s, v) => s + Math.max(0, Number(v.stock) || 0), 0), visitas: r.visitas_7d || 0, unidades: r.unidades_7d || 0 }; })
+    .sort((x, y) => y.unidades - x.unidades || y.visitas - x.visitas || x.nombre.localeCompare(y.nombre));
+} catch (e) { $('#app').innerHTML = `<div class="cabecera"><div><h1>Precios por estrategia</h1></div></div>` + sinDatos(e); throw e; }
+
+const grupos = [...new Set(productos.flatMap((p) => p.categorias))].sort((a, b) => a.localeCompare(b, 'es'));
+const nombreGrupo = (g) => { const n = g.split(' > '); return '   '.repeat(n.length - 1) + n[n.length - 1]; };
+const st = { e: Number(q.get('e')) || base.estrategias[0]?.id || 0, grupo: grupos.includes(q.get('g')) ? q.get('g') : '', color: '', texto: '', stock: true, pub: true, actual: '', orden: '', pag: 0 };
+const sel = new Set(), abiertos = new Set();
+let calculos = new Map(), aviso = '';
+
+const estrategia = () => base.estrategias.find((x) => x.id === st.e);
+const nombreEst = (id) => base.estrategias.find((x) => x.id === id)?.nombre;
+function calc(p) {
+  if (!calculos.has(p.product_id)) calculos.set(p.product_id, resumirProducto(p.variantes, estrategia().config, base.medios, p.color));
+  return calculos.get(p.product_id);
+}
+const sinAcentos = (s) => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+function filtrados() {
+  const txt = sinAcentos(st.texto.trim());
+  const f = productos.filter((p) => (!st.pub || p.publicado) && (!st.stock || p.stock > 0) && (!st.grupo || p.categorias.includes(st.grupo))
+    && (!st.color || p.semaforo === st.color) && (!st.actual || (st.actual === '0' ? !asignadas.has(p.product_id) : asignadas.get(p.product_id) === Number(st.actual)))
+    && (!txt || sinAcentos(p.nombre).includes(txt) || p.variantes.some((v) => sinAcentos(v.sku || '').includes(txt))));
+  const k = { sube: (r) => -(r.cambio ?? -1e9), baja: (r) => r.cambio ?? 1e9, pierde: (r) => r.roiActual ?? 1e9 }[st.orden];
+  return k ? f.sort((a, b) => k(calc(a)) - k(calc(b))) : f;
+}
+
+const rango = (r) => (!r ? '—' : r[0] === r[1] ? peso(r[0]) : `${peso(r[0])} – ${peso(r[1])}`);
+const chipRoi = (v, min) => (v == null ? '—' : `<span class="chip ${v < 0 ? 'bad' : v < min - 0.05 ? 'warn' : 'ok'}">${pct(v, 0)}</span>`);
+const signo = (v) => (v == null ? '—' : (v > 0.05 ? '+' : '') + pct(v, 1));
+const chipCambio = (v) => (v == null ? '—' : `<span class="chip ${Math.abs(v) > TOPE_CAMBIO ? 'warn' : ''}" title="Cambio del precio que paga el cliente (promocional)">${signo(v)}</span>`);
+
+function variantesHtml(p, r) {
+  const c = estrategia().config;
+  return `<tr class="mk-sub"><td></td><td colspan="8"><div class="scroll"><table class="mk-chica"><thead><tr><th>Variante</th><th class="r">Stock</th><th class="r">Costo</th><th class="r">Lista hoy → nueva</th><th class="r">Promocional hoy → nuevo</th><th class="r">Ganancia por unidad hoy → nueva</th><th class="r">Sobre costo hoy → nueva</th></tr></thead><tbody>${
+    r.filas.map(({ v, r: x }) => x.motivo ? `<tr><td>${esc(v.nombre || v.sku || '—')}</td><td class="r">${n0(v.stock)}</td><td class="r">—</td><td colspan="4" class="muted">No se calcula: ${esc(x.motivo)}</td></tr>`
+      : `<tr><td>${esc(v.nombre || '—')}<div class="muted small">${esc(v.sku || '')}</div></td><td class="r">${n0(v.stock)}</td><td class="r">${peso(x.costo)}</td><td class="r">${peso(x.listaActual)} → <b>${peso(x.lista)}</b></td>
+        <td class="r">${peso(x.finalActual)} → <b>${peso(x.final)}</b></td><td class="r">${peso(x.gananciaActual)} → <b>${peso(x.gananciaNueva)}</b></td><td class="r">${chipRoi(x.roiActual, c.roi_min)} → ${chipRoi(x.roiNuevo, c.roi_min)}</td></tr>`).join('')}</tbody></table></div>
+    ${(() => { const x = r.filas.find((f) => !f.r.motivo); if (!x) return '';
+      return `<p class="small" style="margin:10px 0 4px;font-weight:600">Por forma de pago · ${esc(x.v.nombre || x.v.sku || 'primera variante')} a ${peso(x.r.final)}</p><div class="mk-pagos">${detalle(x.r.final, x.r.costo, base.medios, c).map((d) => `<span><b>${esc(d.nombre)}</b> paga ${peso(d.cobrado)} · ganás ${peso(d.ganancia)} (${pct(d.roi, 0)})</span>`).join('')}</div>`; })()}</td></tr>`;
+}
+
+function resumenHtml(lista) {
+  const calcs = lista.map(calc), ok = calcs.filter((r) => !r.motivo);
+  const prom = (k) => { const l = ok.filter((r) => r[k] != null); return l.length ? l.reduce((a, r) => a + r[k], 0) / l.length : null; };
+  const grandes = ok.filter((r) => r.cambio != null && Math.abs(r.cambio) > TOPE_CAMBIO).length, pierden = ok.filter((r) => r.pierdeHoy).length;
+  const kpi = (l, v, sub = '', cls = '') => `<div class="cc-card ${cls}"><div class="cc-label">${l}</div><div class="cc-valor">${v}</div>${sub ? `<div class="cc-sub">${sub}</div>` : ''}</div>`;
+  return `<div class="mk-kpis">
+    ${kpi(sel.size ? 'Productos marcados' : 'Productos filtrados', n0(lista.length), lista.length - ok.length ? `${n0(lista.length - ok.length)} sin costo: no se calculan` : 'todos con costo')}
+    ${kpi('Precio al cliente', signo(prom('cambio')), `promedio · ${n0(grandes)} cambian más de ${TOPE_CAMBIO} %`)}
+    ${kpi('Ganancia en el peor caso', `${pct(prom('roiActual'), 0)} → ${pct(prom('roiNuevo'), 0)}`, 'sobre el costo, hoy → con la estrategia')}
+    ${kpi('Ganancia por transferencia', `${pct(prom('roiTransferActual'), 0)} → ${pct(prom('roiTransferNuevo'), 0)}`, `con ${estrategia().config.transfer_off} % off, hoy → con la estrategia`)}
+    ${kpi('Hoy pierden plata', n0(pierden), 'alguna variante, en el peor caso', pierden ? 'alerta' : '')}
+  </div>`;
+}
+
+function pintar() {
+  if (!base.estrategias.length) { $('#app').innerHTML = '<div class="cabecera"><div><h1>Precios por estrategia</h1></div></div><div class="card"><h2>Primero creá una estrategia</h2><p><a class="btn primary" href="estrategias.html">Ir a Estrategias</a></p></div>'; return; }
+  if (!estrategia()) st.e = base.estrategias[0].id;
+  const c = estrategia().config, mal = problema(c, base.medios);
+  const foco = document.activeElement?.id === 'buscar' ? document.activeElement.selectionStart : null;
+  const f = mal ? [] : filtrados(), paginas = Math.max(1, Math.ceil(f.length / POR_PAGINA));
+  st.pag = Math.min(st.pag, paginas - 1);
+  const vis = f.slice(st.pag * POR_PAGINA, (st.pag + 1) * POR_PAGINA), marcados = productos.filter((p) => sel.has(p.product_id));
+  const todosVis = vis.length && vis.every((p) => sel.has(p.product_id));
+  const opcion = (v, t, actual) => `<option value="${esc(v)}" ${String(actual) === String(v) ? 'selected' : ''}>${esc(t)}</option>`;
+  $('#app').innerHTML = `
+  <div class="cabecera"><div><h1>Cómo quedarían los precios</h1><p><a href="estrategias.html">← Estrategias</a></p></div></div>
+  <div class="card"><div class="mk-par"><label class="mk-campo"><span>Estrategia</span><select id="est">${base.estrategias.map((e) => opcion(e.id, e.nombre, st.e)).join('')}</select><small>${esc(resumenConfig(c))}</small></label></div>
+    <p class="small" style="margin:8px 0 0">${mal ? `<span class="err">${esc(mal)}</span>` : fraseP(c, base.medios)}</p></div>
+  <div class="card"><div class="mk-filtros">
+      <label class="mk-campo"><span>Grupo de productos</span><select id="grupo">${opcion('', 'Todos', st.grupo)}${grupos.map((g) => opcion(g, nombreGrupo(g), st.grupo)).join('')}</select></label>
+      <label class="mk-campo"><span>Semáforo</span><select id="color">${opcion('', 'Todos', st.color)}${Object.entries(SEM).map(([k, s]) => opcion(k, s[0], st.color)).join('')}</select></label>
+      <label class="mk-campo"><span>Estrategia actual</span><select id="actual">${opcion('', 'Cualquiera', st.actual)}${opcion('0', 'Sin estrategia', st.actual)}${base.estrategias.map((e) => opcion(e.id, e.nombre, st.actual)).join('')}</select></label>
+      <label class="mk-campo"><span>Buscar nombre o SKU</span><input id="buscar" value="${esc(st.texto)}" autocomplete="off" placeholder="Escribí y apretá Enter"></label>
+      <label class="mk-campo"><span>Ordenar</span><select id="orden">${opcion('', 'Más vendidos primero', st.orden)}${opcion('sube', 'Los que más suben', st.orden)}${opcion('baja', 'Los que más bajan', st.orden)}${opcion('pierde', 'Peor ganancia hoy', st.orden)}</select></label></div>
+    <div class="row wrapRow" style="gap:16px;margin-top:10px"><label class="small"><input type="checkbox" id="stock" ${st.stock ? 'checked' : ''}> Solo con stock</label><label class="small"><input type="checkbox" id="pub" ${st.pub ? 'checked' : ''}> Solo publicados</label></div></div>
+  ${mal ? '' : resumenHtml(sel.size ? marcados : f)}
+  <div class="card tabla mk-sel"><div class="scroll"><table><thead><tr><th><input type="checkbox" id="todos" aria-label="Marcar los de esta página" ${todosVis ? 'checked' : ''}></th><th>Producto</th><th class="r">Stock</th><th class="r">Precio hoy</th><th class="r">Precio nuevo</th><th class="r">Cambio</th><th class="r">Ganancia hoy<div class="muted small" style="font-weight:400">peor caso</div></th><th class="r">Ganancia nueva<div class="muted small" style="font-weight:400">peor caso</div></th><th class="r">Transferencia<div class="muted small" style="font-weight:400">hoy → nueva</div></th></tr></thead><tbody>${
+    vis.map((p) => {
+      const r = calc(p), asig = asignadas.get(p.product_id), ab = abiertos.has(p.product_id);
+      const prod = `<td><div style="min-width:230px"><a class="prov" href="producto.html?id=${p.product_id}">${esc(p.nombre)}</a> ${linkTienda(p.handle)}<div class="small" style="margin-top:3px">${chipSem(p.semaforo)} ${asig ? `<span class="chip info">${esc(nombreEst(asig) || 'Estrategia')}</span>` : ''}${r.pierdeHoy ? ' <span class="chip bad">Pierde plata hoy</span>' : ''}${r.sinCosto ? ` <span class="chip warn">${r.sinCosto} sin costo</span>` : ''}
+        <button type="button" class="mk-ver" data-ver="${p.product_id}" aria-expanded="${ab}">${ab ? 'Ocultar' : `Ver ${p.variantes.length === 1 ? 'detalle' : p.variantes.length + ' variantes'}`}</button></div></div></td>`;
+      const caja = `<td><input type="checkbox" data-sel="${p.product_id}" aria-label="Marcar ${esc(p.nombre)}" ${sel.has(p.product_id) ? 'checked' : ''}></td>`;
+      if (r.motivo) return `<tr>${caja}${prod}<td class="r">${n0(p.stock)}</td><td colspan="6" class="muted">No se calcula: ${esc(r.motivo)}</td></tr>`;
+      return `<tr>${caja}${prod}<td class="r">${n0(p.stock)}</td><td class="r"><b>${rango(r.finalActual)}</b><div class="muted small tachado">${rango(r.listaActual)}</div></td><td class="r"><b>${rango(r.final)}</b><div class="muted small tachado">${rango(r.lista)}</div></td>
+        <td class="r">${chipCambio(r.cambio)}</td><td class="r">${chipRoi(r.roiActual, c.roi_min)}</td><td class="r">${chipRoi(r.roiNuevo, c.roi_min)}</td><td class="r">${chipRoi(r.roiTransferActual, c.roi_min)} → ${chipRoi(r.roiTransferNuevo, c.roi_min)}</td></tr>${ab ? variantesHtml(p, r) : ''}`;
+    }).join('') || '<tr><td colspan="9" class="muted" style="text-align:center;padding:24px">Ningún producto con esos filtros.</td></tr>'}</tbody></table></div>
+    <div class="mk-pie"><button class="btn sm" id="ant" ${st.pag <= 0 ? 'disabled' : ''}>← Anteriores</button><span>Página ${st.pag + 1} de ${paginas} · ${n0(f.length)} productos</span><button class="btn sm" id="sig" ${st.pag >= paginas - 1 ? 'disabled' : ''}>Siguientes →</button></div></div>
+  <div class="mk-barra"><span><b>${n0(sel.size)}</b> marcados de ${n0(f.length)} filtrados</span>
+    <button class="btn sm" id="marcar">Marcar los ${n0(f.length)} filtrados</button><button class="btn sm" id="limpiar" ${sel.size ? '' : 'disabled'}>Quitar marcas</button>
+    <span class="sp"></span><span class="small" id="aviso" role="status">${esc(aviso)}</span>
+    <button class="btn sm" id="csv" ${sel.size ? '' : 'disabled'}>Descargar planilla</button><button class="btn sm" id="quitar" ${sel.size ? '' : 'disabled'}>Quitar estrategia</button>
+    <button class="btn primary" id="asignar" ${sel.size && !mal ? '' : 'disabled'}>Asignar «${esc(estrategia().nombre)}»</button>
+    <button class="btn" disabled title="Próximo paso: cambiar los precios en Tienda Nube con confirmación">Aplicar en la tienda · pronto</button></div>`;
+  aviso = '';
+
+  if (foco != null) { const b = $('#buscar'); b.focus(); b.setSelectionRange(foco, foco); }
+  const cambiar = (k, v) => { st[k] = v; st.pag = 0; pintar(); };
+  $('#est').onchange = (e) => { calculos = new Map(); cambiar('e', Number(e.target.value)); };
+  for (const k of ['grupo', 'color', 'actual', 'orden']) $('#' + k).onchange = (e) => cambiar(k, e.target.value);
+  $('#buscar').onchange = (e) => cambiar('texto', e.target.value);
+  $('#stock').onchange = (e) => cambiar('stock', e.target.checked);
+  $('#pub').onchange = (e) => cambiar('pub', e.target.checked);
+  $('#todos').onchange = (e) => { vis.forEach((p) => (e.target.checked ? sel.add(p.product_id) : sel.delete(p.product_id))); pintar(); };
+  $$('[data-sel]').forEach((i) => { i.onchange = () => { const id = Number(i.dataset.sel); i.checked ? sel.add(id) : sel.delete(id); pintar(); }; });
+  $$('[data-ver]').forEach((b) => { b.onclick = () => { const id = Number(b.dataset.ver); abiertos.has(id) ? abiertos.delete(id) : abiertos.add(id); pintar(); }; });
+  $('#ant').onclick = () => { st.pag -= 1; pintar(); };
+  $('#sig').onclick = () => { st.pag += 1; pintar(); };
+  $('#marcar').onclick = () => { f.forEach((p) => sel.add(p.product_id)); pintar(); };
+  $('#limpiar').onclick = () => { sel.clear(); pintar(); };
+  $('#asignar').onclick = () => guardar(st.e);
+  $('#quitar').onclick = () => guardar(null);
+  $('#csv').onclick = () => descargar(marcados);
+}
+
+// Guarda (o quita) la estrategia en los productos marcados, de a 500.
+async function guardar(id) {
+  const ids = [...sel];
+  $$('.mk-barra button').forEach((b) => { b.disabled = true; });
+  $('#aviso').textContent = 'Guardando…';
+  try {
+    for (let i = 0; i < ids.length; i += 500) {
+      const lote = ids.slice(i, i + 500);
+      const { error } = id
+        ? await sb.from('mkt_estrategia_productos').upsert(lote.map((product_id) => ({ product_id, estrategia_id: id, asignado_at: new Date().toISOString() })), { onConflict: 'product_id' })
+        : await sb.from('mkt_estrategia_productos').delete().in('product_id', lote);
+      if (error) throw error;
+    }
+    aviso = id ? `Listo: ${n0(ids.length)} productos con «${nombreEst(id)}». En la tienda no cambió nada.` : `Listo: ${n0(ids.length)} productos sin estrategia.`;
+    sel.clear();
+  } catch (e) { aviso = 'No se pudo guardar: ' + e.message; }
+  asignadas = await cargarAsignaciones();
+  pintar();
+}
+
+// Planilla (CSV con punto y coma, para Excel en español): una fila por variante.
+function descargar(lista) {
+  const num = (v) => (v == null ? '' : String(Math.round(v * 100) / 100).replace('.', ','));
+  const celda = (v) => { let s = String(v ?? ''); if (/^[=+@]/.test(s)) s = "'" + s; return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const filas = [['Producto', 'Variante', 'SKU', 'Stock', 'Costo', 'Lista hoy', 'Promocional hoy', 'Lista nueva', 'Promocional nuevo', 'Cambio %', 'Ganancia s/costo hoy %', 'Ganancia s/costo nueva %', 'Transferencia hoy %', 'Transferencia nueva %']];
+  for (const p of lista) for (const { v, r } of calc(p).filas) filas.push(r.motivo ? [p.nombre, v.nombre, v.sku, v.stock, '', '', '', '', r.motivo]
+    : [p.nombre, v.nombre, v.sku, v.stock, num(r.costo), num(r.listaActual), num(r.finalActual), num(r.lista), num(r.final), num(r.cambio), num(r.roiActual), num(r.roiNuevo), num(r.roiTransferActual), num(r.roiTransferNuevo)]);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['﻿' + filas.map((f) => f.map(celda).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+  a.download = `precios-${estrategia().nombre.replace(/[^\wáéíóúñ-]+/gi, '-')}.csv`;
+  a.click(); URL.revokeObjectURL(a.href);
+}
+pintar();
+</script>
+</body>
+</html>
