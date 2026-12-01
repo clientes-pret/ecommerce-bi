@@ -349,6 +349,61 @@ def proponer(componentes, excluidas=(), repetir=REPETIR_PRODUCTO):
     return out
 
 
+def _cruce(neto, costo, desde, hasta, inicio):
+    """Precio (redondeado a $10 hacia arriba) entre `desde` y `hasta` desde el que lo que queda cubre el costo."""
+    def falta(p):
+        n = neto(p)
+        return None if n is None else costo - n
+
+    p = min(max(inicio, desde), hasta or inicio * 100)
+    f, pendiente = falta(p), -0.84   # cada peso de precio deja unos 84 centavos: se corrige con lo que contesta ML
+    for _ in range(10):
+        if f is None:
+            return None
+        nuevo = min(max(p - f / pendiente, desde), hasta or p * 100)
+        if abs(nuevo - p) <= 5:
+            break
+        fn = falta(nuevo)
+        if fn is not None and (fn - f) / (nuevo - p) < -0.2:
+            pendiente = (fn - f) / (nuevo - p)
+        p, f = nuevo, fn
+    p = math.ceil(p / 10) * 10
+    for _ in range(12):
+        if hasta:
+            p = min(p, hasta)
+        f = falta(p)
+        if f is None:
+            return None
+        if f <= 0:
+            return int(p)
+        p = math.ceil((p + max(f, 10)) / 10) * 10
+    return None
+
+
+def precio_minimo(neto, costo, referencia):
+    """Desde qué precio el kit no pierde (antes de impuestos). `neto(precio)` = lo que queda después de comisión y envío.
+
+    En $33.000 el envío pasa a pagarlo el vendedor, así que puede haber dos tramos: `minimo` (el precio más bajo que no
+    pierde) y, si es menor a $33.000 pero desde $33.000 vuelve a perder, `pierde_hasta` (desde ahí vuelve a ganar).
+    None si no se puede saber."""
+    if costo is None or neto(ENVIO_GRATIS_DESDE - 1) is None:
+        return None
+    tope = ENVIO_GRATIS_DESDE - 1
+    bajo = None
+    if neto(tope) >= costo:
+        bajo = _cruce(neto, costo, 100, tope, min(referencia, tope))
+    en_umbral = neto(ENVIO_GRATIS_DESDE)
+    if en_umbral is None:
+        return None
+    if en_umbral >= costo:
+        alto = ENVIO_GRATIS_DESDE
+    else:
+        alto = _cruce(neto, costo, ENVIO_GRATIS_DESDE, None, max(referencia, ENVIO_GRATIS_DESDE))
+    if bajo is None:
+        return None if alto is None else {"minimo": alto, "pierde_hasta": None}
+    return {"minimo": bajo, "pierde_hasta": alto if alto and alto > ENVIO_GRATIS_DESDE else None}
+
+
 def paquete(partes):
     """Medidas del paquete del kit para estimar el envío: se apilan por el lado más chico y se suman los pesos."""
     lados, peso = [0.0, 0.0, 0.0], 0.0

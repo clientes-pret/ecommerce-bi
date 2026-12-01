@@ -114,6 +114,34 @@ def test_pantalla_conoce_todas_las_combinaciones():
     assert all(g in {x for x, _ in k.GRUPOS.values()} for grupos in k.REGLAS.values() for g in grupos)
 
 
+def test_precio_minimo():
+    pedidos = []
+
+    def neto(p):   # 15 % de comisión; abajo de $33.000 cargo fijo, desde $33.000 envío a cargo del vendedor
+        pedidos.append(p)
+        return p * 0.85 - (3000 if p < 33000 else 10000)
+
+    def revisar(costo, referencia):
+        pedidos.clear()
+        r = k.precio_minimo(neto, costo, referencia)
+        assert len(pedidos) <= 25, len(pedidos)
+        for limite in (r["minimo"], r["pierde_hasta"]):
+            if limite and limite != 33000:
+                assert neto(limite) >= costo > neto(limite - 40), (costo, limite)
+        return r
+
+    r = revisar(50000, 65000)                       # solo se gana arriba de $33.000
+    assert r == {"minimo": 70590, "pierde_hasta": None}
+    r = revisar(10000, 60000)                       # se gana abajo, y arriba ya en $33.000
+    assert r["minimo"] == 15300 and r["pierde_hasta"] is None
+    r = revisar(24000, 60000)                       # se gana abajo, pero al pasar a $33.000 vuelve a perder
+    assert r["minimo"] == 31770 and r["pierde_hasta"] == 40000
+    r = revisar(26000, 20000)                       # abajo no alcanza ni en $32.999
+    assert r == {"minimo": 42360, "pierde_hasta": None}
+    assert k.precio_minimo(neto, None, 50000) is None
+    assert k.precio_minimo(lambda p: None, 1000, 50000) is None
+
+
 def test_precios_de_los_publicados():
     from reposicion import db, kits_ml_sync as s
 

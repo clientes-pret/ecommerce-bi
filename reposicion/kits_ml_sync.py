@@ -229,10 +229,17 @@ def estimador(ml, uid):
         kit = neto(p["precio_kit"], principal, dim) if dim else None
         sueltos = [neto(c["precio"], c) for c in partes]
         costos = [c.get("costo") for c in partes]
+        costo = None if None in costos else round(sum(costos), 2)
+
+        def queda(precio):
+            r = neto(precio, principal, dim)
+            return None if r is None else r["neto"]
+
         return {
             "kit": kit,
             "sueltos_neto": None if None in sueltos else round(sum(s["neto"] for s in sueltos), 2),
-            "costo": None if None in costos else round(sum(costos), 2),
+            "costo": costo,
+            "precio_minimo": kits.precio_minimo(queda, costo, p["precio_kit"]) if dim else None,
         }
 
     return estimar

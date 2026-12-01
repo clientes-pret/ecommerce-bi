@@ -22,6 +22,7 @@
     .kt-precio s { color: var(--muted); }
     .kt-cuentas { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; font-size: 13px; }
     .kt-cuentas dt { color: var(--muted); } .kt-cuentas dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+    .kt-cuentas dd.kt-tramo { grid-column: 1 / -1; text-align: left; }
     .kt-pie { display: flex; gap: 8px; flex-wrap: wrap; margin-top: auto; }
     .kt-aviso { background: var(--warn-bg); color: var(--warn); border-radius: 8px; padding: 10px 12px; font-size: 13px; overflow-wrap: anywhere; }
     .kt-aviso.malo { background: var(--bad-bg); color: var(--bad); }
@@ -105,6 +106,22 @@ const stockDe = (c) => [c.stock_full ? `Full ${c.stock_full}` : '', c.stock_depo
 const ofertaFuerte = (c) => c.precio_base && c.precio < c.precio_base * 0.7;
 const desactualizado = (k) => k.estado === 'publicada' && k.precio_publicado && Math.abs(k.precio_publicado - Math.floor(k.suma_hoy * 0.9)) > k.suma_hoy * 0.03;
 
+// Precio mínimo para no perder (antes de impuestos); lo calcula kits_ml_core.precio_minimo con cargos y envío de ML.
+// Desde $33.000 el envío pasa a tu cargo: puede haber un segundo tramo que también pierde (`pierde_hasta`).
+function minimo(k, precio) {
+  const m = k.estimacion?.precio_minimo;
+  if (!m) return { pierde: false, texto: 'No se pudo calcular el mínimo para no perder (falta el costo o el envío).' };
+  const tramo = m.pierde_hasta ? ` Entre $ 33.000 y ${plata(m.pierde_hasta)} también perdés, porque el envío pasa a tu cargo.` : '';
+  const pierde = precio > 0 && (precio < m.minimo || (!!m.pierde_hasta && precio >= 33000 && precio < m.pierde_hasta));
+  return { pierde, texto: `${pierde ? 'A ese precio perdés plata. ' : ''}Mínimo para no perder: ${plata(m.minimo)} (antes de impuestos).${tramo}` };
+}
+function filaMinimo(k, suma) {
+  const m = k.estimacion?.precio_minimo;
+  const margen = m && (m.minimo > suma ? 'más caro que sueltos' : `hasta ${Math.floor((1 - m.minimo / suma) * 100)}% de descuento`);
+  return `<dt>Precio mínimo para no perder</dt><dd>${m ? `<b>${plata(m.minimo)}</b><div class="${m.minimo > suma ? 'bad-t' : 'muted'}">${margen}</div>` : '—'}</dd>${
+    m?.pierde_hasta ? `<dd class="kt-tramo warn-t">Entre $ 33.000 y ${plata(m.pierde_hasta)} también perdés (envío a tu cargo).</dd>` : ''}`;
+}
+
 function producto(c) {
   return `<div class="kt-prod">${c.foto ? `<img src="${esc(c.foto)}" alt="" loading="lazy">` : '<img alt="">'}<div class="grow">
     <div class="t">${esc(c.titulo)}</div>
@@ -128,7 +145,8 @@ function tarjeta(k) {
       <dt>Te queda del kit (aprox.)</dt><dd>${plata(c.teQueda)}</dd>
       <dt>Costo de los productos</dt><dd>${plata(c.costo)}</dd>
       <dt>Ganancia del kit (antes de impuestos)</dt><dd class="${c.ganancia < 0 ? 'bad-t' : ''}">${plata(c.ganancia)}</dd>
-      <dt>Ganancia si se venden sueltos</dt><dd>${plata(c.gananciaSueltos)}</dd></dl>`}
+      <dt>Ganancia si se venden sueltos</dt><dd>${plata(c.gananciaSueltos)}</dd>
+      ${filaMinimo(k, suma)}</dl>`}
     ${desactualizado(k) ? `<div class="kt-aviso">Los productos cambiaron de precio: hoy el 10% menos sería ${plata(Math.floor(k.suma_hoy * 0.9))}. Cambialo en Mercado Libre.</div>` : ''}
     ${k.aviso ? `<div class="kt-aviso ${k.estado === 'publicando' ? 'malo' : ''}">${esc(k.aviso)}</div>` : ''}
     ${k.publicado_at ? `<div class="small muted">Publicado ${fechaHora(k.publicado_at)} por ${esc(k.publicado_por || '')}${k.foto_propia ? ' · con tu imagen' : ''}</div>` : ''}
@@ -227,7 +245,7 @@ async function revisar(k) {
     ${cambio ? `<div class="kt-aviso">Los precios cambiaron desde la propuesta (era ${plata(k.precio_kit)}). Las cuentas de la tarjeta son del precio anterior.</div>` : ''}
     <div><label for="tit">Nombre en Mercado Libre</label><input id="tit" maxlength="60" required value="${esc(k.titulo)}"><div class="small muted" id="largo"></div></div>
     <div><label for="precio">Precio del kit</label><input id="precio" type="number" min="1" max="${Math.floor(r.suma_hoy)}" step="1" required value="${r.precio_kit}">
-      <div class="small muted" id="desc"></div></div>
+      <div class="small muted" id="desc"></div><div class="small" id="minimo" role="status"></div></div>
     <div><label for="foto">Imagen del kit (opcional, JPG o PNG, ideal 1200 × 1200)</label><input id="foto" type="file" accept="image/jpeg,image/png"><img class="kt-vista" id="vista" alt="Vista previa de la imagen" hidden></div>
     <div class="kt-aviso malo" id="err" hidden></div>
     <p class="small muted" style="margin:0">Se crea una publicación nueva en la cuenta de Pret a Home. Los productos de un kit no se pueden cambiar después.</p>
@@ -237,6 +255,9 @@ async function revisar(k) {
     $('#largo').textContent = `${$('#tit').value.length} de 60 letras`;
     const p = Number($('#precio').value);
     $('#desc').textContent = p > 0 ? `${Math.round((1 - p / r.suma_hoy) * 1000) / 10}% menos que ${plata(r.suma_hoy)} por separado` : '';
+    const m = minimo(k, p);
+    $('#minimo').textContent = m.texto;
+    $('#minimo').className = `small ${m.pierde ? 'bad-t' : 'muted'}`;
   };
   $('#tit').oninput = cartel; $('#precio').oninput = cartel; cartel();
   $('#foto').onchange = () => {
@@ -273,7 +294,7 @@ function tanda() {
   if (!lista.length || !probado()) return;
   ventanaTanda({
     dlg, kits: lista, api, producto, plata, releer,
-    ganancia: (k) => cuentas(k).ganancia,
+    ganancia: (k) => cuentas(k).ganancia, minimo,
     publicado: (k) => { reemplazar(k); elegidos.delete(k.id); },
     ocupado: (si) => { publicando = si; },
     alTerminar: pintar,

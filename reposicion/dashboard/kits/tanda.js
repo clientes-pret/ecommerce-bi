@@ -7,7 +7,7 @@ export const MAX_TANDA = 10;
 const A_LA_VEZ = 3; // lecturas simultáneas al revisar
 const FOTO_MAX = 10 * 1024 * 1024;
 
-// ctx: { dlg, kits, api, producto, plata, ganancia, publicado(kit), releer(id), ocupado(si), alTerminar() }
+// ctx: { dlg, kits, api, producto, plata, ganancia, minimo(kit, precio), publicado(kit), releer(id), ocupado(si), alTerminar() }
 export function ventanaTanda(ctx) {
   const { dlg, kits, api, producto, plata } = ctx;
   dlg.innerHTML = `<form class="cuerpo" novalidate>
@@ -49,12 +49,15 @@ export function ventanaTanda(ctx) {
       ${r.componentes.map(producto).join('')}
       ${cambio ? `<div class="kt-aviso">Los precios cambiaron desde la propuesta (era ${plata(k.precio_kit)}).</div>` : ''}
       <div><label for="t${k.id}">Nombre en Mercado Libre</label><input id="t${k.id}" data-titulo maxlength="60" value="${esc(k.titulo)}"></div>
-      <div><label for="p${k.id}">Precio del kit</label><input id="p${k.id}" data-precio type="number" min="1" step="1" value="${r.precio_kit}"><div class="small muted" data-desc></div></div>
+      <div><label for="p${k.id}">Precio del kit</label><input id="p${k.id}" data-precio type="number" min="1" step="1" value="${r.precio_kit}"><div class="small muted" data-desc></div><div class="small" data-minimo role="status"></div></div>
       <div><label for="f${k.id}">Imagen (opcional)</label><input id="f${k.id}" data-imagen type="file" accept="image/jpeg,image/png"><img class="kt-vista" data-vista alt="Vista previa de la imagen" hidden></div>
       <div data-estado role="status"></div>`;
     const desc = () => {
       const p = Number($('[data-precio]', el).value);
       $('[data-desc]', el).textContent = p > 0 ? `${Math.round((1 - p / r.suma_hoy) * 1000) / 10}% menos que ${plata(r.suma_hoy)} por separado` : '';
+      const m = ctx.minimo(k, p);
+      $('[data-minimo]', el).textContent = m.texto;
+      $('[data-minimo]', el).className = `small ${m.pierde ? 'bad-t' : 'muted'}`;
     };
     $('[data-precio]', el).oninput = desc; desc();
     $('[data-incluir]', el).onchange = () => { el.classList.toggle('fuera', !$('[data-incluir]', el).checked); boton(); };
