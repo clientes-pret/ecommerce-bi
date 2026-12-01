@@ -54,10 +54,10 @@ const perfil = await guard(['admin', 'dueno']);
 
 // Mismas claves que REGLAS en reposicion/kits_ml_core.py (un test controla que no falte ninguna).
 const FAMILIAS = {
-  Cama: { sabanas_cover: 'Sábanas + Cover', cover_cortina: 'Cover + Cortinas', sabanas_cover_cortina: 'Sábanas + Cover + Cortinas' },
+  Cama: { sabanas_blancas_cover: 'Sábanas blancas + Cover de color', sabanas_cover_toalla: 'Sábanas + Cover + Toallas', sabanas_cover: 'Sábanas + Cover', cover_cortina: 'Cover + Cortinas', sabanas_cover_cortina: 'Sábanas + Cover + Cortinas' },
   Sillón: { sillon_manta: 'Funda de sillón + Manta' },
-  Baño: { bano_cortina_alfombra: 'Cortina de baño + Alfombra', bano_completo: 'Cortina de baño + Alfombra + Toallas' },
-  Mesa: { mesa_mantel: 'Mantel + Individuales o servilletas' },
+  Baño: { toallas_2: 'Toallas: 2 colores', toallas_3: 'Toallas: 3 colores', bano_cortina_alfombra: 'Cortina de baño + Alfombra', bano_completo: 'Cortina de baño + Alfombra + Toallas' },
+  Mesa: { mesa_cubiertos_individuales: 'Cubiertos + Individuales', mesa_cubiertos_repasador_mantel: 'Cubiertos + Repasador + Mantel', mesa_mantel: 'Mantel + Individuales o servilletas' },
   Bazar: { bazar_cubiertos: 'Cubiertos + Cuchillos', bazar_mate: 'Termo + Mate', bazar_jarra: 'Jarra + Vasos', bazar_cocina: 'Olla + Sartén', bazar_cafe: 'Cafetera + Tazas' },
 };
 const REGLAS = Object.assign({}, ...Object.values(FAMILIAS));

@@ -27,7 +27,8 @@ BUSQUEDAS = (
     (("sabanas", "juego de sabanas", "cubrecama", "cover", "quilt", "acolchado", "edredon", "plumon", "funda de acolchado"),
      TALLES + COLORES[1:]),
     (("cortina", "cortina blackout", "funda sillon", "funda sofa", "manta", "manta pie de cama", "cortina baño",
-      "alfombra baño", "toalla", "toallon", "juego toalla", "mantel", "individuales", "servilletas", "camino de mesa"), COLORES),
+      "alfombra baño", "toalla", "toallon", "juego toalla", "toalla cannon", "toalla danubio", "toallon kavanagh", "mantel",
+      "individuales", "servilletas", "camino de mesa", "repasador"), COLORES),
     (("cubiertos", "cuchillo", "termo", "mate", "jarra", "vasos", "copas", "olla", "cacerola", "bateria de cocina",
       "sarten", "cafetera", "taza"), MARCAS + COLORES[1:]),
 )

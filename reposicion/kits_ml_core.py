@@ -10,6 +10,12 @@ Reglas pedidas por el usuario (30/11/2026):
   - precio del kit = 10 % menos que la suma de lo que el cliente paga HOY por separado.
 Criterios agregados: en textiles los colores tienen que combinar (misma familia, o uno blanco); en bazar los dos
 productos son de la misma marca y, si ambos tienen color conocido, también combinan.
+
+Pedidas el 1/12/2026:
+  - toallas de la misma marca y modelo en colores distintos (2 o 3);
+  - sábanas blancas + cover de color;
+  - cubiertos + individuales, y cubiertos + repasador + mantel (repasador y mantel combinan entre sí);
+  - sábanas + cover + toallas.
 """
 
 import math
@@ -38,9 +44,10 @@ GRUPOS = {
     "MLA-TOILET_RUGS": ("alfombra_bano", "Alfombra de Baño"),
     "MLA-BATH_TOWELS": ("toalla", "Toallas"),
     "MLA-TABLECLOTHS": ("mantel", "Mantel"),
-    "MLA-PLACEMATS": ("complemento_mesa", "Individuales"),
+    "MLA-PLACEMATS": ("individual", "Individuales"),
     "MLA-FABRIC_NAPKINS": ("complemento_mesa", "Servilletas"),
     "MLA-TABLE_RUNNERS": ("complemento_mesa", "Camino de Mesa"),
+    "MLA-KITCHEN_TOWELS": ("repasador", "Repasador"),
     "MLA-FLATWARE_KITS": ("cubiertos", "Cubiertos"),
     "MLA-KITCHEN_KNIVES": ("cuchillos", "Cuchillos"),
     "MLA-THERMOSES": ("termo", "Termo"),
@@ -54,21 +61,29 @@ GRUPOS = {
     "MLA-MUGS": ("tazas", "Tazas"),
 }
 CON_TALLE = {"sabanas", "cover"}
+# El orden importa: las primeras eligen antes y se quedan con las combinaciones que comparten con las de abajo.
+# Un lugar puede aceptar varios grupos, separados por "|".
 REGLAS = {
+    "sabanas_blancas_cover": ("sabanas", "cover"),
+    "sabanas_cover_toalla": ("sabanas", "cover", "toalla"),
+    "toallas_2": ("toalla", "toalla"),
+    "toallas_3": ("toalla", "toalla", "toalla"),
+    "mesa_cubiertos_individuales": ("cubiertos", "individual"),
+    "mesa_cubiertos_repasador_mantel": ("cubiertos", "repasador", "mantel"),
     "sabanas_cover": ("sabanas", "cover"),
     "cover_cortina": ("cover", "cortina"),
     "sabanas_cover_cortina": ("sabanas", "cover", "cortina"),
     "sillon_manta": ("funda_sillon", "manta"),
     "bano_cortina_alfombra": ("cortina_bano", "alfombra_bano"),
     "bano_completo": ("cortina_bano", "alfombra_bano", "toalla"),
-    "mesa_mantel": ("mantel", "complemento_mesa"),
+    "mesa_mantel": ("mantel", "complemento_mesa|individual"),
     "bazar_cubiertos": ("cubiertos", "cuchillos"),
     "bazar_mate": ("termo", "mate"),
     "bazar_jarra": ("jarra", "vasos"),
     "bazar_cocina": ("olla", "sarten"),
     "bazar_cafe": ("cafetera", "tazas"),
 }
-CAMA = ("sabanas_cover", "cover_cortina", "sabanas_cover_cortina")
+CAMA = ("sabanas_blancas_cover", "sabanas_cover_toalla", "sabanas_cover", "cover_cortina", "sabanas_cover_cortina")
 
 
 def se_puede_combinar(grupo, titulo):
@@ -126,7 +141,7 @@ def talle(atributo, titulo):
 
 _FAMILIAS = (
     ("multicolor", None), ("estampad", None),
-    ("blanco", "blanco"), ("crudo", "blanco"), ("marfil", "blanco"),
+    ("blanco", "blanco"), ("white", "blanco"), ("crudo", "blanco"), ("marfil", "blanco"),
     ("gris", "gris"), ("perla", "gris"), ("plata", "gris"), ("cemento", "gris"),
     ("beige", "beige"), ("natural", "beige"), ("vison", "beige"), ("nude", "beige"), ("arena", "beige"), ("camel", "beige"),
     ("tostado", "beige"), ("crema", "beige"), ("manteca", "beige"), ("marron", "beige"), ("chocolate", "beige"),
@@ -218,12 +233,48 @@ def sin_repetidos(componentes):
 
 def marca_de(c):
     m = sin_acentos(c["marca"]).strip(" .")
-    return "pret" if m.startswith("pret") else m
+    if m.startswith("pret"):
+        return "pret"
+    return "cannon" if m.startswith("cannon") else m   # "Cannon Home" es la misma marca
+
+
+def _cantidad(titulo):
+    """Cuántas unidades dice el nombre ("Set X3"); 1 si no dice. No confunde medidas como "70x140" o "X 90cm"."""
+    m = re.search(r"\bx\s*([2-9])\b(?!\s*cm)", sin_acentos(titulo))
+    return int(m.group(1)) if m else 1
+
+
+def modelo_toalla(titulo):
+    """(tipo, gramaje, unidades): dos toallas son "el mismo modelo" si coinciden los tres (y la marca)."""
+    t = sin_acentos(titulo)
+    gramos = re.search(r"\b([3-9]\d{2})\s*(?:g|gr|grs|gramos)\b", t)
+    if "toallon" in t:
+        tipo = "juego" if re.search(r"toalla\b", t) else "toallon"
+    else:
+        tipo = "toalla"
+    if "secado rapido" in t:
+        tipo += " secado rapido"
+    return tipo, gramos.group(1) if gramos else "", _cantidad(t)
 
 
 def color_de_kit(regla, partes):
-    """Puntaje de la combinación, o None si esas piezas no van juntas (color o marca, según la familia)."""
+    """Puntaje de la combinación, o None si esas piezas no van juntas (color, marca o modelo, según la regla)."""
     familias = [c["familia"] for c in partes]
+    if regla.startswith("toallas_"):   # misma marca y modelo, colores distintos
+        if len({(marca_de(c), modelo_toalla(c["titulo"])) for c in partes}) != 1 or not marca_de(partes[0]):
+            return None
+        return 2.0 if None not in familias and len(set(familias)) == len(familias) else None
+    if regla == "sabanas_blancas_cover":
+        if familias[0] != "blanco" or any(f == "blanco" for f in familias[1:]):
+            return None
+        return 2.0
+    if regla.startswith("mesa_cubiertos_"):   # los cubiertos van con cualquier color; los textiles combinan entre sí
+        telas = [c["familia"] for c in partes if c["grupo"] != "cubiertos" and c["familia"]]
+        if len(telas) < 2:
+            return 0.0
+        return puntaje_color(telas)
+    if regla == "sabanas_cover_toalla" and any("secado rapido" in sin_acentos(c["titulo"]) for c in partes):
+        return None
     if not regla.startswith("bazar_"):
         return puntaje_color(familias)
     marcas = {marca_de(c) for c in partes}
@@ -244,31 +295,62 @@ def cuerpos(titulo):
     return f"{n} Cuerpo" if n == "1" else f"{n} Cuerpos"
 
 
-def titulo_kit(partes):
+def _cortar(palabras):
+    """Máximo 60 letras (límite de ML), sin cortar palabras ni terminar en un "+" o una "y"."""
+    out = ""
+    for p in " ".join(x for x in palabras if x).split():
+        if len(out) + len(p) + 1 > 60:
+            break
+        out = f"{out} {p}".strip()
+    return re.sub(r"(\s+(\+|y))+$", "", out)
+
+
+def _titulo_toallas(partes):
+    tipo, gramos, unidades = modelo_toalla(partes[0]["titulo"])
+    nombre = {"juego": "Juegos de Toallas", "toallon": "Toallones", "toalla": "Toallas"}[tipo.split()[0]]
+    if unidades > 1:
+        nombre = f"Packs x{unidades} {nombre.split()[0]}"
+    marca = marca_de(partes[0]).title()
+    colores = [c["color"].strip().title() for c in partes]
+    inicio = ["Kit", str(len(partes)), nombre, marca, f"{gramos}g" if gramos else ""]
+    completo = " ".join(x for x in inicio + [", ".join(colores[:-1]), "y", colores[-1]] if x)
+    # Un nombre cortado dejaría un color afuera: si no entran todos, se dice cuántos son.
+    return completo if len(completo) <= 60 else _cortar(inicio + [f"{len(partes)} Colores"])
+
+
+def titulo_kit(partes, regla=""):
     """Nombre para ML (máximo 60 letras), sin cortar palabras."""
-    nombres = " + ".join(c["tipo"] for c in partes)
+    if regla.startswith("toallas_"):
+        return _titulo_toallas(partes)
+    nombre = {}
+    if regla == "sabanas_blancas_cover":
+        nombre = {0: "Sábanas Blancas", 1: f'{partes[1]["tipo"]} {partes[1]["color"].strip().title()}'}
+    for i, c in enumerate(partes):
+        if c["grupo"] == "cubiertos":
+            piezas = re.search(r"\bx\s*(\d{2})\b|\b(\d{2})\s*piezas", sin_acentos(c.get("titulo", "")))
+            if piezas:
+                nombre[i] = f"Cubiertos {piezas.group(1) or piezas.group(2)} Piezas"
+        if c["grupo"] == "repasador" and _cantidad(c.get("titulo", "")) > 1:
+            nombre[i] = "Repasadores"
+    nombres = " + ".join(nombre.get(i, c["tipo"]) for i, c in enumerate(partes))
     medida = next((c["talle"] for c in partes if c["talle"]), "")
     medida = {"1½ plaza": "1 1/2 Plaza", "2 plazas": "2 Plazas", "1 plaza": "1 Plaza"}.get(medida, medida)
     for c in partes:  # en fundas de sillón el comprador necesita saber para cuántos cuerpos es
         if c["grupo"] == "funda_sillon":
             medida = cuerpos(c.get("titulo", ""))
     colores = []
-    for c in partes:
-        nombre = c["color"].strip().title()
-        if nombre and nombre not in colores:
-            colores.append(nombre)
+    mesa = regla.startswith("mesa_cubiertos_")   # el color que distingue al kit es el de los textiles
+    for c in (x for x in partes if not (mesa and x["grupo"] == "cubiertos")):
+        color = c["color"].strip().title()
+        if color and color not in colores and sin_acentos(color) != "unico":
+            colores.append(color)
     palabras = ["Kit", nombres, medida]
-    if len(colores) == 1:
+    if len(colores) == 1 and regla != "sabanas_blancas_cover":
         palabras.append(colores[0])
     marcas = {marca_de(c) for c in partes}
     if len(marcas) == 1 and marcas != {""}:
         palabras.append("Pret" if marcas == {"pret"} else partes[0]["marca"].strip().title())
-    out = ""
-    for p in " ".join(x for x in palabras if x).split():
-        if len(out) + len(p) + 1 > 60:
-            break
-        out = f"{out} {p}".strip()
-    return out.rstrip(" +")
+    return _cortar(palabras)
 
 
 def clave(partes):
@@ -292,7 +374,7 @@ def _combinaciones(regla, por_grupo):
     for g in grupos:
         siguiente = []
         for parcial in armadas:
-            for c in por_grupo.get(g, []):
+            for c in (c for opcion in g.split("|") for c in por_grupo.get(opcion, [])):
                 medida = next((p["talle"] for p in parcial if p["talle"]), None)
                 if c["talle"] and medida and c["talle"] != medida:
                     continue
@@ -343,7 +425,7 @@ def proponer(componentes, excluidas=(), repetir=REPETIR_PRODUCTO):
                     elegidas += 1
                     out.append({
                         "clave": k, "regla": regla, "solo_full": solo_full, "talle": medida or None,
-                        "titulo": titulo_kit(partes), "componentes": partes, "puntaje": puntos,
+                        "titulo": titulo_kit(partes, regla), "componentes": partes, "puntaje": puntos,
                         "suma_hoy": round(sum(c["precio"] for c in partes), 2), "precio_kit": precio_kit(partes),
                     })
     return out

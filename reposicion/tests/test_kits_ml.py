@@ -4,7 +4,7 @@ from reposicion import kits_ml_core as k
 
 def prod(up, grupo, precio, talle=None, color="Gris", full=10, dep=0, vendidas=5, sku=None, marca="Pret."):
     tipo = next(nombre for g, nombre in k.GRUPOS.values() if g == grupo)
-    return {"up": up, "sku": sku or up, "grupo": grupo, "tipo": tipo, "talle": talle, "color": color,
+    return {"up": up, "sku": sku or up, "grupo": grupo, "tipo": tipo, "talle": talle, "color": color, "titulo": tipo,
             "familia": k.familia_color(color), "marca": marca, "precio": precio, "stock_full": full,
             "stock_deposito": dep, "vendidas": vendidas, "medidas": {}}
 
@@ -111,7 +111,56 @@ def test_pantalla_conoce_todas_las_combinaciones():
     pantalla = (Path(__file__).parent.parent / "dashboard" / "kits" / "index.html").read_text()
     faltan = [r for r in k.REGLAS if f"{r}: '" not in pantalla]
     assert not faltan, faltan
-    assert all(g in {x for x, _ in k.GRUPOS.values()} for grupos in k.REGLAS.values() for g in grupos)
+    conocidos = {x for x, _ in k.GRUPOS.values()}
+    assert all(g in conocidos for grupos in k.REGLAS.values() for lugar in grupos for g in lugar.split("|"))
+
+
+def _con_nombre(p, titulo):
+    return {**p, "titulo": titulo}
+
+
+def test_toallas_misma_marca_colores_distintos():
+    t = lambda up, color, nombre, marca="Cannon": _con_nombre(prod(up, "toalla", 100, color=color, marca=marca), nombre)
+    juego = "Juego Toalla Y Toallón Cannon 520g Algodón"
+    comp = [t("a", "Gris", juego), t("b", "Celeste", "Set Toalla Toallon Cannon Classic 520 Gramos", "Cannon Home"),
+            t("c", "Azul", juego),                      # misma familia que celeste: no van juntas
+            t("d", "Rojo", "Juego Toalla Toallón Cannon 650 Gramos"),     # otro gramaje
+            t("e", "Verde", "Set X2 Juegos Toalla Toallón Cannon 520g"),  # otra cantidad
+            t("f", "Rosa", juego, "Danubio")]           # otra marca
+    out = {p["clave"]: p for p in k.proponer(comp) if p["regla"].startswith("toallas_")}
+    assert set(out) == {"a|b", "a|c"}, set(out)
+    assert out["a|b"]["titulo"].startswith("Kit 2 Juegos de Toallas Cannon 520g") and len(out["a|b"]["titulo"]) <= 60
+    tres = [t(x, color, juego) for x, color in (("g", "Verde oscuro"), ("h", "Rosa"), ("i", "Violeta"))]
+    largo = next(p["titulo"] for p in k.proponer(tres) if p["regla"] == "toallas_3")
+    assert largo == "Kit 3 Juegos de Toallas Cannon 520g 3 Colores", largo
+    assert k.modelo_toalla("Toallón Cannon Liso De 1.5m X 90cm") == ("toallon", "", 1)
+    assert k.modelo_toalla("Toallon Secado Rápido Liso 70x140 Cm") == ("toallon secado rapido", "", 1)
+    assert k.modelo_toalla("Set X3 Toallon Danubio Spa") == ("toallon", "", 3)
+
+
+def test_sabanas_blancas_cover_de_color_y_con_toallas():
+    comp = [prod("s1", "sabanas", 100, "Queen", color="Blanco"), prod("s2", "sabanas", 100, "Queen", color="Gris"),
+            prod("c1", "cover", 100, "Queen", color="Verde"), prod("c2", "cover", 100, "Queen", color="Blanco"),
+            prod("c3", "cover", 100, "King", color="Rojo"), _con_nombre(prod("t1", "toalla", 50, color="Blanco"), "Toallón liso"),
+            _con_nombre(prod("t2", "toalla", 50, color="Blanco"), "Toallón Secado Rápido")]
+    out = k.proponer(comp)
+    blancas = [p for p in out if p["regla"] == "sabanas_blancas_cover"]
+    assert [p["clave"] for p in blancas] == ["c1|s1"]
+    assert blancas[0]["titulo"] == "Kit Sábanas Blancas + Cubrecama Verde Queen Pret"
+    con_toalla = [p["clave"] for p in out if p["regla"] == "sabanas_cover_toalla"]
+    assert "c1|s1|t1" in con_toalla and not any("t2" in x or "c3" in x for x in con_toalla)
+
+
+def test_cubiertos_con_mesa():
+    cub = _con_nombre(prod("cu", "cubiertos", 900, color="Único", marca="Volf"), "Set Cubiertos X24 Volf")
+    comp = [cub, prod("in", "individual", 100, color="Verde"),
+            _con_nombre(prod("re", "repasador", 50, color="Gris"), "Repasador Set X3"),
+            prod("ma", "mantel", 200, color="Gris"), prod("mr", "mantel", 200, color="Rojo")]
+    out = {p["clave"]: p for p in k.proponer(comp)}
+    assert out["cu|in"]["titulo"] == "Kit Cubiertos 24 Piezas + Individuales Verde"
+    assert out["cu|ma|re"]["titulo"] == "Kit Cubiertos 24 Piezas + Repasadores + Mantel Gris"
+    assert "cu|mr|re" not in out                       # repasador gris y mantel rojo no combinan
+    assert [p["clave"] for p in k.proponer([prod("ma", "mantel", 2), prod("in", "individual", 1)])] == ["in|ma"]
 
 
 def test_precio_minimo():
