@@ -118,6 +118,12 @@ export function medidasNumeros(attrs: { id: string; value_name?: string | null }
   return { alto, ancho, largo, peso_g: Number(peso) };
 }
 
+/** Pestaña que se puede pedir: «debajo de Pret» es solo del administrador (los revendedores solo ven las que pierden). */
+export function vistaPermitida(admin: boolean, pedida: unknown): "pierde" | "bajo" | null {
+  if (pedida === "bajo") return admin ? "bajo" : null;
+  return "pierde";
+}
+
 // ── Aplicar un cambio de precio desde el panel «Precios bajos» ──
 export interface Cambio { revendedor_id: number; ml_item_id: string; precio_actual: number; precio_nuevo: number }
 export const MAX_CAMBIOS_POR_PEDIDO = 20;

@@ -19,7 +19,7 @@ import {
   publicacionesPret, publicarProducto, recargoCuotasEstimado, supabase, tokenPret, medidasGuardadas,
 } from "./nucleo.ts";
 import { analizarPendientes, aplicarCambios, cargosML, envioVendedor, impuestosPct, listaPrecios, probarPrecio } from "./precios_ml.ts";
-import { convieneBajar, cuenta, dimensiones, ENVIO_GRATIS_DESDE, leerCambios, precioParaGanancia } from "./precios.ts";
+import { convieneBajar, cuenta, dimensiones, ENVIO_GRATIS_DESDE, leerCambios, precioParaGanancia, vistaPermitida } from "./precios.ts";
 import { marcaDe } from "./logic.ts";
 import { etiquetas, listarVentas, type Quien } from "./ventas.ts";
 import {
@@ -320,7 +320,14 @@ Deno.serve(async (req) => {
       try { body = await req.json(); } catch { /* vacío */ }
       const mia = q.rev as Revendedor | null;
       if (!q.admin && (mia!.estado === "inactivo" || !(await cuentaPuedePublicar(mia!)))) return fallo("Tu cuenta de Mercado Libre no está conectada o está desactivada: hablá con Pret a Home.", 409);
-      if (ruta.endsWith("/precios/lista")) return json(await listaPrecios(body.vista === "bajo" ? "bajo" : "pierde", q.admin ? null : mia!.id));
+      if (ruta.endsWith("/precios/lista")) {
+        const vista = vistaPermitida(q.admin, body.vista);
+        if (!vista) return fallo("Esa sección es solo para el administrador.", 403);
+        const r = await listaPrecios(vista, q.admin ? null : mia!.id);
+        // El revendedor no ve ni la cantidad de la sección de Pret.
+        if (!q.admin) r.totales = { ...r.totales, bajo: 0 };
+        return json(r);
+      }
       if (ruta.endsWith("/precios/probar")) {
         const revId = q.admin ? Number(body.revendedor_id) : mia!.id, precio = Number(body.precio);
         if (!(precio > 0)) return fallo("Precio inválido.");

@@ -39,7 +39,8 @@ const VISTAS = { pierde: 'Pierden plata', bajo: 'Más de 10 % debajo de Pret' };
 const TIPO = { gold_special: 'Clásica', gold_pro: 'Premium' };
 const NOMBRE_OP = { ganancia: 'Ganar 10 %', bajo33: 'Bajar a $ 32.999', pret: 'Precio final de Pret a Home' };
 
-let vista = new URLSearchParams(location.search).get('vista') === 'bajo' ? 'bajo' : 'pierde';
+// «Debajo de Pret» es solo del administrador: el revendedor ve únicamente las que pierden plata.
+let vista = admin && new URLSearchParams(location.search).get('vista') === 'bajo' ? 'bajo' : 'pierde';
 let datos = null, error = '', pag = 0, filtroRev = '', busca = '', estrategia = 'fila';
 const sel = new Set();
 const elegida = new Map(); // clave de fila → 'ganancia' | 'bajo33' | 'pret' | 'otro'
@@ -115,7 +116,7 @@ function pintar() {
   $('#cuerpo').innerHTML = `
   ${faltan > 0 ? `<section class="card" style="background:#FFF1C2;border-color:#EBD58A"><b>Todavía se están calculando los precios:</b> ${num.format(Number(av.calculadas || 0))} de ${num.format(Number(av.activas || 0))} publicaciones. Se completan solas en un rato; actualizá la página para ver las nuevas.</section>` : ''}
   <div class="row wrapRow between" style="margin-bottom:12px">
-    <div class="seg" role="group" aria-label="Qué ver">${Object.entries(VISTAS).map(([v, t]) => `<button type="button" data-vista="${v}" aria-pressed="${v === vista}">${t} (${num.format(datos.totales[v] || 0)})</button>`).join('')}</div>
+    ${admin ? `<div class="seg" role="group" aria-label="Qué ver">${Object.entries(VISTAS).map(([v, t]) => `<button type="button" data-vista="${v}" aria-pressed="${v === vista}">${t} (${num.format(datos.totales[v] || 0)})</button>`).join('')}</div>` : '<span></span>'}
     <span class="muted small">${av.mas_nuevo ? `Último cálculo: ${fechaHora(av.mas_nuevo)}` : ''} <button class="btn sm" id="recargar">Actualizar</button></span></div>
   <section class="card tabla">
     <div class="cab"><div><h2>${VISTAS[vista]}</h2><span class="muted">${vista === 'pierde'
