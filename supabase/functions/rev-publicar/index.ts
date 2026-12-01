@@ -19,7 +19,7 @@ import {
   publicacionesPret, publicarProducto, recargoCuotasEstimado, supabase, tokenPret, medidasGuardadas,
 } from "./nucleo.ts";
 import { analizarPendientes, aplicarCambios, cargosML, envioVendedor, impuestosPct, listaPrecios, probarPrecio } from "./precios_ml.ts";
-import { convieneBajar, cuenta, dimensiones, ENVIO_GRATIS_DESDE, leerCambios, precioParaGanancia, vistaPermitida } from "./precios.ts";
+import { convieneBajar, cuenta, dimensiones, ENVIO_GRATIS_DESDE, leerCambios, precioParaGanancia, sinPrecioDePret, vistaPermitida } from "./precios.ts";
 import { marcaDe } from "./logic.ts";
 import { etiquetas, listarVentas, type Quien } from "./ventas.ts";
 import {
@@ -325,7 +325,7 @@ Deno.serve(async (req) => {
         if (!vista) return fallo("Esa sección es solo para el administrador.", 403);
         const r = await listaPrecios(vista, q.admin ? null : mia!.id);
         // El revendedor no ve ni la cantidad de la sección de Pret.
-        if (!q.admin) r.totales = { ...r.totales, bajo: 0 };
+        if (!q.admin) { r.totales = { ...r.totales, bajo: 0 }; r.filas = r.filas.map(sinPrecioDePret); }
         return json(r);
       }
       if (ruta.endsWith("/precios/probar")) {

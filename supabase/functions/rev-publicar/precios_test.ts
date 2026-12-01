@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { type BuscarCargo, convieneBajar, cuenta, type Datos, dimensiones, leerCambios, medidasNumeros, motivoNoAplicar, opciones, precioParaGanancia, vistaPermitida } from "./precios.ts";
+import { type BuscarCargo, convieneBajar, cuenta, type Datos, dimensiones, leerCambios, medidasNumeros, motivoNoAplicar, opciones, precioParaGanancia, sinPrecioDePret, vistaPermitida } from "./precios.ts";
 
 // Cargos como los medidos el 1/12/2026 en manteles: Clásica 14,5 % + fijo por escalón; sin fijo desde $33.000.
 const cargos: BuscarCargo = (p) => {
@@ -86,4 +86,15 @@ Deno.test("la pestaña «debajo de Pret» es solo del administrador", () => {
   assertEquals(vistaPermitida(false, "pierde"), "pierde");
   assertEquals(vistaPermitida(false, undefined), "pierde");
   assertEquals(vistaPermitida(true, undefined), "pierde");
+});
+
+Deno.test("el revendedor no recibe los precios de Pret ni la opción de igualarlos", () => {
+  const f = { ml_item_id: "MLA1", precio: 100, pret: 300, pret_final: 250, opciones: [{ clave: "ganancia", precio: 200 }, { clave: "pret", precio: 250 }, { clave: "bajo33", precio: 32999 }] };
+  const r = sinPrecioDePret(f);
+  assertEquals(r.pret, null);
+  assertEquals(r.pret_final, null);
+  assertEquals(r.opciones.map((o) => o.clave), ["ganancia", "bajo33"]);
+  assertEquals(r.precio, 100);
+  assertEquals(f.opciones.length, 3); // no toca el original
+  assertEquals(sinPrecioDePret({ opciones: null as unknown as [] }).opciones, []);
 });

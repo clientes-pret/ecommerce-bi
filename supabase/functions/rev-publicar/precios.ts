@@ -118,6 +118,12 @@ export function medidasNumeros(attrs: { id: string; value_name?: string | null }
   return { alto, ancho, largo, peso_g: Number(peso) };
 }
 
+/** Lo que ve un revendedor de una fila: sin los precios de Pret a Home (ni la opción de igualarlos), para que no los compare. */
+export function sinPrecioDePret<T extends Record<string, unknown>>(fila: T): T {
+  const ops = Array.isArray(fila.opciones) ? (fila.opciones as { clave?: string }[]).filter((o) => o?.clave !== "pret") : [];
+  return { ...fila, pret: null, pret_final: null, opciones: ops };
+}
+
 /** Pestaña que se puede pedir: «debajo de Pret» es solo del administrador (los revendedores solo ven las que pierden). */
 export function vistaPermitida(admin: boolean, pedida: unknown): "pierde" | "bajo" | null {
   if (pedida === "bajo") return admin ? "bajo" : null;

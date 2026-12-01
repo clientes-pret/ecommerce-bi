@@ -64,7 +64,8 @@ function nuevoDe(f, como = null) {
 }
 const quedaTxt = (q, p) => (q == null ? '<span class="muted">sin calcular</span>' : `<span class="${q < 0 ? 'neg' : 'pos'}">${q < 0 ? 'perdés' : 'quedan'} ${peso0(Math.abs(q))}</span>${p ? ` <span class="muted">(${Math.round(q / p * 100)} %)</span>` : ''}`);
 // Contra el precio FINAL de Pret (con su promoción): es lo que paga su cliente. La lista se muestra al lado.
-const refPret = (f) => f.pret_final ?? f.pret;
+// El revendedor no ve ni compara con los precios de Pret (la función tampoco se los manda).
+const refPret = (f) => (admin ? f.pret_final ?? f.pret : null);
 const vsPret = (p, pret) => { if (!pret) return ''; const d = Math.round((p / pret - 1) * 100); return d === 0 ? 'igual que Pret' : `${Math.abs(d)} % ${d < 0 ? 'más barato' : 'más caro'} que el final de Pret`; };
 // Siempre los dos precios de Pret, con su nombre: el final (con su promoción) es contra el que se compara; la lista, al lado.
 const pretTxt = (f) => {
@@ -98,7 +99,7 @@ function filaHTML(f) {
       <div class="detalle">${admin ? `<b>${esc(f.revendedor || '')}</b> · ` : ''}${esc(f.sku || '')} · ${TIPO[f.tipo] || esc(f.tipo || '')}${f.catalogo ? ' · catálogo' : ''}<br>
       <a href="${esc(f.permalink || '#')}" target="_blank" rel="noopener">${esc(f.ml_item_id)} ↗</a></div></th>
     <td data-label="Precio hoy" class="num"><b>${peso0(f.precio)}</b>${promo ? `<div class="detalle warn-t">con promoción (lista ${peso0(f.precio_lista)})</div>` : ''}
-      <div class="detalle">${pretTxt(f)}${refPret(f) ? `<br>${vsPret(f.precio, refPret(f))}` : ''}</div></td>
+      ${admin ? `<div class="detalle">${pretTxt(f)}${refPret(f) ? `<br>${vsPret(f.precio, refPret(f))}` : ''}</div>` : ''}</td>
     <td data-label="Hoy por unidad">${f.queda == null ? `<span class="muted small">${esc(f.problema || 'sin calcular')}</span>` : `${quedaTxt(f.queda, f.precio)}
       <div class="detalle">Mercado Libre ${peso0(f.cargo)}<br>${f.envio ? `Envío ${peso0(f.envio)}${paqueteTxt(f.paquete)}<br>` : ''}Impuestos ${peso0(f.impuestos)}<br>${admin ? 'Mayorista' : 'Tu costo'} ${peso0(f.costo)}</div>`}</td>
     <td class="full" data-label="Precio nuevo">${h ? `<div class="${h.ok ? 'pos' : 'neg'} small">${esc(h.texto)}</div>` : ''}${h?.ok || f.costo == null ? '' : `<div class="ops">${opciones}
