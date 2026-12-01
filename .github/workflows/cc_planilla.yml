@@ -1,0 +1,41 @@
+name: Cuenta corriente — planilla de proveedores
+
+# Sin "schedule" a propósito: lo dispara pg_cron de Supabase a las 7, 12, 15 y 19 hs de Argentina
+# (supabase/migrations/20261201150100_cc_planilla_horarios.sql). El registro es público: el job no imprime datos.
+on:
+  workflow_dispatch:
+    inputs:
+      simular:
+        description: "Solo probar: no cambia movimientos, deja el resumen en la base"
+        type: boolean
+        default: false
+      forzar:
+        description: "Aplicar aunque se pasen los topes de cantidad de cambios"
+        type: boolean
+        default: false
+
+concurrency:
+  group: cc-planilla
+  cancel-in-progress: false
+
+jobs:
+  cc_planilla:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r reposicion/requirements.txt google-auth
+      - run: |
+          ARGS="--aplicar"
+          if [ "$SIMULAR" = "true" ]; then ARGS="--prueba"; fi
+          if [ "$FORZAR" = "true" ]; then ARGS="$ARGS --forzar"; fi
+          python3 -m reposicion.cc_planilla_sync $ARGS
+        env:
+          CONFIG_JSON: ${{ secrets.CONFIG_JSON }}
+          GOOGLE_SA_PLANILLA_JSON: ${{ secrets.GOOGLE_SA_PLANILLA_JSON }}
+          CC_PLANILLA_ID: ${{ secrets.CC_PLANILLA_ID }}
+          SIMULAR: ${{ inputs.simular }}
+          FORZAR: ${{ inputs.forzar }}

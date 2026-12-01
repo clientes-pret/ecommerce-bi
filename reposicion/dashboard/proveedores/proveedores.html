@@ -13,6 +13,7 @@
 <script type="module">
 import { sb, $, esc, guard, nav, peso0, fecha, hoy } from './app.js';
 import { diasEntre, semaforo } from './analisis.js?v=5';
+import { estadoPlanilla } from './planilla.js?v=1';
 const perfil = await guard(['admin', 'dueno']);
 nav(perfil, 'prov');
 const H = hoy();
@@ -24,6 +25,7 @@ const conSaldo = rows.filter((r) => r.saldo > 1);
 const olvidados = conSaldo.filter((r) => (r.dPago ?? 999) > 60);
 $('#app').innerHTML = `<div class="cabecera"><div><h1>Cuenta corriente</h1><p>Proveedores · cuánto le debés a cada uno · al ${fecha(H)}</p></div>
   <div class="row wrapRow"><a class="btn" href="nuevo.html?tipo=comprobante">Cargar factura</a><a class="btn" href="agenda.html?nuevo=1">Agendar pago</a><a class="btn primary" href="nuevo.html?tipo=pago">Registrar pago</a></div></div>
+<div id="planilla"></div>
 <div class="centro-comando">
   <div class="cc-card"><div class="cc-label">Deuda total</div><div class="cc-valor num">${peso0(conSaldo.reduce((a, r) => a + r.saldo, 0))}</div><div class="cc-sub">${conSaldo.length} proveedores con saldo, de ${rows.filter((r) => r.activo).length} activos</div></div>
   <div class="cc-card ${olvidados.length ? 'alerta' : ''}"><div class="cc-label">Sin pagar hace +60 días</div><div class="cc-valor num">${peso0(olvidados.reduce((a, r) => a + r.saldo, 0))}</div><div class="cc-sub">${olvidados.length} proveedores con deuda</div></div>
@@ -51,6 +53,7 @@ function pintar() {
 $('#q').onkeydown = (e) => { if (e.key === 'Enter' && vista[0]) location.href = 'proveedor.html?id=' + vista[0].proveedor_id; };
 document.querySelectorAll('th.ord').forEach((th) => (th.onclick = () => { const o = th.dataset.o; dir = orden === o ? -dir : (o === 'nombre' ? 1 : o === 'dPago' || o === 'dIng' ? -1 : -1); orden = o; pintar(); }));
 pintar();
+estadoPlanilla().then((html) => ($('#planilla').innerHTML = html));
 </script>
 </body>
 </html>
