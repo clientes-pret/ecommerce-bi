@@ -33,6 +33,7 @@ export interface ItemML {
   variations?: VariacionML[];
   pictures?: { id: string; secure_url?: string; url?: string }[];
   seller_custom_field?: string | null;
+  sale_terms?: Atributo[];
 }
 
 // Atributos que NO se copian: son de la cuenta de Pret, los calcula ML, o ML los rechaza ("not modifiable").
@@ -54,6 +55,15 @@ export function medidasPaquete(attrs: Atributo[] | undefined): Atributo[] {
   return m.length === 4 ? m : [];
 }
 const SIN_GTIN = "El producto no tiene código registrado";
+
+// Condiciones de venta que van SIEMPRE en lo que publica un revendedor (pedido del usuario, 27/11/2026): sin retiro en
+// persona y con "Garantía del vendedor". El plazo es el de la publicación de Pret a Home; si no lo tiene, 5 días.
+const ENVIO = { mode: "me2", local_pick_up: false, free_shipping: false };
+export const PLAZO_GARANTIA_POR_DEFECTO = "5 días";
+export function garantia(deLaPublicacionPret?: Atributo[]): Atributo[] {
+  const plazo = deLaPublicacionPret?.find((t) => t.id === "WARRANTY_TIME")?.value_name || PLAZO_GARANTIA_POR_DEFECTO;
+  return [{ id: "WARRANTY_TYPE", value_name: "Garantía del vendedor" }, { id: "WARRANTY_TIME", value_name: plazo }];
+}
 
 const norm = (s: string | null | undefined) => String(s ?? "").trim().toLowerCase();
 
@@ -167,12 +177,13 @@ export function payloadTradicional(it: ItemML, o: OpcionesTradicional): Record<s
     pictures: o.fotos.slice(0, MAX_FOTOS).map((source) => ({ source })),
     attributes: attrs,
     ...(sku ? { seller_custom_field: sku } : {}),
-    shipping: { mode: "me2", local_pick_up: false, free_shipping: false },
+    shipping: { ...ENVIO },
+    sale_terms: garantia(it.sale_terms),
   };
 }
 
 /** Publicación de catálogo: se suma a la ficha de ML (catalog_product_id) con su SKU. La ficha pone título, fotos y marca. */
-export function payloadCatalogo(o: { categoryId: string; catalogProductId: string; sku: string; precio: number; cantidad: number; tipoVenta: TipoVenta; medidas?: Atributo[] }) {
+export function payloadCatalogo(o: { categoryId: string; catalogProductId: string; sku: string; precio: number; cantidad: number; tipoVenta: TipoVenta; medidas?: Atributo[]; condicionesPret?: Atributo[] }) {
   return {
     category_id: o.categoryId,
     catalog_product_id: o.catalogProductId,
@@ -184,7 +195,8 @@ export function payloadCatalogo(o: { categoryId: string; catalogProductId: strin
     condition: "new",
     listing_type_id: o.tipoVenta,
     attributes: [{ id: "SELLER_SKU", value_name: o.sku }, ...(o.medidas ?? [])],
-    shipping: { mode: "me2", local_pick_up: false, free_shipping: false },
+    shipping: { ...ENVIO },
+    sale_terms: garantia(o.condicionesPret),
   };
 }
 
@@ -344,6 +356,11 @@ export function leerOpcionesMasivas(b: Record<string, unknown>): { ok: true; op:
 /** Clave de una publicación dentro de un producto, para no repetirla si el proceso se corta y se retoma. */
 export const claveResultado = (sku: string, tipo: string, tipoVenta: string) => `${sku}|${tipo}|${tipoVenta}`;
 
+/** ¿La cuenta puede publicar? Los revendedores activos, y las cuentas propias de "solo publicar" (ej. LAVANCASA), que
+ *  quedan 'pausadas' para que nunca se les toque el stock ni las ventas. La usan la publicación de a una y la masiva. */
+export const puedePublicar = (estado: string, soloPublicaciones: boolean | null | undefined): boolean =>
+  estado === "activo" || (estado === "pausado" && soloPublicaciones === true);
+
 /** Estado final de un producto de la cola según lo que salió. */
 export function estadoFinal(resultados: { ok: boolean }[]): "listo" | "parcial" | "error" {
   const ok = resultados.filter((r) => r.ok).length;
@@ -425,3 +442,26 @@ export function conMedidas<T extends Record<string, unknown>>(payload: T, medida
 
 /** ML rechazó la publicación porque faltan las medidas del paquete. */
 export const faltanMedidas = (errores: string[]) => errores.some((e) => /seller_package/i.test(e));
+
+// ───────────────────────── Usuarios del portal (1/12/2026) ─────────────────────────
+export const DOMINIO_USUARIOS = "usuarios.revendedores.pretahome.com.ar"; // mismo que revendedores/app.js (usuario sin email)
+/** Cómo se muestra el usuario: el nombre solo si es de los creados sin email; si no, el email. */
+export const nombreDeUsuario = (email: string | null | undefined): string =>
+  (email ?? "").endsWith("@" + DOMINIO_USUARIOS) ? (email ?? "").split("@")[0] : (email ?? "");
+
+export interface UsuarioPortal { usuario: string; ultimo_ingreso: string | null }
+/** Usuarios del portal de cada revendedor, con su último ingreso, ordenados por nombre (Administración de revendedores).
+ *  `usuarios` viene paginado de la API de usuarios: solo se toman los vinculados y nunca se copian otros datos. */
+export function usuariosPorRevendedor(
+  usuarios: { id: string; email?: string | null; last_sign_in_at?: string | null }[],
+  vinculos: { user_id: string; revendedor_id: number }[],
+): Record<number, UsuarioPortal[]> {
+  const cuenta = new Map(vinculos.map((v) => [v.user_id, v.revendedor_id]));
+  const out: Record<number, UsuarioPortal[]> = {};
+  for (const u of usuarios) {
+    const r = cuenta.get(u.id);
+    if (r != null) (out[r] ??= []).push({ usuario: nombreDeUsuario(u.email), ultimo_ingreso: u.last_sign_in_at ?? null });
+  }
+  for (const lista of Object.values(out)) lista.sort((a, b) => a.usuario.localeCompare(b.usuario));
+  return out;
+}

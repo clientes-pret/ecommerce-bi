@@ -13,7 +13,7 @@
 import { COLUMNAS_REVENDEDOR, type Revendedor, tokenValido } from "../_shared/rev_ml.ts";
 import { esMarcaPropia, GANANCIA_NETA_POR_DEFECTO, leerMedidas, leerOpcionesMasivas, leerPedido, MAX_PRODUCTOS_POR_LOTE, TIPOS_VENTA } from "./logic.ts";
 import {
-  coloresDe, comisionMLEstimada, datosSkus, detalleCatalogo, ErrorUsuario, type Json, leerItemPret, LimiteML, marcasPropias, procesarCola,
+  coloresDe, comisionMLEstimada, cuentaPuedePublicar, datosSkus, detalleCatalogo, ErrorUsuario, type Json, leerItemPret, LimiteML, marcasPropias, procesarCola,
   publicacionesPret, publicarProducto, recargoCuotasEstimado, supabase, tokenPret,
 } from "./nucleo.ts";
 import { marcaDe } from "./logic.ts";
@@ -40,11 +40,8 @@ async function revendedorDe(req: Request): Promise<{ rev: Revendedor; jwt: strin
   const { data: rev } = await supabase.from("rev_revendedores").select(COLUMNAS_REVENDEDOR).eq("id", vin.revendedor_id).maybeSingle();
   if (!rev) return fallo("No encontré tu cuenta.", 403);
   if ((rev as Revendedor).estado === "inactivo") return fallo("Tu cuenta está desactivada: hablá con Pret a Home.", 403);
-  // Cuentas propias de "solo publicar" (ej. LAVANCASA): quedan 'pausadas' para que nunca se les toque el stock ni las
-  // ventas, pero sí pueden usar el portal para publicar (19/11/2026).
-  const { data: flags } = await supabase.from("rev_revendedores").select("solo_publicaciones").eq("id", (rev as Revendedor).id).maybeSingle();
-  const soloPublicar = flags?.solo_publicaciones === true && (rev as Revendedor).estado === "pausado";
-  if ((rev as Revendedor).estado !== "activo" && !soloPublicar) return fallo("Tu cuenta de Mercado Libre no está conectada: pedile a Pret a Home el link para reconectarla.", 409);
+  // También pueden las cuentas propias de "solo publicar", aunque estén 'pausadas' (19/11/2026).
+  if (!(await cuentaPuedePublicar(rev as Revendedor))) return fallo("Tu cuenta de Mercado Libre no está conectada: pedile a Pret a Home el link para reconectarla.", 409);
   return { rev: rev as Revendedor, jwt };
 }
 

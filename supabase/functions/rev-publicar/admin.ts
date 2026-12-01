@@ -7,6 +7,7 @@
 // Solo lee la base (con la clave de servicio): no toca Mercado Libre ni Ecomm-App.
 
 import { supabase } from "./nucleo.ts";
+import { DOMINIO_USUARIOS, usuariosPorRevendedor } from "./logic.ts";
 
 async function leerTodo<T>(tabla: string, columnas: string, orden: string, filtro?: (q: any) => any): Promise<T[]> {
   const out: T[] = [];
@@ -64,7 +65,7 @@ export async function resumen() {
   const skusPublicados = new Set(pubs.filter((p) => p.sku).map((p) => p.sku!));
   const usuarios = await usuariosDe(ids);
   return {
-    revendedores: revs.map((r) => ({ ...r, usuarios: usuarios[r.id] ?? [], publicaciones: { total: porRev[r.id]?.total ?? 0, vinculadas: porRev[r.id]?.vinculadas ?? 0, activas: porRev[r.id]?.activas ?? 0, skus: porRev[r.id]?.skus.size ?? 0 } })),
+    revendedores: revs.map((r) => ({ ...r, usuarios: (usuarios[r.id] ?? []).map((u) => u.usuario), usuarios_detalle: usuarios[r.id] ?? [], publicaciones: { total: porRev[r.id]?.total ?? 0, vinculadas: porRev[r.id]?.vinculadas ?? 0, activas: porRev[r.id]?.activas ?? 0, skus: porRev[r.id]?.skus.size ?? 0 } })),
     ventas, pagos, titulos,
     skus_publicados: skusPublicados.size,
     procesos: sync.data ?? [],
@@ -203,7 +204,6 @@ export async function cambiarColchon(b: Json) {
   return { ok: true, colchon: v };
 }
 
-const DOMINIO_USUARIOS = "usuarios.revendedores.pretahome.com.ar"; // mismo que revendedores/app.js (usuario sin email)
 const emailDe = (u: string) => (u.includes("@") ? u.trim().toLowerCase() : `${u.trim().toLowerCase()}@${DOMINIO_USUARIOS}`);
 
 /** Acceso al portal de un revendedor: crea el usuario (o le cambia la contraseña si ya existe) y lo vincula. El usuario
@@ -241,20 +241,17 @@ export async function guardarAcceso(b: Json) {
   return { ok: true, usuario, creado: !existente };
 }
 
-/** Usuarios del portal de cada revendedor (para mostrar en el panel; nunca la contraseña). */
+/** Usuarios del portal de cada revendedor y su último ingreso (para mostrar en el panel; nunca la contraseña). */
 export async function usuariosDe(ids: number[]) {
   const { data: vin } = await supabase.from("rev_usuarios").select("user_id,revendedor_id").in("revendedor_id", ids);
-  const out: Record<number, string[]> = {};
-  if (!vin?.length) return out;
+  if (!vin?.length) return usuariosPorRevendedor([], []);
+  const lista: Parameters<typeof usuariosPorRevendedor>[0] = [];
   for (let pagina = 1; pagina <= 20; pagina++) {
     const { data } = await supabase.auth.admin.listUsers({ page: pagina, perPage: 200 });
-    for (const u of data?.users ?? []) {
-      const v = vin.find((x) => x.user_id === u.id);
-      if (v) (out[v.revendedor_id] ??= []).push((u.email ?? "").endsWith("@" + DOMINIO_USUARIOS) ? (u.email ?? "").split("@")[0] : (u.email ?? ""));
-    }
+    lista.push(...(data?.users ?? []));
     if ((data?.users ?? []).length < 200) break;
   }
-  return out;
+  return usuariosPorRevendedor(lista, vin);
 }
 
 /** "Sincroniza stock" de un revendedor: el sistema le pone el stock a sus publicaciones vinculadas y descuenta sus

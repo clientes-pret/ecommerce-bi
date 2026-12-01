@@ -1,8 +1,8 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { leerRecargo, medidasPaquete, precioConCuotas, precioPorTipo } from "./logic.ts";
+import { usuariosPorRevendedor, leerRecargo, medidasPaquete, precioConCuotas, precioPorTipo } from "./logic.ts";
 import {
   colorDe, erroresML, esMarcaPropia, type ItemML, leerPedido, limpiarDescripcion, marcaValida, payloadCatalogo,
-  payloadTradicional, reemplazarMarca, skuDe,
+  payloadTradicional, puedePublicar, reemplazarMarca, skuDe,
 } from "./logic.ts";
 
 const DESC = `Sábanas Hoteleras 1200 H King - Pret
@@ -284,4 +284,38 @@ Deno.test("conMedidas: agrega las cuatro si faltan; si la publicación ya las tr
 Deno.test("faltanMedidas: reconoce el error de ML", () => {
   assertEquals(faltanMedidas(["The attributes [seller_package_height, seller_package_width, seller_package_length, seller_package_weight] are all required"]), true);
   assertEquals(faltanMedidas(["Otro error"]), false);
+});
+
+Deno.test("condiciones de venta: sin retiro en persona y siempre con garantía del vendedor", () => {
+  const gar = (plazo: string) => [{ id: "WARRANTY_TYPE", value_name: "Garantía del vendedor" }, { id: "WARRANTY_TIME", value_name: plazo }];
+  const o = { variacion: ITEM.variations![0], fotos: ["u1"], precio: 100, cantidad: 1, tipoVenta: "gold_special" as const, marca: null };
+  const cat = { categoryId: "MLA30059", catalogProductId: "MLA1", sku: "X1", precio: 1, cantidad: 1, tipoVenta: "gold_pro" as const };
+  // Sin dato en la publicación de Pret: 5 días.
+  for (const p of [payloadTradicional(ITEM, o), payloadCatalogo(cat)]) {
+    assertEquals((p.shipping as { local_pick_up: boolean }).local_pick_up, false);
+    assertEquals(p.sale_terms, gar("5 días"));
+  }
+  // El plazo se toma de Pret; el tipo es siempre del vendedor, aunque Pret diga otra cosa.
+  const pret = [{ id: "WARRANTY_TYPE", value_name: "Sin garantía" }, { id: "WARRANTY_TIME", value_name: "1 meses" }, { id: "INVOICE", value_name: "Factura A" }];
+  assertEquals(payloadTradicional({ ...ITEM, sale_terms: pret }, o).sale_terms, gar("1 meses"));
+  assertEquals(payloadCatalogo({ ...cat, condicionesPret: pret }).sale_terms, gar("1 meses"));
+});
+
+Deno.test("quién puede publicar: activos y cuentas de solo publicar pausadas (de a una y en masiva)", () => {
+  assert(puedePublicar("activo", false));
+  assert(puedePublicar("pausado", true)); // LAVANCASA
+  assert(!puedePublicar("pausado", false) && !puedePublicar("pausado", null));
+  for (const e of ["inactivo", "desconectado", "congelado"]) assert(!puedePublicar(e, true));
+});
+
+Deno.test("usuarios por revendedor: cada uno con su último ingreso, ordenados; los del equipo no entran", () => {
+  const r = usuariosPorRevendedor(
+    [
+      { id: "z", email: "zoe@usuarios.revendedores.pretahome.com.ar", last_sign_in_at: "2026-11-30T10:00:00Z" },
+      { id: "a", email: "ana@ejemplo.com" },
+      { id: "e", email: "equipo@ejemplo.com" },
+    ],
+    [{ user_id: "z", revendedor_id: 4 }, { user_id: "a", revendedor_id: 4 }],
+  );
+  assertEquals(r, { 4: [{ usuario: "ana@ejemplo.com", ultimo_ingreso: null }, { usuario: "zoe", ultimo_ingreso: "2026-11-30T10:00:00Z" }] });
 });

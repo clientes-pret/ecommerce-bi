@@ -10,7 +10,7 @@ import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import { COLUMNAS_REVENDEDOR, ML_API, mlGet, type Revendedor, tokenValido, USER_AGENT } from "../_shared/rev_ml.ts";
 import { sinFotosDeMarca } from "../_shared/fotos_marca.ts";
 import {
-  claveCondicion, claveResultado, COMISION_ML_ESTIMADA, colorDe, condicionDeItem, minutosDePausa, RITMO, erroresML, esMarcaPropia, estadoFinal, type ItemML, limpiarDescripcion, marcaDe,
+  claveCondicion, claveResultado, COMISION_ML_ESTIMADA, colorDe, condicionDeItem, minutosDePausa, RITMO, erroresML, esMarcaPropia, estadoFinal, type ItemML, limpiarDescripcion, marcaDe, puedePublicar,
   type Atributo, atributosMedidas, conMedidas, faltanMedidas, MAX_RECARGO_CUOTAS, medidasPaquete, type OpcionesMasivas, payloadCatalogo, payloadTradicional, precioPorRegla, precioPorTipo, RECARGO_CUOTAS_ESTIMADO, skuDe, type TipoVenta,
   type VariacionML,
 } from "./logic.ts";
@@ -99,6 +99,13 @@ export async function detalleCatalogo(jwt: string, skus: string[]): Promise<Map<
   const { data, error } = await cli.rpc("rev_catalogo_detalle", { p_skus: skus });
   if (error) throw new Error(error.message);
   return new Map((data as Json[]).map((d) => [String(d.sku), d]));
+}
+
+/** ¿Esta cuenta puede publicar? (regla en logic.ts:puedePublicar). */
+export async function cuentaPuedePublicar(rev: Revendedor): Promise<boolean> {
+  const { data, error } = await supabase.from("rev_revendedores").select("solo_publicaciones").eq("id", rev.id).maybeSingle();
+  if (error) throw new Error(error.message); // la cola reintenta: no dar la cuenta por desconectada por un error pasajero
+  return puedePublicar(rev.estado, data?.solo_publicaciones);
 }
 
 /** Datos de negocio de cada SKU para UN revendedor, leídos por el servicio: catálogo habilitado, mínimo, stock que se le
@@ -278,7 +285,7 @@ export async function publicarProducto(rev: Revendedor, tokRev: string, tokPret:
         if (!p.tradicional) for (const tv of pendientes) await anotar({ sku: s, tipo: "catalogo", tipo_venta: tv, ok: false, error: "Este color no tiene ficha de catálogo para sumarse." });
         continue;
       }
-      const ci = await mlGet<{ category_id: string; attributes?: Atributo[] }>(tokPret, `/items/${f.ml_item_id}?attributes=category_id,attributes`);
+      const ci = await mlGet<{ category_id: string; attributes?: Atributo[]; sale_terms?: Atributo[] }>(tokPret, `/items/${f.ml_item_id}?attributes=category_id,attributes,sale_terms`);
       if (!ci.body?.category_id) {
         for (const tv of pendientes) await anotar({ sku: s, tipo: "catalogo", tipo_venta: tv, ok: false, error: "No pude leer la ficha de catálogo; probá de nuevo." });
         continue;
@@ -296,7 +303,7 @@ export async function publicarProducto(rev: Revendedor, tokRev: string, tokPret:
         const precio = precioDe(s, tv);
         await crear(s, "catalogo", tv, precio == null ? null : payloadCatalogo({
           categoryId: ci.body.category_id, catalogProductId: f.catalog_product_id!, sku: s, precio,
-          cantidad: p.cantidades.get(s)!, tipoVenta: tv, medidas,
+          cantidad: p.cantidades.get(s)!, tipoVenta: tv, medidas, condicionesPret: ci.body.sale_terms,
         }), null);
       }
     }
@@ -346,7 +353,7 @@ async function procesarFila(f: FilaCola, tokPret: string, cupo: { restantes: num
   const rev = revRow as Revendedor | null;
   const terminar = (estado: string, error: string | null, resultados: Resultado[]) =>
     supabase.from("rev_publicar_cola").update({ estado, error, resultados, terminado_at: new Date().toISOString() }).eq("id", f.id);
-  if (!rev || rev.estado !== "activo") return terminar("error", "La cuenta de Mercado Libre no está conectada.", f.resultados);
+  if (!rev || !(await cuentaPuedePublicar(rev))) return terminar("error", "La cuenta de Mercado Libre no está conectada.", f.resultados);
   const tokRev = await tokenValido(supabase, rev);
   if (!tokRev) return terminar("error", "La cuenta de Mercado Libre se desconectó.", f.resultados);
 

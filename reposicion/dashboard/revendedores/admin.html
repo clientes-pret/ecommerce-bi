@@ -56,8 +56,23 @@ function abrirCondiciones(r) {
   };
 }
 
+// Usuarios del portal: uno por renglón, con su último ingreso (pedido del usuario, 1/12/2026).
+const diaAR = (d) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
+function ultimoIngreso(d) {
+  if (d === undefined) return '';
+  if (!d) return '<div class="small warn-t">Nunca ingresó</div>';
+  const n = Math.round((Date.parse(diaAR(Date.now())) - Date.parse(diaAR(d))) / 864e5);
+  return `<div class="muted small">Último ingreso: ${n <= 0 ? 'hoy' : n === 1 ? 'ayer' : fecha(diaAR(d))}</div>`;
+}
+function usuariosHTML(r) {
+  // Si la función todavía no manda el detalle, se muestran los nombres sin la fecha.
+  const us = r.usuarios_detalle || (r.usuarios || []).map((usuario) => ({ usuario }));
+  return us.map((u) => `<div style="margin-bottom:12px"><b style="overflow-wrap:anywhere">${esc(u.usuario)}</b>${ultimoIngreso(u.ultimo_ingreso)}
+    <button class="btn sm" data-a="clave" data-u="${esc(u.usuario)}" style="margin-top:4px" aria-label="Cambiar la contraseña de ${esc(u.usuario)}">Cambiar contraseña</button></div>`).join('')
+    || '<div class="muted" style="margin-bottom:8px">ninguno</div>';
+}
+
 function pintarRevendedores(revsRpc, cuenta) {
-  const usuarios = new Map((resumen?.revendedores || []).map((r) => [r.id, (r.usuarios || []).join(', ')]));
   const lista = resumen?.revendedores || [];
   $('#revSec').innerHTML = `<div class="cab"><div><h2>Revendedores</h2><span class="muted">Activá o desactivá cada uno, elegí si sus ventas descuentan stock solas, su colchón y su margen, y cargá su ficha</span></div></div>
     <div class="scroll"><table class="apilar" style="min-width:980px"><thead><tr><th scope="col">Revendedor</th><th scope="col">Estado</th><th scope="col">Stock</th><th scope="col">Condiciones</th><th scope="col" class="r">Publicaciones</th><th scope="col">Usuarios del portal</th><th scope="col" class="r" title="Solo ventas reales (ya descontadas del stock). En modo prueba es 0: lo simulado está arriba.">Te debe (ventas reales)</th><th scope="col"></th></tr></thead><tbody>${
@@ -77,9 +92,9 @@ function pintarRevendedores(revsRpc, cuenta) {
           <div class="muted small">${!r.sincroniza_stock ? 'sin sincronizar: no se le manda stock ni se descuentan sus ventas' : r.descuento_auto === false ? 'stock en vivo · las ventas las descontás vos desde Ventas' : 'stock en vivo · cada venta se descuenta sola'}</div>`}</td>
         <td data-label="Condiciones">${condicionesHTML(r)}<div style="margin-top:6px"><button class="btn sm" data-a="condiciones">Cambiar</button></div></td>
         <td class="r num" data-label="Publicaciones"><a href="vinculadas.html?r=${r.id}">${num.format(r.publicaciones.vinculadas)}</a><div class="muted small">${r.publicaciones.activas} activas</div></td>
-        <td data-label="Usuarios">${usuarios.get(r.id) ? esc(usuarios.get(r.id)) : '<span class="muted">ninguno</span>'}</td>
+        <td class="full" data-label="Usuarios del portal">${usuariosHTML(r)}<button class="btn sm" data-a="acceso">＋ Agregar usuario</button></td>
         <td class="r num" data-label="Te debe" style="font-weight:600">${peso0(cuenta.get(r.id)?.saldo || 0)}</td>
-        <td class="full"><div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn sm" data-a="ficha">Ficha</button><button class="btn sm" data-a="acceso">Acceso al portal</button><a class="btn sm" href="cuenta.html?r=${r.id}">Ver cuenta</a></div><span class="small err" data-e></span></td></tr>`;
+        <td class="full"><div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn sm" data-a="ficha">Ficha</button><a class="btn sm" href="cuenta.html?r=${r.id}">Ver cuenta</a></div><span class="small err" data-e></span></td></tr>`;
     }).join('') || '<tr><td colspan="8" class="muted">Todavía no hay revendedores conectados. Pasales el link de abajo.</td></tr>'}</tbody></table></div>`;
   const porId = new Map(lista.map((r) => [String(r.id), r]));
   $('#revSec').onclick = async (e) => {
@@ -90,6 +105,7 @@ function pintarRevendedores(revsRpc, cuenta) {
     } else if (b.dataset.a === 'desactivar') abrirDesactivar(r);
     else if (b.dataset.a === 'ficha') abrirFicha(r);
     else if (b.dataset.a === 'acceso') abrirAcceso(r);
+    else if (b.dataset.a === 'clave') abrirAcceso(r, b.dataset.u);
     else if (b.dataset.a === 'condiciones') abrirCondiciones(r);
   };
   $('#revSec').onchange = async (e) => {
@@ -121,28 +137,34 @@ function abrirDesactivar(r) {
   };
 }
 
-// Acceso al portal: el administrador elige usuario y contraseña (si el usuario ya existe, se le cambia la contraseña).
+// Acceso al portal: el administrador elige usuario y contraseña. Con `usuario` se le cambia la contraseña a ese;
+// sin él se crea uno nuevo (un nombre que ya está en la cuenta no se pisa desde "Agregar").
 function generarClave() {
   const a = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789', x = new Uint32Array(12);
   crypto.getRandomValues(x);
   return [...x].map((n) => a[n % a.length]).join('');
 }
-function abrirAcceso(r) {
-  const usuarioActual = (r.usuarios || [])[0] || String(r.nickname || '').toLowerCase().replace(/[^a-z0-9._-]/g, '');
-  dlg.innerHTML = `<form method="dialog" style="padding:20px 22px" id="fa"><h2 style="margin-top:0">Acceso al portal de ${esc(r.nickname || '')}</h2>
-    <p class="muted small">Con esto entra a https://clientes-pret.github.io/ecommerce-bi/revendedores/. Si el usuario ya existe, se le cambia la contraseña.</p>
-    <label for="aUsr">Usuario</label><input id="aUsr" value="${esc(usuarioActual)}" autocomplete="off" autocapitalize="none" spellcheck="false">
-    <label for="aPwd">Contraseña nueva</label>
+function abrirAcceso(r, existente) {
+  const actuales = (r.usuarios || []).map((u) => u.toLowerCase());
+  const sugerido = existente || (actuales.length ? '' : String(r.nickname || '').toLowerCase().replace(/[^a-z0-9._-]/g, ''));
+  dlg.innerHTML = `<form method="dialog" style="padding:20px 22px" id="fa"><h2 style="margin-top:0">${existente ? 'Cambiar contraseña' : 'Agregar usuario'} · ${esc(r.nickname || '')}</h2>
+    <p class="muted small">Con esto entra a https://clientes-pret.github.io/ecommerce-bi/revendedores/.</p>
+    <label for="aUsr">Usuario</label><input id="aUsr" value="${esc(sugerido)}" ${existente ? 'readonly style="background:var(--line-soft)"' : 'placeholder="Un nombre sin espacios o un email"'} autocomplete="off" autocapitalize="none" spellcheck="false">
+    <label for="aPwd">Contraseña ${existente ? 'nueva' : ''}</label>
     <div class="row" style="gap:8px"><input id="aPwd" type="text" minlength="8" autocomplete="new-password" spellcheck="false" style="flex:1"><button class="btn" type="button" id="aGen">Generar</button></div>
     <p class="muted small">Mínimo 8 caracteres. Pasásela por un canal privado.</p>
     <p class="small" id="aMsg"></p>
-    <div class="row" style="justify-content:flex-end;gap:8px"><button class="btn" value="no">Cerrar</button><button class="btn primary" id="aOk" type="button">Guardar acceso</button></div></form>`;
+    <div class="row" style="justify-content:flex-end;gap:8px"><button class="btn" value="no">Cerrar</button><button class="btn primary" id="aOk" type="button">${existente ? 'Cambiar contraseña' : 'Crear usuario'}</button></div></form>`;
   dlg.showModal();
   $('#aGen', dlg).onclick = () => { $('#aPwd', dlg).value = generarClave(); };
   $('#aOk', dlg).onclick = async () => {
     const usuario = $('#aUsr', dlg).value.trim(), password = $('#aPwd', dlg).value;
+    if (!existente && actuales.includes(usuario.toLowerCase())) {
+      $('#aMsg', dlg).className = 'small err'; $('#aMsg', dlg).textContent = 'Esta cuenta ya tiene ese usuario. Para cambiarle la contraseña, cerrá y tocá «Cambiar contraseña» al lado de su nombre.'; return;
+    }
     try {
       const x = await apiPublicar('admin/revendedor/acceso', { id: r.id, usuario, password });
+      if (x.creado) dlg.addEventListener('close', cargar, { once: true }); // al cerrar, la lista muestra el usuario nuevo
       $('#aMsg', dlg).className = 'small ok-t';
       $('#aMsg', dlg).innerHTML = `${x.creado ? 'Usuario creado' : 'Contraseña cambiada'}. Usuario: <b>${esc(usuario)}</b> · <a href="#" id="aCopiar">Copiar usuario y contraseña</a>`;
       $('#aCopiar', dlg).onclick = async (e) => { e.preventDefault(); try { await navigator.clipboard.writeText(`Portal: https://clientes-pret.github.io/ecommerce-bi/revendedores/\nUsuario: ${usuario}\nContraseña: ${password}`); $('#aCopiar', dlg).textContent = 'Copiado'; } catch { /* sin portapapeles */ } };
