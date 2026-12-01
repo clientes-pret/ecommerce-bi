@@ -61,7 +61,7 @@ function pantalla() {
     </div></div>
     <div class="scroll"><table style="min-width:940px"><thead><tr><th scope="col">Producto</th><th scope="col" class="r">Entraron</th><th scope="col" class="r">A costo</th><th scope="col" class="r">Quedan hoy</th><th scope="col">Estado</th><th scope="col" class="r"></th></tr></thead><tbody id="tb"></tbody></table></div>
     <div class="row" style="justify-content:center;padding:12px"><button class="btn" id="mas" hidden>Ver días anteriores</button></div></section>
-  <p class="muted small">Cuenta como ingreso una suba de 3 unidades o más en un día. No cuentan las que recuperan una caída sin ventas ni las vueltas de Full. Los pesos son al costo actual de Ecomm-App. Registrar la entrega de un pedido se hace en Pendientes.</p>`;
+  <p class="muted small">Cuenta como ingreso una suba de 3 unidades o más en un día. No cuentan las que recuperan una caída sin ventas ni las vueltas de Full. Los pesos son al costo actual de Ecomm-App. Registrar la entrega de un pedido se hace en Ingresos pendientes.</p>`;
   $$('[data-dias]').forEach((b) => (b.onclick = () => { vista.dias = Number(b.dataset.dias); vista.mostrar = DIAS_POR_TANDA; pantalla(); }));
   $('#fProv').onchange = (e) => { vista.prov = e.target.value; vista.mostrar = DIAS_POR_TANDA; kpis(); tabla(); };
   $('#fEstado').onchange = (e) => { vista.estado = e.target.value; vista.mostrar = DIAS_POR_TANDA; tabla(); };

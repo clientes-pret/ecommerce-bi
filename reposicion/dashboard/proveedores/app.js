@@ -163,23 +163,42 @@ export async function guardarCosto({ tipo, categoria, concepto, monto, mes, nota
 // Menú lateral del panel de control (pantallas de administración).
 export function nav(perfil, activa) {
   const it = (href, txt, k, cls = '') => `<a href="${href}" class="${[cls, activa === k ? 'on' : ''].filter(Boolean).join(' ')}"${activa === k ? ' aria-current="page"' : ''}>${txt}</a>`;
+  const plegados = menuPlegado();
+  // El grupo de la pantalla actual arranca siempre abierto, aunque se haya cerrado antes.
+  const grupo = (id, titulo, items) => {
+    const abierto = !plegados.includes(id) || items.some(([, , k]) => k === activa);
+    return `<button type="button" class="grupo" data-grupo="${id}" aria-expanded="${abierto}" aria-controls="menu-${id}">${titulo}</button>` +
+      `<div class="items" id="menu-${id}">${items.map(([href, txt, k]) => it(href, txt, k, 'sub')).join('')}</div>`;
+  };
   const el = document.createElement('nav');
   el.className = 'side';
   el.setAttribute('aria-label', 'Panel de control');
   // Los links van dentro de .links: en la compu es transparente al layout (display: contents); en el celular es una fila que se desliza.
   el.innerHTML = '<div class="marca"><img src="../assets/logo-white.png" alt="Pret a Home" onerror="this.remove()"><div class="titulo">Panel de control</div></div>' +
     '<div class="links">' + it('../inicio.html', '← Inicio', 'portada') + it('admin.html', 'Resumen', 'inicio') +
-    '<div class="grupo">Ventas</div>' + it('ventas.html', 'Scorecard', 'scorecard', 'sub') + it('ventas-dashboard.html', 'Dashboard', 'dashboard', 'sub') +
-    '<div class="grupo">Proveedores</div>' + it('pendientes.html', 'Pendientes', 'pendientes', 'sub') + it('proveedores.html', 'Cuenta corriente', 'prov', 'sub') + it('ordenes.html', 'Órdenes de compra', 'ordenes', 'sub') + it('agenda.html', 'Agenda de pagos', 'agenda', 'sub') +
-    '<div class="grupo">Stock</div>' + it('stock.html', 'Análisis de stock', 'stock', 'sub') + it('ingresos.html', 'Ingresos', 'ingresos', 'sub') +
-    '<div class="grupo">Gestión</div>' + it('costos.html', 'Costos', 'costos') + it('equipo.html', 'Equipo', 'equipo') + it('cashflow.html', 'Cashflow', 'cashflow') + it('pyl.html', 'P&amp;L', 'pyl') +
+    grupo('ventas', 'Ventas', [['ventas.html', 'Scorecard', 'scorecard'], ['ventas-dashboard.html', 'Dashboard', 'dashboard']]) +
+    grupo('proveedores', 'Proveedores', [['proveedores.html', 'Cuenta corriente', 'prov'], ['ordenes.html', 'Órdenes de compra', 'ordenes'], ['agenda.html', 'Agenda de pagos', 'agenda']]) +
+    grupo('stock', 'Stock', [['stock.html', 'Análisis de stock', 'stock'], ['pendientes.html', 'Ingresos pendientes', 'pendientes'], ['ingresos.html', 'Ingresos', 'ingresos']]) +
+    grupo('gestion', 'Gestión', [['costos.html', 'Costos', 'costos'], ['equipo.html', 'Equipo', 'equipo'], ['cashflow.html', 'Cashflow', 'cashflow'], ['pyl.html', 'P&amp;L', 'pyl']]) +
     '<div class="grupo">Otras plataformas</div>' + it('../operaciones/empaquetado.html', 'Operaciones Pret a Home ↗', 'operaciones') + it('../marketing/dashboard.html', 'Marketing ↗', 'marketing') +
     `<span class="sp"></span><a href="nuevo.html" class="reg ${activa === 'nuevo' ? 'on' : ''}">＋ Registrar</a></div>` +
     `<div class="usuario"><span>${esc(perfil.nombre)}</span><a href="#" id="salir">Salir</a></div>`;
   document.body.classList.add('panel');
   document.body.prepend(el);
   centrarActiva(el);
+  $$('button[data-grupo]', el).forEach((b) => (b.onclick = () => {
+    const abrir = b.getAttribute('aria-expanded') !== 'true';
+    b.setAttribute('aria-expanded', abrir);
+    const otros = menuPlegado().filter((g) => g !== b.dataset.grupo);
+    try { localStorage.setItem(MENU_PLEGADO, JSON.stringify(abrir ? otros : [...otros, b.dataset.grupo])); } catch { /* sin almacenamiento: vale solo en esta pantalla */ }
+  }));
   $('#salir').onclick = (e) => { e.preventDefault(); salir(); };
+}
+
+// Grupos del menú que la persona dejó cerrados (se recuerda en este navegador).
+const MENU_PLEGADO = 'panel_menu_plegado';
+function menuPlegado() {
+  try { const v = JSON.parse(localStorage.getItem(MENU_PLEGADO)); return Array.isArray(v) ? v : []; } catch { return []; }
 }
 
 // En el celular los links del menú se deslizan: deja a la vista el de la pantalla actual.

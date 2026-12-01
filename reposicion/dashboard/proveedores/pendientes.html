@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Pendientes por proveedor</title>
+  <title>Ingresos pendientes · Stock</title>
   <link rel="icon" href="icon-192.png">
   <meta name="theme-color" content="#F5F4F0">
   <link rel="stylesheet" href="estilo.css?v=12">
@@ -89,7 +89,7 @@ function lista() {
     desde: fs.map((f) => f.desde).filter(Boolean).sort()[0], atr: fs.reduce((s, f) => s + f.atrasadas.length, 0), falta: suma(fs, 'falta'),
     contesto: fs.filter(contesto).length, incumplido: fs.filter(incumplido).length,
   })).sort((a, b) => (b.u + b.b) - (a.u + a.b) || b.falta - a.falta);
-  $('#app').innerHTML = `<div class="cabecera"><div><h1>Pendientes por proveedor</h1><p>Lo que cada uno te debe hoy. Un pedido nuevo reemplaza al anterior del mismo producto y proveedor.</p></div></div>
+  $('#app').innerHTML = `<div class="cabecera"><div><h1>Ingresos pendientes</h1><p>Lo que cada uno te debe hoy. Un pedido nuevo reemplaza al anterior del mismo producto y proveedor.</p></div></div>
   <section class="card tabla" style="margin-top:16px"><div class="cab"><div><h2>Proveedores</h2></div><input id="q" style="max-width:260px" placeholder="Buscar proveedor…" aria-label="Buscar proveedor"></div>
   <div class="scroll"><table style="min-width:860px"><thead><tr><th scope="col">Proveedor</th><th scope="col" class="r">Te debe (u.)</th><th scope="col" class="r">Bultos</th><th scope="col" class="r">Productos</th><th scope="col">Pedido más viejo</th><th scope="col" class="r">Atrasados</th><th scope="col" class="r">Falta pedir (u.)</th><th scope="col" class="r">Contestó</th></tr></thead><tbody id="tb"></tbody></table></div></section>`;
   const pintar = () => {
@@ -127,7 +127,7 @@ function detalle() {
   const opciones = (v, actual, todo) => `<option value="">${todo}</option>` + v.map((x) => `<option ${x === actual ? 'selected' : ''}>${esc(x)}</option>`).join('');
   const atr = todas.reduce((s, f) => s + f.atrasadas.length, 0);
   const desde = todas.map((f) => f.desde).filter(Boolean).sort()[0];
-  $('#app').innerHTML = `<p class="small"><a href="pendientes.html">← Pendientes por proveedor</a></p>
+  $('#app').innerHTML = `<p class="small"><a href="pendientes.html">← Ingresos pendientes</a></p>
   <div class="cabecera"><div><h1>${esc(prov)}</h1><p>${desde ? `El pedido pendiente más viejo es del ${fecha(desde)}` : 'No tiene nada pendiente'}</p></div>
     <div class="row wrapRow"><button class="btn primary" id="link">Link para el proveedor</button><button class="btn" id="csv">Descargar Excel (CSV)</button></div></div>
   <div class="centro-comando"><div class="cc-card destacada"><div class="cc-label">Te debe</div><div class="cc-valor">${num(suma(todas, 'pend_u'))} u.</div></div>

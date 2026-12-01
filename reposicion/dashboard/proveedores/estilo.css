@@ -66,6 +66,13 @@ body.panel > .wrap { flex: 999 1 560px; min-width: 0; max-width: 1680px; margin:
 .side .marca img { width: 150px; height: auto; display: block; }
 .side .titulo, .side .grupo { font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--side-muted); }
 .side .grupo { font-size: 11px; padding: 20px 12px 6px; }
+/* Grupos que se pueden cerrar */
+.side .items { display: flex; flex-direction: column; gap: 4px; }
+.side button.grupo { display: flex; flex: none; justify-content: space-between; align-items: center; gap: 8px; width: 100%; margin-top: 12px; padding: 10px 12px; background: none; border: 0; border-radius: 8px; font-family: inherit; text-align: left; cursor: pointer; }
+.side button.grupo:hover { background: rgba(255,255,255,.06); color: #fff; }
+.side button.grupo::after { content: ''; width: 6px; height: 6px; margin-right: 3px; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); }
+.side button.grupo[aria-expanded="false"]::after { transform: rotate(-45deg); }
+.side button.grupo[aria-expanded="false"] + .items { display: none; }
 .side a { padding: 12px; border-radius: 8px; font-size: 14px; color: var(--side-ink); white-space: nowrap; }
 .side a:hover { background: rgba(255,255,255,.06); color: #fff; }
 .side a.on { background: var(--brand); color: #fff; font-weight: 600; }
@@ -88,7 +95,10 @@ body.panel > .wrap { flex: 999 1 560px; min-width: 0; max-width: 1680px; margin:
   .side .usuario a { padding: 10px 10px; }
   .side .links { order: 3; display: flex; flex: none; width: calc(100% + 24px); margin: 0 -12px; padding: 0 12px 2px; gap: 6px; position: relative; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
   .side .links::-webkit-scrollbar { display: none; }
-  .side .links > * { flex: none; }
+  .side .links > *, .side .links .items > * { flex: none; }
+  /* En el celular no hay títulos de grupo: se ven siempre todos los links en la fila. */
+  .side button.grupo { display: none; }
+  .side .items, .side button.grupo[aria-expanded="false"] + .items { display: contents; }
   .side .links a, .side .links a.sub { display: inline-flex; align-items: center; min-height: 40px; padding: 8px 14px; font-size: 14px; color: var(--side-ink); background: rgba(255,255,255,.07); border-radius: 999px; }
   .side .links a.on, .side .links a.sub.on { background: var(--brand); color: #fff; }
   .side .links a.reg { margin: 0; background: #fff; color: var(--ink); }
