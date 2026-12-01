@@ -109,6 +109,15 @@ export function dimensiones(attrs: { id: string; value_name?: string | null }[] 
   return n.every((x) => Number.isFinite(x) && x > 0) ? `${n[0]}x${n[1]}x${n[2]},${n[3]}` : null;
 }
 
+/** Medidas del paquete declaradas (cm y gramos), o null si falta alguna. */
+export function medidasNumeros(attrs: { id: string; value_name?: string | null }[] | undefined): { alto: number; ancho: number; largo: number; peso_g: number } | null {
+  const d = dimensiones(attrs);
+  if (!d) return null;
+  const [caja, peso] = d.split(",");
+  const [alto, ancho, largo] = caja.split("x").map(Number);
+  return { alto, ancho, largo, peso_g: Number(peso) };
+}
+
 // ── Aplicar un cambio de precio desde el panel «Precios bajos» ──
 export interface Cambio { revendedor_id: number; ml_item_id: string; precio_actual: number; precio_nuevo: number }
 export const MAX_CAMBIOS_POR_PEDIDO = 20;

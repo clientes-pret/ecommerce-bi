@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { type BuscarCargo, convieneBajar, cuenta, type Datos, dimensiones, leerCambios, motivoNoAplicar, opciones, precioParaGanancia } from "./precios.ts";
+import { type BuscarCargo, convieneBajar, cuenta, type Datos, dimensiones, leerCambios, medidasNumeros, motivoNoAplicar, opciones, precioParaGanancia } from "./precios.ts";
 
 // Cargos como los medidos el 1/12/2026 en manteles: Clásica 14,5 % + fijo por escalón; sin fijo desde $33.000.
 const cargos: BuscarCargo = (p) => {
@@ -72,4 +72,10 @@ Deno.test("cambios de precio: se controla lo que llega y contra lo que hay hoy e
   assert(motivoNoAplicar(c, { status: "active", price: 1200 }, null));
   assert(motivoNoAplicar(c, { status: "active", price: 1000 }, 2000));
   assert(motivoNoAplicar({ ...c, precio_nuevo: 15000 }, { status: "active", price: 1000 }, null));
+});
+
+Deno.test("medidas del paquete como números", () => {
+  const a = [{ id: "SELLER_PACKAGE_HEIGHT", value_name: "66 cm" }, { id: "SELLER_PACKAGE_WIDTH", value_name: "48 cm" }, { id: "SELLER_PACKAGE_LENGTH", value_name: "28 cm" }, { id: "SELLER_PACKAGE_WEIGHT", value_name: "1250 g" }];
+  assertEquals(medidasNumeros(a), { alto: 66, ancho: 48, largo: 28, peso_g: 1250 });
+  assertEquals(medidasNumeros(a.slice(0, 3)), null);
 });

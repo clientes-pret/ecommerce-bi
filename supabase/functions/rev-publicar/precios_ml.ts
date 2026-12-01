@@ -9,10 +9,13 @@
 
 import { mlGet, type Revendedor, tokenValido, COLUMNAS_REVENDEDOR } from "../_shared/rev_ml.ts";
 import { erroresML } from "./logic.ts";
-import { LimiteML, mlEnviar, supabase } from "./nucleo.ts";
+import { LimiteML, mlEnviar, supabase, tokenPret } from "./nucleo.ts";
 import {
-  type BuscarCargo, type Cambio, cuenta, type Datos, dimensiones, ENVIO_GRATIS_DESDE, IMPUESTOS_PCT_DEFECTO, LIMITE_BAJO_PRET, motivoNoAplicar, opciones,
+  type BuscarCargo, type Cambio, cuenta, type Datos, dimensiones, ENVIO_GRATIS_DESDE, IMPUESTOS_PCT_DEFECTO, LIMITE_BAJO_PRET, medidasNumeros, motivoNoAplicar, opciones,
 } from "./precios.ts";
+
+/** Versión del cálculo guardado: 2 = compara con el precio FINAL de Pret (con promoción) y guarda el detalle del paquete. */
+export const VERSION_ANALISIS = 2;
 
 export const GANANCIA_PANEL = 10;
 const REVISAR_CADA_HORAS = 12;
@@ -48,15 +51,48 @@ type EnvioQ = { itemId: string } | { dims: string; precio: number; tipo: string 
 
 /** Lo que paga el vendedor por el envío cuando es a su cargo (pesos). null si ML no lo informa. */
 export async function envioVendedor(token: string, mlUserId: number, q: EnvioQ): Promise<number | null> {
+  return (await envioDetalle(token, mlUserId, q))?.costo ?? null;
+}
+
+/** Igual que envioVendedor, con el peso que factura ML (el mayor entre el real y el volumétrico). */
+export async function envioDetalle(token: string, mlUserId: number, q: EnvioQ): Promise<{ costo: number; facturable_g: number | null } | null> {
   const intentos = "itemId" in q ? [`item_id=${q.itemId}`]
     : ["cross_docking", "xd_drop_off", "drop_off"].map((l) => `dimensions=${q.dims}&item_price=${Math.max(ENVIO_GRATIS_DESDE, Math.round(q.precio))}&listing_type_id=${q.tipo}&mode=me2&condition=new&logistic_type=${l}&verbose=true`);
   for (const p of intentos) {
-    const r = await mlGet<{ coverage?: { all_country?: { list_cost?: number } } }>(token, `/users/${mlUserId}/shipping_options/free?${p}`);
+    const r = await mlGet<{ coverage?: { all_country?: { list_cost?: number; billable_weight?: number } } }>(token, `/users/${mlUserId}/shipping_options/free?${p}`);
     if (r.status === 429) throw new LimiteML("Mercado Libre pidió ir más despacio.");
-    const v = Number(r.body?.coverage?.all_country?.list_cost);
-    if (Number.isFinite(v) && v > 0) return v;
+    const v = Number(r.body?.coverage?.all_country?.list_cost), f = Number(r.body?.coverage?.all_country?.billable_weight);
+    if (Number.isFinite(v) && v > 0) return { costo: v, facturable_g: Number.isFinite(f) && f > 0 ? f : null };
   }
   return null;
+}
+
+// ───────────────────────── precio de Pret a Home (lista y final) ─────────────────────────
+let tokenPretGuardado: { t: string; hasta: number } | null = null;
+const finalPret = new Map<string, { v: number; hasta: number }>();
+
+/** Precio de lista de Pret (el de la publicación) y precio FINAL (con la promoción vigente) para un producto: el más bajo
+ *  de sus publicaciones. Se comparan contra el final porque es lo que ve el cliente. */
+export async function preciosPret(skus: string[]): Promise<{ lista: number | null; final: number | null }> {
+  if (!skus.length) return { lista: null, final: null };
+  const { data } = await supabase.from("rev_pret_publicaciones").select("ml_item_id,precio").in("sku", skus).not("precio", "is", null).order("precio").limit(3);
+  const pubs = (data ?? []) as { ml_item_id: string; precio: number }[];
+  if (!pubs.length) return { lista: null, final: null };
+  const ahora = Date.now();
+  if (!tokenPretGuardado || tokenPretGuardado.hasta < ahora) tokenPretGuardado = { t: await tokenPret(), hasta: ahora + 5 * 60_000 };
+  let final: number | null = null;
+  for (const p of pubs) {
+    let v = finalPret.get(p.ml_item_id);
+    if (!v || v.hasta < ahora) {
+      const r = await mlGet<{ amount?: number }>(tokenPretGuardado.t, `/items/${p.ml_item_id}/sale_price?context=channel_marketplace`);
+      if (r.status === 429) throw new LimiteML("Mercado Libre pidió ir más despacio.");
+      v = { v: Number(r.body?.amount) > 0 ? Number(r.body!.amount) : Number(p.precio), hasta: ahora + 30 * 60_000 };
+      if (finalPret.size > 5000) finalPret.clear();
+      finalPret.set(p.ml_item_id, v);
+    }
+    final = final == null ? v.v : Math.min(final, v.v);
+  }
+  return { lista: Math.min(...pubs.map((p) => Number(p.precio))), final };
 }
 
 // ───────────────────────── análisis de una publicación ─────────────────────────
@@ -96,15 +132,18 @@ export async function analizar(rev: Revendedor, token: string, itemId: string, i
   const sp = await mlGet<{ amount?: number }>(token, `/items/${itemId}/sale_price?context=channel_marketplace`);
   const precio = Number(sp.body?.amount) > 0 ? Number(sp.body!.amount) : Number(it.price);
   const envioGratis = it.shipping?.free_shipping === true;
-  let envio = await envioVendedor(token, rev.ml_user_id, { itemId });
   const dims = dimensiones(it.attributes);
-  if (envio == null && dims) envio = await envioVendedor(token, rev.ml_user_id, { dims, precio, tipo: it.listing_type_id! });
-  const { data: pret } = skus.length ? await supabase.from("rev_pret_publicaciones").select("precio").in("sku", skus).not("precio", "is", null).order("precio").limit(1) : { data: [] };
-  const precioPret = pret?.length ? Number(pret[0].precio) : null;
+  let det = await envioDetalle(token, rev.ml_user_id, { itemId });
+  if (det == null && dims) det = await envioDetalle(token, rev.ml_user_id, { dims, precio, tipo: it.listing_type_id! });
+  const envio = det?.costo ?? null;
+  const med = medidasNumeros(it.attributes);
+  const { lista: pretLista, final: pretFinal } = await preciosPret(skus);
+  const referencia = pretFinal ?? pretLista;   // el cliente de Pret paga el final
   const base = {
     ...vacio, tipo: it.listing_type_id, catalogo: it.catalog_listing === true, permalink: it.permalink ?? null, categoria: it.category_id,
-    precio, precio_lista: Number(it.price), envio_gratis: envioGratis, envio_si_paga: envio, pret: precioPret, bajo_pret: precioPret != null && precio < precioPret * LIMITE_BAJO_PRET,
-    impuestos_pct: impPct,
+    precio, precio_lista: Number(it.price), envio_gratis: envioGratis, envio_si_paga: envio, pret: pretLista, pret_final: pretFinal,
+    bajo_pret: referencia != null && precio < referencia * LIMITE_BAJO_PRET, impuestos_pct: impPct, version: VERSION_ANALISIS,
+    paquete: med ? { ...med, facturable_g: det?.facturable_g ?? null } : null,
   };
   const costo = skus.length ? await mayoristaDe(skus, rev.id) : null;
   if (costo == null) return await guardar({ ...base, costo: null, cargo: null, envio: null, impuestos: null, queda_pct: null, problema: "Sin costo cargado: no se puede saber si gana o pierde." });
@@ -112,7 +151,7 @@ export async function analizar(rev: Revendedor, token: string, itemId: string, i
   const cargos = cargosML(token, it.category_id!, it.listing_type_id!);
   const paga = envioGratis || precio >= ENVIO_GRATIS_DESDE;
   const c = await cuenta(precio, d, cargos, paga);
-  const ops = await opciones(precio, paga, precioPret, GANANCIA_PANEL, d, cargos);
+  const ops = await opciones(precio, paga, referencia, GANANCIA_PANEL, d, cargos);
   return await guardar({
     ...base, costo, cargo: c?.cargo ?? null, envio: c?.envio ?? null, impuestos: c?.impuestos ?? null, queda: c?.queda ?? null, queda_pct: c?.quedaPct ?? null,
     pierde: !!c && c.queda < 0, opciones: ops, problema: c ? null : "Mercado Libre no informó cuánto sale el envío: no se puede calcular.",
@@ -153,7 +192,7 @@ export async function analizarPendientes(presupuestoMs: number, maximo = 60): Pr
         if (e instanceof LimiteML) { frenado = true; break; }   // ML pidió frenar: se sigue en la próxima corrida
         out.errores++;
         // Queda anotado con la hora, así no se reintenta cada minuto la misma.
-        await supabase.from("rev_precios_analisis").upsert({ revendedor_id: p.revendedor_id, ml_item_id: p.ml_item_id, calculado_at: new Date().toISOString(), problema: (e as Error).message.slice(0, 300), pierde: false, bajo_pret: false }, { onConflict: "revendedor_id,ml_item_id" });
+        await supabase.from("rev_precios_analisis").upsert({ revendedor_id: p.revendedor_id, ml_item_id: p.ml_item_id, calculado_at: new Date().toISOString(), problema: (e as Error).message.slice(0, 300), pierde: false, bajo_pret: false, version: VERSION_ANALISIS }, { onConflict: "revendedor_id,ml_item_id" });
       }
     }
   }));
@@ -166,6 +205,7 @@ export async function listaPrecios(vista: "pierde" | "bajo", revId: number | nul
   const filas: Record<string, unknown>[] = [];
   for (let desde = 0;; desde += 1000) {
     let q = supabase.from("rev_precios_analisis").select("*").eq("estado_ml", "active").eq(vista === "pierde" ? "pierde" : "bajo_pret", true);
+    if (vista === "bajo") q = q.eq("version", VERSION_ANALISIS);   // lo viejo se comparaba con el precio de lista: se espera al cálculo nuevo
     if (revId != null) q = q.eq("revendedor_id", revId);
     const { data, error } = await q.order("revendedor_id").order("ml_item_id").range(desde, desde + 999);
     if (error) throw new Error(error.message);
@@ -174,6 +214,7 @@ export async function listaPrecios(vista: "pierde" | "bajo", revId: number | nul
   }
   const contar = async (col: string) => {
     let q = supabase.from("rev_precios_analisis").select("ml_item_id", { count: "exact", head: true }).eq("estado_ml", "active").eq(col, true);
+    if (col === "bajo_pret") q = q.eq("version", VERSION_ANALISIS);
     if (revId != null) q = q.eq("revendedor_id", revId);
     return (await q).count ?? 0;
   };

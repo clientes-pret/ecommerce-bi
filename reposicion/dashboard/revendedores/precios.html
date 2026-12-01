@@ -37,7 +37,7 @@ const admin = sesion.tipo === 'admin';
 const POR_PAG = 50, TANDA = 20;
 const VISTAS = { pierde: 'Pierden plata', bajo: 'Más de 10 % debajo de Pret' };
 const TIPO = { gold_special: 'Clásica', gold_pro: 'Premium' };
-const NOMBRE_OP = { ganancia: 'Ganar 10 %', bajo33: 'Bajar a $ 32.999', pret: 'Precio de Pret a Home' };
+const NOMBRE_OP = { ganancia: 'Ganar 10 %', bajo33: 'Bajar a $ 32.999', pret: 'Precio final de Pret a Home' };
 
 let vista = new URLSearchParams(location.search).get('vista') === 'bajo' ? 'bajo' : 'pierde';
 let datos = null, error = '', pag = 0, filtroRev = '', busca = '', estrategia = 'fila';
@@ -60,29 +60,40 @@ function nuevoDe(f, como = null) {
   const o = opDe(f, c); return o ? { precio: o.precio, queda: o.queda } : null;
 }
 const quedaTxt = (q, p) => (q == null ? '<span class="muted">sin calcular</span>' : `<span class="${q < 0 ? 'neg' : 'pos'}">${q < 0 ? 'perdés' : 'quedan'} ${peso0(Math.abs(q))}</span>${p ? ` <span class="muted">(${Math.round(q / p * 100)} %)</span>` : ''}`);
-const vsPret = (p, pret) => { if (!pret) return ''; const d = Math.round((p / pret - 1) * 100); return d === 0 ? 'igual que Pret' : `${Math.abs(d)} % ${d < 0 ? 'más barato' : 'más caro'} que Pret`; };
+// Contra el precio FINAL de Pret (con su promoción): es lo que paga su cliente. La lista se muestra al lado.
+const refPret = (f) => f.pret_final ?? f.pret;
+const vsPret = (p, pret) => { if (!pret) return ''; const d = Math.round((p / pret - 1) * 100); return d === 0 ? 'igual que Pret' : `${Math.abs(d)} % ${d < 0 ? 'más barato' : 'más caro'} que el final de Pret`; };
+const pretTxt = (f) => !f.pret ? 'sin precio de Pret' : f.pret_final && Math.abs(f.pret_final - f.pret) > 1
+  ? `Pret: <b>${peso0(f.pret_final)}</b> final<br><span class="muted">lista ${peso0(f.pret)}</span>` : `Pret: ${peso0(f.pret_final ?? f.pret)}`;
+const kg = (g) => `${(g / 1000).toLocaleString('es-AR', { maximumFractionDigits: g < 10000 ? 2 : 1 })} kg`;
+// De dónde sale el envío: Mercado Libre factura el mayor entre el peso real y el volumen de la caja declarada.
+function paqueteTxt(p) {
+  if (!p) return '';
+  const grande = p.facturable_g && p.peso_g && p.facturable_g > 3 * p.peso_g;
+  return `<br><span class="muted">caja ${p.alto}×${p.ancho}×${p.largo} cm · pesa ${kg(p.peso_g)}${p.facturable_g ? ` · se factura ${kg(p.facturable_g)}` : ''}</span>${grande ? '<br><span class="warn-t">Caja grande para su peso: si el paquete real es más chico, el envío baja.</span>' : ''}`;
+}
 
 function filas() {
   const q = quitarAcentos(busca.trim());
   return (datos?.filas || []).filter((f) => (!filtroRev || String(f.revendedor_id) === filtroRev) &&
     (!q || quitarAcentos(`${f.nombre} ${f.sku} ${f.ml_item_id}`).includes(q)))
-    .sort((a, b) => (vista === 'bajo' ? a.precio / (a.pret || 1) - b.precio / (b.pret || 1) : (a.queda ?? 0) - (b.queda ?? 0)) || clave(a).localeCompare(clave(b)));
+    .sort((a, b) => (vista === 'bajo' ? a.precio / (refPret(a) || 1) - b.precio / (refPret(b) || 1) : (a.queda ?? 0) - (b.queda ?? 0)) || clave(a).localeCompare(clave(b)));
 }
 
 function filaHTML(f) {
   const k = clave(f), h = hecho.get(k), e = elegida.get(k) || porDefecto(f), o = otro.get(k);
   const promo = f.precio_lista && f.precio < f.precio_lista - 1;
   const opciones = (f.opciones || []).map((x) => `<label><input type="radio" name="op-${esc(k)}" value="${x.clave}" data-k="${esc(k)}" ${e === x.clave ? 'checked' : ''}>
-      <span><b>${peso0(x.precio)}</b> · ${NOMBRE_OP[x.clave]}<br>${quedaTxt(x.queda, x.precio)}${x.clave !== 'pret' && f.pret ? ` <span class="muted">· ${vsPret(x.precio, f.pret)}</span>` : ''}</span></label>`).join('');
+      <span><b>${peso0(x.precio)}</b> · ${NOMBRE_OP[x.clave]}<br>${quedaTxt(x.queda, x.precio)}${x.clave !== 'pret' && refPret(f) ? ` <span class="muted">· ${vsPret(x.precio, refPret(f))}</span>` : ''}</span></label>`).join('');
   return `<tr data-k="${esc(k)}">
     <td class="full"><label class="elegir"><input type="checkbox" data-sel="${esc(k)}" ${sel.has(k) ? 'checked' : ''} ${h?.ok || f.costo == null ? 'disabled' : ''} aria-label="Elegir ${esc(f.nombre || f.ml_item_id)}"><span>Elegir para corregir varias juntas</span></label></td>
     <th scope="row" class="tit" style="font-weight:500"><b>${esc(f.nombre || f.titulo || f.ml_item_id)}</b>
       <div class="detalle">${admin ? `<b>${esc(f.revendedor || '')}</b> · ` : ''}${esc(f.sku || '')} · ${TIPO[f.tipo] || esc(f.tipo || '')}${f.catalogo ? ' · catálogo' : ''}<br>
       <a href="${esc(f.permalink || '#')}" target="_blank" rel="noopener">${esc(f.ml_item_id)} ↗</a></div></th>
     <td data-label="Precio hoy" class="num"><b>${peso0(f.precio)}</b>${promo ? `<div class="detalle warn-t">con promoción (lista ${peso0(f.precio_lista)})</div>` : ''}
-      <div class="detalle">${f.pret ? `Pret: ${peso0(f.pret)}<br>${vsPret(f.precio, f.pret)}` : 'sin precio de Pret'}</div></td>
+      <div class="detalle">${pretTxt(f)}${refPret(f) ? `<br>${vsPret(f.precio, refPret(f))}` : ''}</div></td>
     <td data-label="Hoy por unidad">${f.queda == null ? `<span class="muted small">${esc(f.problema || 'sin calcular')}</span>` : `${quedaTxt(f.queda, f.precio)}
-      <div class="detalle">Mercado Libre ${peso0(f.cargo)}<br>${f.envio ? `Envío ${peso0(f.envio)}<br>` : ''}Impuestos ${peso0(f.impuestos)}<br>${admin ? 'Mayorista' : 'Tu costo'} ${peso0(f.costo)}</div>`}</td>
+      <div class="detalle">Mercado Libre ${peso0(f.cargo)}<br>${f.envio ? `Envío ${peso0(f.envio)}${paqueteTxt(f.paquete)}<br>` : ''}Impuestos ${peso0(f.impuestos)}<br>${admin ? 'Mayorista' : 'Tu costo'} ${peso0(f.costo)}</div>`}</td>
     <td class="full" data-label="Precio nuevo">${h ? `<div class="${h.ok ? 'pos' : 'neg'} small">${esc(h.texto)}</div>` : ''}${h?.ok || f.costo == null ? '' : `<div class="ops">${opciones}
       <label><input type="radio" name="op-${esc(k)}" value="otro" data-k="${esc(k)}" ${e === 'otro' ? 'checked' : ''}><span>Otro precio <input type="number" min="1" step="1" inputmode="numeric" data-otro="${esc(k)}" value="${esc(o?.precio ?? '')}" aria-label="Otro precio"><br><span data-queda="${esc(k)}">${o?.cargando ? '<span class="muted">calculando…</span>' : o?.cuenta ? quedaTxt(o.cuenta.queda, o.cuenta.precio) : ''}</span></span></label></div>`}</td>
     <td class="r">${h?.ok || f.costo == null ? '' : `<button class="btn sm primary" data-aplicar="${esc(k)}">Aplicar</button>`}</td></tr>`;
@@ -103,7 +114,7 @@ function pintar() {
   <section class="card tabla">
     <div class="cab"><div><h2>${VISTAS[vista]}</h2><span class="muted">${vista === 'pierde'
       ? `Con la comisión, el cargo fijo y el envío que cobra Mercado Libre, ${num.format(datos.impuestos_pct)} % de impuestos y ${admin ? 'el precio mayorista' : 'tu costo'}, cada venta de estas publicaciones deja pérdida.`
-      : 'Publicadas más de 10 % por debajo de la publicación más barata de Pret a Home para el mismo producto.'}</span></div></div>
+      : 'Publicadas más de 10 % por debajo del precio final (con su promoción) de la publicación más barata de Pret a Home para el mismo producto. El precio de lista de Pret se muestra al lado.'}</span></div></div>
     <div class="filtros"><input type="search" id="busca" placeholder="Buscar por producto, SKU o publicación" value="${esc(busca)}">
       ${admin ? `<select id="rev" aria-label="Revendedor"><option value="">Todos los revendedores</option>${revs.map(([id, n]) => `<option value="${id}" ${id === filtroRev ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>` : ''}
       <span class="muted small">${num.format(todas.length)} ${todas.length === 1 ? 'publicación' : 'publicaciones'}</span></div>
