@@ -220,6 +220,7 @@ export interface Pedido {
   tiposVenta: TipoVenta[];
   pausada: boolean;
   recargoCuotas: number;   // % extra para Premium (cuotas sin interés), así la ganancia queda igual que en Clásica
+  preciosTipo?: Partial<Record<TipoVenta, number>>; // precio ya calculado para cada tipo (con los cargos reales)
 }
 
 export const MAX_PUBLICACIONES_POR_PEDIDO = 12;
@@ -245,7 +246,17 @@ export function leerPedido(b: Record<string, unknown>): { ok: true; pedido: Pedi
   }
   const recargoCuotas = leerRecargo(b.recargo_cuotas);
   if (recargoCuotas == null) return { ok: false, error: `El recargo por cuotas tiene que estar entre 0 y ${MAX_RECARGO_CUOTAS} %.` };
-  return { ok: true, pedido: { skus, tradicional, catalogo, marca, precio, tiposVenta, pausada: b.pausada === true, recargoCuotas } };
+  let preciosTipo: Partial<Record<TipoVenta, number>> | undefined;
+  if (b.precios != null) {
+    const x = b.precios as Record<string, unknown>;
+    preciosTipo = {};
+    for (const t of tiposVenta) {
+      const v = Math.round(Number(x?.[t]));
+      if (!Number.isFinite(v) || v <= 0) return { ok: false, error: `Falta el precio para la publicación ${TIPOS_VENTA[t]}.` };
+      preciosTipo[t] = v;
+    }
+  }
+  return { ok: true, pedido: { skus, tradicional, catalogo, marca, precio, tiposVenta, pausada: b.pausada === true, recargoCuotas, ...(preciosTipo ? { preciosTipo } : {}) } };
 }
 
 // ───────────────────────── Publicación masiva ─────────────────────────
@@ -333,6 +344,7 @@ export interface OpcionesMasivas {
   todosColores: boolean;
   regla: ReglaPrecio;
   recargoCuotas: number;     // % extra para Premium (cuotas); 0 = mismo precio que Clásica
+  bajar33?: boolean;         // con precio de Pret o % sobre costo: bajar a $32.999 cuando así queda más plata
 }
 export const MAX_PRODUCTOS_POR_LOTE = 500;
 
@@ -350,7 +362,7 @@ export function leerOpcionesMasivas(b: Record<string, unknown>): { ok: true; op:
   }
   const recargoCuotas = leerRecargo(b.recargo_cuotas);
   if (recargoCuotas == null) return { ok: false, error: `El recargo por cuotas tiene que estar entre 0 y ${MAX_RECARGO_CUOTAS} %.` };
-  return { ok: true, op: { tradicional, catalogo, marca, tiposVenta, pausada: b.pausada === true, todosColores: b.todos_colores === true, regla, recargoCuotas } };
+  return { ok: true, op: { tradicional, catalogo, marca, tiposVenta, pausada: b.pausada === true, todosColores: b.todos_colores === true, regla, recargoCuotas, ...(b.bajar_33 === true ? { bajar33: true } : {}) } };
 }
 
 /** Clave de una publicación dentro de un producto, para no repetirla si el proceso se corta y se retoma. */
@@ -443,7 +455,7 @@ export function conMedidas<T extends Record<string, unknown>>(payload: T, medida
 /** ML rechazó la publicación porque faltan las medidas del paquete. */
 export const faltanMedidas = (errores: string[]) => errores.some((e) => /seller_package/i.test(e));
 
-// ───────────────────────── Usuarios del portal (1/12/2026) ─────────────────────────
+// ───────────────────────── Pantalla «Usuarios» del panel (1/12/2026) ─────────────────────────
 export const DOMINIO_USUARIOS = "usuarios.revendedores.pretahome.com.ar"; // mismo que revendedores/app.js (usuario sin email)
 /** Cómo se muestra el usuario: el nombre solo si es de los creados sin email; si no, el email. */
 export const nombreDeUsuario = (email: string | null | undefined): string =>

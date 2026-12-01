@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Precios bajos · Revendedores</title>
+  <link rel="icon" href="../proveedores/icon-192.png">
+  <meta name="theme-color" content="#F5F4F0">
+  <link rel="stylesheet" href="../proveedores/estilo.css?v=12">
+  <style>
+    .filtros { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; padding: 0 24px 14px; }
+    .filtros input[type=search] { flex: 1; min-width: 200px; } .filtros select { width: auto; max-width: 240px; }
+    .barra { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; padding: 10px 24px; background: var(--brand-bg); }
+    .barra select { width: auto; }
+    .ops { display: grid; gap: 4px; min-width: 250px; }
+    .ops label { display: flex; gap: 8px; align-items: flex-start; margin: 0; font-weight: 400; font-size: 13px; cursor: pointer; }
+    .ops input[type=radio] { width: auto; min-height: 0; margin-top: 3px; }
+    .ops input[type=number] { width: 110px; min-height: 32px; padding: 4px 8px; }
+    .neg { color: var(--bad); font-weight: 600; } .pos { color: var(--ok); }
+    .detalle { font-size: 12px; color: var(--muted); line-height: 1.5; }
+    dialog.conf { width: min(680px, calc(100vw - 24px)); border: 0; border-radius: 16px; padding: 0; box-shadow: 0 20px 60px rgba(0,0,0,.25); }
+    .conf .cuerpo { padding: 20px 22px; } .conf .lista { max-height: 42vh; overflow: auto; border-block: 1px solid var(--line); margin: 12px 0; }
+    .conf .it { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); font-size: 13px; }
+    .elegir { margin: 0; display: flex; gap: 8px; align-items: center; font-weight: 400; font-size: 13px; } .elegir span { display: none; }
+    @media (max-width: 760px) { .filtros, .barra { padding-inline: 16px; } .ops { min-width: 0; } .elegir span { display: inline; } }
+  </style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<dialog class="conf" id="dlg"></dialog>
+<script type="module">
+import { $, $$, esc, peso0, fechaHora, num, guardRev, navRev, apiPublicar, quitarAcentos } from './app.js';
+
+const sesion = await guardRev();
+navRev(sesion, 'precios');
+const admin = sesion.tipo === 'admin';
+const POR_PAG = 50, TANDA = 20;
+const VISTAS = { pierde: 'Pierden plata', bajo: 'Más de 10 % debajo de Pret' };
+const TIPO = { gold_special: 'Clásica', gold_pro: 'Premium' };
+const NOMBRE_OP = { ganancia: 'Ganar 10 %', bajo33: 'Bajar a $ 32.999', pret: 'Precio de Pret a Home' };
+
+let vista = new URLSearchParams(location.search).get('vista') === 'bajo' ? 'bajo' : 'pierde';
+let datos = null, error = '', pag = 0, filtroRev = '', busca = '', estrategia = 'fila';
+const sel = new Set();
+const elegida = new Map(); // clave de fila → 'ganancia' | 'bajo33' | 'pret' | 'otro'
+const otro = new Map();    // clave de fila → { precio, cuenta, cargando }
+const hecho = new Map();   // clave de fila → { ok, texto }
+
+const clave = (f) => `${f.revendedor_id}|${f.ml_item_id}`;
+const opDe = (f, c) => (f.opciones || []).find((o) => o.clave === c);
+// Opción marcada de entrada: en «Pierden plata», ganar 10 %; en «debajo de Pret», el precio de Pret si no pierde.
+function porDefecto(f) {
+  if (vista === 'bajo' && opDe(f, 'pret')?.queda >= 0) return 'pret';
+  return opDe(f, 'ganancia') ? 'ganancia' : (f.opciones || [])[0]?.clave || 'otro';
+}
+/** Precio nuevo elegido para una fila, según su opción (o la estrategia de «corregir seleccionadas»). */
+function nuevoDe(f, como = null) {
+  const c = como || elegida.get(clave(f)) || porDefecto(f);
+  if (c === 'otro') { const o = otro.get(clave(f)); return o?.precio > 0 ? { precio: Math.round(o.precio), queda: o.cuenta?.queda ?? null } : null; }
+  const o = opDe(f, c); return o ? { precio: o.precio, queda: o.queda } : null;
+}
+const quedaTxt = (q, p) => (q == null ? '<span class="muted">sin calcular</span>' : `<span class="${q < 0 ? 'neg' : 'pos'}">${q < 0 ? 'perdés' : 'quedan'} ${peso0(Math.abs(q))}</span>${p ? ` <span class="muted">(${Math.round(q / p * 100)} %)</span>` : ''}`);
+const vsPret = (p, pret) => { if (!pret) return ''; const d = Math.round((p / pret - 1) * 100); return d === 0 ? 'igual que Pret' : `${Math.abs(d)} % ${d < 0 ? 'más barato' : 'más caro'} que Pret`; };
+
+function filas() {
+  const q = quitarAcentos(busca.trim());
+  return (datos?.filas || []).filter((f) => (!filtroRev || String(f.revendedor_id) === filtroRev) &&
+    (!q || quitarAcentos(`${f.nombre} ${f.sku} ${f.ml_item_id}`).includes(q)))
+    .sort((a, b) => (vista === 'bajo' ? a.precio / (a.pret || 1) - b.precio / (b.pret || 1) : (a.queda ?? 0) - (b.queda ?? 0)) || clave(a).localeCompare(clave(b)));
+}
+
+function filaHTML(f) {
+  const k = clave(f), h = hecho.get(k), e = elegida.get(k) || porDefecto(f), o = otro.get(k);
+  const promo = f.precio_lista && f.precio < f.precio_lista - 1;
+  const opciones = (f.opciones || []).map((x) => `<label><input type="radio" name="op-${esc(k)}" value="${x.clave}" data-k="${esc(k)}" ${e === x.clave ? 'checked' : ''}>
+      <span><b>${peso0(x.precio)}</b> · ${NOMBRE_OP[x.clave]}<br>${quedaTxt(x.queda, x.precio)}${x.clave !== 'pret' && f.pret ? ` <span class="muted">· ${vsPret(x.precio, f.pret)}</span>` : ''}</span></label>`).join('');
+  return `<tr data-k="${esc(k)}">
+    <td class="full"><label class="elegir"><input type="checkbox" data-sel="${esc(k)}" ${sel.has(k) ? 'checked' : ''} ${h?.ok || f.costo == null ? 'disabled' : ''} aria-label="Elegir ${esc(f.nombre || f.ml_item_id)}"><span>Elegir para corregir varias juntas</span></label></td>
+    <th scope="row" class="tit" style="font-weight:500"><b>${esc(f.nombre || f.titulo || f.ml_item_id)}</b>
+      <div class="detalle">${admin ? `<b>${esc(f.revendedor || '')}</b> · ` : ''}${esc(f.sku || '')} · ${TIPO[f.tipo] || esc(f.tipo || '')}${f.catalogo ? ' · catálogo' : ''}<br>
+      <a href="${esc(f.permalink || '#')}" target="_blank" rel="noopener">${esc(f.ml_item_id)} ↗</a></div></th>
+    <td data-label="Precio hoy" class="num"><b>${peso0(f.precio)}</b>${promo ? `<div class="detalle warn-t">con promoción (lista ${peso0(f.precio_lista)})</div>` : ''}
+      <div class="detalle">${f.pret ? `Pret: ${peso0(f.pret)}<br>${vsPret(f.precio, f.pret)}` : 'sin precio de Pret'}</div></td>
+    <td data-label="Hoy por unidad">${f.queda == null ? `<span class="muted small">${esc(f.problema || 'sin calcular')}</span>` : `${quedaTxt(f.queda, f.precio)}
+      <div class="detalle">Mercado Libre ${peso0(f.cargo)}<br>${f.envio ? `Envío ${peso0(f.envio)}<br>` : ''}Impuestos ${peso0(f.impuestos)}<br>${admin ? 'Mayorista' : 'Tu costo'} ${peso0(f.costo)}</div>`}</td>
+    <td class="full" data-label="Precio nuevo">${h ? `<div class="${h.ok ? 'pos' : 'neg'} small">${esc(h.texto)}</div>` : ''}${h?.ok || f.costo == null ? '' : `<div class="ops">${opciones}
+      <label><input type="radio" name="op-${esc(k)}" value="otro" data-k="${esc(k)}" ${e === 'otro' ? 'checked' : ''}><span>Otro precio <input type="number" min="1" step="1" inputmode="numeric" data-otro="${esc(k)}" value="${esc(o?.precio ?? '')}" aria-label="Otro precio"><br><span data-queda="${esc(k)}">${o?.cargando ? '<span class="muted">calculando…</span>' : o?.cuenta ? quedaTxt(o.cuenta.queda, o.cuenta.precio) : ''}</span></span></label></div>`}</td>
+    <td class="r">${h?.ok || f.costo == null ? '' : `<button class="btn sm primary" data-aplicar="${esc(k)}">Aplicar</button>`}</td></tr>`;
+}
+
+function pintar() {
+  if (!datos) { $('#cuerpo').innerHTML = error ? `<section class="card"><p class="err" style="margin-top:0">${esc(error)}</p><button class="btn" id="otraVez">Probar de nuevo</button></section>` : '<p class="muted">Cargando precios…</p>'; if (error) $('#otraVez').onclick = cargar; return; }
+  const av = datos.avance || {}, faltan = Number(av.activas || 0) - Number(av.calculadas || 0);
+  const todas = filas(), paginas = Math.max(1, Math.ceil(todas.length / POR_PAG)); pag = Math.min(pag, paginas - 1);
+  const ver = todas.slice(pag * POR_PAG, (pag + 1) * POR_PAG);
+  const revs = [...new Map((datos.filas || []).map((f) => [String(f.revendedor_id), f.revendedor])).entries()].sort((a, b) => String(a[1]).localeCompare(String(b[1])));
+  const elegibles = ver.filter((f) => f.costo != null && !hecho.get(clave(f))?.ok);
+  $('#cuerpo').innerHTML = `
+  ${faltan > 0 ? `<section class="card" style="background:#FFF1C2;border-color:#EBD58A"><b>Todavía se están calculando los precios:</b> ${num.format(Number(av.calculadas || 0))} de ${num.format(Number(av.activas || 0))} publicaciones. Se completan solas en un rato; actualizá la página para ver las nuevas.</section>` : ''}
+  <div class="row wrapRow between" style="margin-bottom:12px">
+    <div class="seg" role="group" aria-label="Qué ver">${Object.entries(VISTAS).map(([v, t]) => `<button type="button" data-vista="${v}" aria-pressed="${v === vista}">${t} (${num.format(datos.totales[v] || 0)})</button>`).join('')}</div>
+    <span class="muted small">${av.mas_nuevo ? `Último cálculo: ${fechaHora(av.mas_nuevo)}` : ''} <button class="btn sm" id="recargar">Actualizar</button></span></div>
+  <section class="card tabla">
+    <div class="cab"><div><h2>${VISTAS[vista]}</h2><span class="muted">${vista === 'pierde'
+      ? `Con la comisión, el cargo fijo y el envío que cobra Mercado Libre, ${num.format(datos.impuestos_pct)} % de impuestos y ${admin ? 'el precio mayorista' : 'tu costo'}, cada venta de estas publicaciones deja pérdida.`
+      : 'Publicadas más de 10 % por debajo de la publicación más barata de Pret a Home para el mismo producto.'}</span></div></div>
+    <div class="filtros"><input type="search" id="busca" placeholder="Buscar por producto, SKU o publicación" value="${esc(busca)}">
+      ${admin ? `<select id="rev" aria-label="Revendedor"><option value="">Todos los revendedores</option>${revs.map(([id, n]) => `<option value="${id}" ${id === filtroRev ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>` : ''}
+      <span class="muted small">${num.format(todas.length)} ${todas.length === 1 ? 'publicación' : 'publicaciones'}</span></div>
+    ${sel.size ? `<div class="barra"><b>${num.format(sel.size)} ${sel.size === 1 ? 'elegida' : 'elegidas'}</b><span>Corregir con</span>
+      <select id="estrategia" aria-label="Con qué precio corregir"><option value="fila">el precio marcado en cada una</option>${Object.entries(NOMBRE_OP).map(([v, t]) => `<option value="${v}" ${estrategia === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
+      <button class="btn sm primary" id="aplicarSel">Revisar y aplicar</button><button class="btn sm" id="limpiar">Quitar selección</button>
+      ${todas.length > sel.size ? `<button class="btn sm" id="todas">Elegir las ${num.format(todas.filter((f) => f.costo != null && !hecho.get(clave(f))?.ok).length)}</button>` : ''}</div>` : ''}
+    <div class="scroll">${ver.length ? `<table class="apilar" style="min-width:960px"><thead><tr>
+      <th scope="col" style="width:36px"><input type="checkbox" id="todosPag" ${elegibles.length && elegibles.every((f) => sel.has(clave(f))) ? 'checked' : ''} aria-label="Elegir las de esta página"></th>
+      <th scope="col">Producto</th><th scope="col">Precio hoy</th><th scope="col">Hoy por unidad</th><th scope="col">Precio nuevo</th><th scope="col"></th></tr></thead>
+      <tbody>${ver.map(filaHTML).join('')}</tbody></table>` : `<p class="muted" style="padding:0 24px 12px">${datos.filas.length ? 'Nada coincide con la búsqueda.' : faltan > 0 ? 'Todavía no apareció ninguna.' : 'No hay publicaciones en esta situación. 🎉'}</p>`}</div>
+    ${paginas > 1 ? `<div class="row" style="justify-content:center;gap:10px;padding:12px"><button class="btn sm" id="ant" ${pag ? '' : 'disabled'}>‹ Anterior</button><span class="muted small">Página ${pag + 1} de ${paginas}</span><button class="btn sm" id="sig" ${pag < paginas - 1 ? '' : 'disabled'}>Siguiente ›</button></div>` : ''}
+  </section>
+  <p class="muted small" style="line-height:1.6">Son cuentas estimadas por unidad vendida: el envío es el que informa Mercado Libre (por Flex puede costar distinto). Al bajar de $ 33.000 se saca el envío gratis de la publicación. Nada cambia en Mercado Libre hasta que confirmás.</p>`;
+
+  $$('[data-vista]').forEach((b) => (b.onclick = () => { if (vista === b.dataset.vista) return; vista = b.dataset.vista; history.replaceState(null, '', `?vista=${vista}${location.search.includes('api=') ? '&api=' + encodeURIComponent(new URLSearchParams(location.search).get('api')) : ''}`); sel.clear(); elegida.clear(); pag = 0; datos = null; cargar(); }));
+  $('#recargar').onclick = () => { sel.clear(); hecho.clear(); datos = null; cargar(); };
+  $('#busca').oninput = (e) => { busca = e.target.value; pag = 0; const p = e.target.selectionStart; pintar(); const i = $('#busca'); i.focus(); i.setSelectionRange(p, p); };
+  if ($('#rev')) $('#rev').onchange = (e) => { filtroRev = e.target.value; sel.clear(); pag = 0; pintar(); };
+  if ($('#ant')) { $('#ant').onclick = () => { pag--; pintar(); }; $('#sig').onclick = () => { pag++; pintar(); }; }
+  if ($('#todosPag')) $('#todosPag').onchange = (e) => { elegibles.forEach((f) => (e.target.checked ? sel.add(clave(f)) : sel.delete(clave(f)))); pintar(); };
+  if ($('#estrategia')) $('#estrategia').onchange = (e) => { estrategia = e.target.value; };
+  if ($('#limpiar')) $('#limpiar').onclick = () => { sel.clear(); pintar(); };
+  if ($('#todas')) $('#todas').onclick = () => { todas.filter((f) => f.costo != null && !hecho.get(clave(f))?.ok).forEach((f) => sel.add(clave(f))); pintar(); };
+  if ($('#aplicarSel')) $('#aplicarSel').onclick = () => confirmar(datos.filas.filter((f) => sel.has(clave(f))), estrategia === 'fila' ? null : estrategia);
+  $$('[data-sel]').forEach((c) => (c.onchange = () => { c.checked ? sel.add(c.dataset.sel) : sel.delete(c.dataset.sel); pintar(); }));
+  $$('input[type=radio][data-k]').forEach((r) => (r.onchange = () => elegida.set(r.dataset.k, r.value)));
+  $$('[data-otro]').forEach((i) => (i.oninput = () => probar(i.dataset.otro, i.value)));
+  $$('[data-aplicar]').forEach((b) => (b.onclick = () => confirmar(datos.filas.filter((f) => clave(f) === b.dataset.aplicar), null)));
+}
+
+// «Otro precio»: se marca esa opción y se pregunta cuánto quedaría (con un respiro mientras se escribe).
+const esperas = new Map();
+function probar(k, valor) {
+  const precio = Number(valor);
+  elegida.set(k, 'otro');
+  const radio = $$('input[type=radio][data-k]').find((r) => r.dataset.k === k && r.value === 'otro'); if (radio) radio.checked = true;
+  otro.set(k, { precio, cargando: precio > 0 });
+  const pintarQueda = () => { const el = $$('[data-queda]').find((x) => x.dataset.queda === k); const o = otro.get(k); if (el) el.innerHTML = o.cargando ? '<span class="muted">calculando…</span>' : o.error ? `<span class="neg">${esc(o.error)}</span>` : o.cuenta ? quedaTxt(o.cuenta.queda, o.cuenta.precio) : ''; };
+  pintarQueda(); clearTimeout(esperas.get(k));
+  if (!(precio > 0)) return;
+  esperas.set(k, setTimeout(async () => {
+    const [revendedor_id, ml_item_id] = k.split('|');
+    let r;
+    try { r = { cuenta: (await apiPublicar('precios/probar', { revendedor_id: Number(revendedor_id), ml_item_id, precio })).cuenta }; } catch (e) { r = { error: e.message }; }
+    if (otro.get(k)?.precio !== precio) return; // ya se escribió otro número
+    otro.set(k, { precio, cuenta: r.cuenta, error: r.error || (r.cuenta ? '' : 'No se pudo calcular'), cargando: false }); pintarQueda();
+  }, 500));
+}
+
+// Antes de tocar Mercado Libre se muestra exactamente qué precio cambia.
+function confirmar(lista, como) {
+  const cambios = [], salteadas = [];
+  for (const f of lista) {
+    if (hecho.get(clave(f))?.ok) continue;
+    const n = nuevoDe(f, como);
+    if (!n || n.precio === Math.round(f.precio_lista ?? f.precio)) salteadas.push(f); else cambios.push({ f, ...n });
+  }
+  const pierden = cambios.filter((c) => c.queda != null && c.queda < 0).length, sinCuenta = cambios.filter((c) => c.queda == null).length;
+  const dlg = $('#dlg');
+  dlg.innerHTML = `<div class="cuerpo"><h2 style="margin-top:0">${cambios.length ? `Cambiar ${num.format(cambios.length)} ${cambios.length === 1 ? 'precio' : 'precios'} en Mercado Libre` : 'No hay precios para cambiar'}</h2>
+    ${pierden ? `<p class="neg">${num.format(pierden)} ${pierden === 1 ? 'sigue' : 'siguen'} dejando pérdida con el precio elegido.</p>` : ''}
+    ${sinCuenta ? `<p class="warn-t">${num.format(sinCuenta)} sin cuenta calculada todavía.</p>` : ''}
+    ${salteadas.length ? `<p class="muted small">${num.format(salteadas.length)} no se tocan: no tienen esa opción de precio o ya lo tienen.</p>` : ''}
+    ${cambios.length ? `<div class="lista">${cambios.map((c) => `<div class="it"><span>${esc(c.f.nombre || c.f.ml_item_id)}<br><span class="muted">${admin ? esc(c.f.revendedor || '') + ' · ' : ''}${TIPO[c.f.tipo] || ''} · ${esc(c.f.ml_item_id)}</span></span>
+      <span style="text-align:right;white-space:nowrap">${peso0(c.f.precio_lista ?? c.f.precio)} → <b>${peso0(c.precio)}</b><br>${quedaTxt(c.queda, c.precio)}</span></div>`).join('')}</div>` : ''}
+    <p class="small" id="avance" role="status"></p>
+    <div class="row" style="justify-content:flex-end;gap:8px"><button class="btn" id="cerrar">Cancelar</button>${cambios.length ? '<button class="btn primary" id="ok">Cambiar en Mercado Libre</button>' : ''}</div></div>`;
+  dlg.showModal();
+  let enviando = false;
+  dlg.oncancel = (e) => { if (enviando) e.preventDefault(); };
+  $('#cerrar').onclick = () => { dlg.close(); pintar(); };
+  if ($('#ok')) $('#ok').onclick = async () => {
+    enviando = true; $('#ok').disabled = true; $('#cerrar').disabled = true;
+    let ok = 0, mal = 0;
+    for (let i = 0; i < cambios.length; i += TANDA) {
+      const tanda = cambios.slice(i, i + TANDA);
+      $('#avance').textContent = `Cambiando ${i + 1} a ${i + tanda.length} de ${cambios.length}…`;
+      let res;
+      try {
+        res = (await apiPublicar('precios/aplicar', { cambios: tanda.map((c) => ({ revendedor_id: c.f.revendedor_id, ml_item_id: c.f.ml_item_id, precio_actual: Number(c.f.precio_lista ?? c.f.precio), precio_nuevo: c.precio })) })).resultados;
+      } catch (e) {
+        // Sin respuesta no se sabe qué se alcanzó a cambiar: se corta y se pide actualizar.
+        $('#avance').innerHTML = `<span class="neg">${esc(e.message)} Se frenó acá: actualizá la lista para ver qué precios cambiaron antes de volver a probar.</span>`;
+        $('#cerrar').disabled = false; $('#cerrar').textContent = 'Cerrar'; return;
+      }
+      for (const c of tanda) {
+        const k = clave(c.f), r = res.find((x) => x.ml_item_id === c.f.ml_item_id && x.revendedor_id === c.f.revendedor_id);
+        if (r?.ok) { ok++; sel.delete(k); hecho.set(k, { ok: true, texto: `✓ Cambiado a ${peso0(c.precio)}${r.aviso ? '. ' + r.aviso : ''}` }); if (r.fila) Object.assign(c.f, r.fila, { nombre: c.f.nombre, revendedor: c.f.revendedor }); }
+        else { mal++; hecho.set(k, { ok: false, texto: r?.error || 'No se llegó a cambiar.' }); }
+      }
+      if (res.length < tanda.length) break; // Mercado Libre pidió frenar
+    }
+    enviando = false;
+    $('#avance').innerHTML = `<b>${num.format(ok)} ${ok === 1 ? 'precio cambiado' : 'precios cambiados'}.</b>${mal ? ` <span class="neg">${num.format(mal)} no se pudieron: el motivo queda en cada fila.</span>` : ''}${ok + mal < cambios.length ? ` Faltaron ${num.format(cambios.length - ok - mal)}: Mercado Libre pidió ir más despacio, probá en unos minutos.` : ''}`;
+    $('#ok').remove(); $('#cerrar').disabled = false; $('#cerrar').textContent = 'Cerrar';
+    pintar();
+  };
+}
+
+async function cargar() {
+  error = ''; pintar();
+  const pedida = vista;
+  try { const r = await apiPublicar('precios/lista', { vista: pedida }); if (pedida !== vista) return; datos = r; }
+  catch (e) { error = `No pude leer los precios: ${e.message}`; }
+  pintar();
+}
+
+$('#app').innerHTML = `<div class="cabecera"><div><h1>Precios bajos</h1><p>${admin ? 'Publicaciones de los revendedores' : 'Tus publicaciones'} que conviene corregir, con el cambio de precio en el momento</p></div></div><div id="cuerpo"></div>`;
+cargar();
+</script>
+</body>
+</html>

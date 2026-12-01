@@ -1,0 +1,259 @@
+// supabase/functions/rev-publicar/precios_ml.ts
+//
+// Panel «Precios bajos» y cargos reales de Mercado Libre (1/12/2026). Las cuentas están en precios.ts.
+//   - Cargos: GET /sites/MLA/listing_prices (comisión + cargo fijo por precio, categoría y tipo).
+//   - Envío a cargo del vendedor: GET /users/{id}/shipping_options/free (por publicación o por medidas del paquete).
+//   - El análisis de cada publicación activa se guarda en rev_precios_analisis (se refresca cada 12 h desde la corrida
+//     de cada minuto) y cada cambio de precio hecho desde el panel queda en rev_precio_cambios.
+//   - Solo escribe en Mercado Libre en aplicarCambios(), que lo pide una persona desde el panel.
+
+import { mlGet, type Revendedor, tokenValido, COLUMNAS_REVENDEDOR } from "../_shared/rev_ml.ts";
+import { erroresML } from "./logic.ts";
+import { LimiteML, mlEnviar, supabase } from "./nucleo.ts";
+import {
+  type BuscarCargo, type Cambio, cuenta, type Datos, dimensiones, ENVIO_GRATIS_DESDE, IMPUESTOS_PCT_DEFECTO, LIMITE_BAJO_PRET, motivoNoAplicar, opciones,
+} from "./precios.ts";
+
+export const GANANCIA_PANEL = 10;
+const REVISAR_CADA_HORAS = 12;
+
+export async function impuestosPct(): Promise<number> {
+  const { data } = await supabase.from("rev_config").select("valor").eq("clave", "impuestos_pct").maybeSingle();
+  const v = Number(data?.valor);
+  return data && Number.isFinite(v) && v >= 0 && v < 50 ? v : IMPUESTOS_PCT_DEFECTO;
+}
+
+// ───────────────────────── cargos y envío ─────────────────────────
+const cargosGuardados = new Map<string, { pct: number; fijo: number; total: number }>();
+
+export function cargosML(token: string, categoria: string, tipo: string): BuscarCargo {
+  return async (precio) => {
+    const p = Math.round(precio), k = `${categoria}|${tipo}|${p}`;
+    const g = cargosGuardados.get(k);
+    if (g) return g;
+    const r = await mlGet<unknown>(token, `/sites/MLA/listing_prices?price=${p}&listing_type_id=${tipo}&category_id=${categoria}`);
+    if (r.status === 429) throw new LimiteML("Mercado Libre pidió ir más despacio.");
+    const x = (Array.isArray(r.body) ? r.body[0] : r.body) as { sale_fee_amount?: number; sale_fee_details?: { percentage_fee?: number; fixed_fee?: number } } | null;
+    const total = Number(x?.sale_fee_amount), pct = Number(x?.sale_fee_details?.percentage_fee), fijo = Number(x?.sale_fee_details?.fixed_fee ?? 0);
+    // Sin el cargo real no se calcula nada: mejor avisar que inventar un precio.
+    if (!Number.isFinite(total) || !Number.isFinite(pct)) throw new Error("Mercado Libre no informó cuánto cobra por esta venta; probá de nuevo.");
+    const c = { pct, fijo: Number.isFinite(fijo) ? fijo : 0, total };
+    if (cargosGuardados.size > 5000) cargosGuardados.clear();
+    cargosGuardados.set(k, c);
+    return c;
+  };
+}
+
+type EnvioQ = { itemId: string } | { dims: string; precio: number; tipo: string };
+
+/** Lo que paga el vendedor por el envío cuando es a su cargo (pesos). null si ML no lo informa. */
+export async function envioVendedor(token: string, mlUserId: number, q: EnvioQ): Promise<number | null> {
+  const intentos = "itemId" in q ? [`item_id=${q.itemId}`]
+    : ["cross_docking", "xd_drop_off", "drop_off"].map((l) => `dimensions=${q.dims}&item_price=${Math.max(ENVIO_GRATIS_DESDE, Math.round(q.precio))}&listing_type_id=${q.tipo}&mode=me2&condition=new&logistic_type=${l}&verbose=true`);
+  for (const p of intentos) {
+    const r = await mlGet<{ coverage?: { all_country?: { list_cost?: number } } }>(token, `/users/${mlUserId}/shipping_options/free?${p}`);
+    if (r.status === 429) throw new LimiteML("Mercado Libre pidió ir más despacio.");
+    const v = Number(r.body?.coverage?.all_country?.list_cost);
+    if (Number.isFinite(v) && v > 0) return v;
+  }
+  return null;
+}
+
+// ───────────────────────── análisis de una publicación ─────────────────────────
+interface ItemVivo {
+  status?: string; price?: number; category_id?: string; listing_type_id?: string; title?: string; permalink?: string; catalog_listing?: boolean;
+  shipping?: { free_shipping?: boolean }; attributes?: { id: string; value_name?: string | null }[]; variations?: { id: number }[];
+}
+
+async function mayoristaDe(skus: string[], revId: number): Promise<number | null> {
+  const { data } = await supabase.from("rev_catalogo_info").select("sku,costo").in("sku", skus);
+  const costos = ((data ?? []) as { costo: number | null }[]).map((x) => Number(x.costo)).filter((x) => x > 0);
+  if (!costos.length) return null;
+  // Publicación con varios colores y un solo precio: se toma el costo más alto.
+  const { data: m, error } = await supabase.rpc("rev_precio_mayorista_de", { p_costo: Math.max(...costos), p_rev: revId });
+  if (error) throw new Error(error.message);
+  return Number(m) > 0 ? Number(m) : null;
+}
+
+/** Analiza una publicación con lo que hay HOY en Mercado Libre y guarda el resultado. Devuelve la fila guardada, o null
+ *  si ya no está activa (se borra del análisis). */
+export async function analizar(rev: Revendedor, token: string, itemId: string, impPct: number): Promise<Record<string, unknown> | null> {
+  const borrar = () => supabase.from("rev_precios_analisis").delete().eq("revendedor_id", rev.id).eq("ml_item_id", itemId);
+  const guardar = async (f: Record<string, unknown>) => {
+    const fila = { revendedor_id: rev.id, ml_item_id: itemId, calculado_at: new Date().toISOString(), ...f };
+    const { error } = await supabase.from("rev_precios_analisis").upsert(fila, { onConflict: "revendedor_id,ml_item_id" });
+    if (error) throw new Error(error.message);
+    return fila;
+  };
+  const { data: pubs } = await supabase.from("rev_publicaciones").select("sku").eq("revendedor_id", rev.id).eq("ml_item_id", itemId).not("sku", "is", null);
+  const skus = [...new Set(((pubs ?? []) as { sku: string }[]).map((x) => x.sku))];
+  const r = await mlGet<ItemVivo>(token, `/items/${itemId}?include_attributes=all`);
+  if (r.status === 429) throw new LimiteML("Mercado Libre pidió ir más despacio.");
+  const it = r.body;
+  const vacio = { sku: skus[0] ?? null, estado_ml: it?.status ?? null, titulo: it?.title ?? null, pierde: false, bajo_pret: false, queda: null, opciones: [] };
+  if (!it) return await guardar({ ...vacio, problema: `No se pudo leer en Mercado Libre (${r.status}).` });
+  if (it.status !== "active") { await borrar(); return null; }
+  const sp = await mlGet<{ amount?: number }>(token, `/items/${itemId}/sale_price?context=channel_marketplace`);
+  const precio = Number(sp.body?.amount) > 0 ? Number(sp.body!.amount) : Number(it.price);
+  const envioGratis = it.shipping?.free_shipping === true;
+  let envio = await envioVendedor(token, rev.ml_user_id, { itemId });
+  const dims = dimensiones(it.attributes);
+  if (envio == null && dims) envio = await envioVendedor(token, rev.ml_user_id, { dims, precio, tipo: it.listing_type_id! });
+  const { data: pret } = skus.length ? await supabase.from("rev_pret_publicaciones").select("precio").in("sku", skus).not("precio", "is", null).order("precio").limit(1) : { data: [] };
+  const precioPret = pret?.length ? Number(pret[0].precio) : null;
+  const base = {
+    ...vacio, tipo: it.listing_type_id, catalogo: it.catalog_listing === true, permalink: it.permalink ?? null, categoria: it.category_id,
+    precio, precio_lista: Number(it.price), envio_gratis: envioGratis, envio_si_paga: envio, pret: precioPret, bajo_pret: precioPret != null && precio < precioPret * LIMITE_BAJO_PRET,
+    impuestos_pct: impPct,
+  };
+  const costo = skus.length ? await mayoristaDe(skus, rev.id) : null;
+  if (costo == null) return await guardar({ ...base, costo: null, cargo: null, envio: null, impuestos: null, queda_pct: null, problema: "Sin costo cargado: no se puede saber si gana o pierde." });
+  const d: Datos = { costo, impuestosPct: impPct, envio };
+  const cargos = cargosML(token, it.category_id!, it.listing_type_id!);
+  const paga = envioGratis || precio >= ENVIO_GRATIS_DESDE;
+  const c = await cuenta(precio, d, cargos, paga);
+  const ops = await opciones(precio, paga, precioPret, GANANCIA_PANEL, d, cargos);
+  return await guardar({
+    ...base, costo, cargo: c?.cargo ?? null, envio: c?.envio ?? null, impuestos: c?.impuestos ?? null, queda: c?.queda ?? null, queda_pct: c?.quedaPct ?? null,
+    pierde: !!c && c.queda < 0, opciones: ops, problema: c ? null : "Mercado Libre no informó cuánto sale el envío: no se puede calcular.",
+  });
+}
+
+/** Analiza las publicaciones más atrasadas (la llama la corrida de cada minuto, con el tiempo que le sobra). */
+export async function analizarPendientes(presupuestoMs: number, maximo = 60): Promise<{ analizadas: number; errores: number }> {
+  const inicio = Date.now();
+  const out = { analizadas: 0, errores: 0 };
+  if (presupuestoMs < 5000) return out;
+  const { data, error } = await supabase.rpc("rev_precios_pendientes", { p_horas: REVISAR_CADA_HORAS, p_limite: maximo });
+  if (error) throw new Error(error.message);
+  const pendientes = (data ?? []) as { revendedor_id: number; ml_item_id: string }[];
+  if (!pendientes.length) return out;
+  const imp = await impuestosPct();
+  const cuentas = new Map<number, Promise<{ rev: Revendedor; token: string } | null>>();
+  const cuentaDe = (id: number) => {
+    if (!cuentas.has(id)) {
+      cuentas.set(id, (async () => {
+        const { data: r } = await supabase.from("rev_revendedores").select(COLUMNAS_REVENDEDOR).eq("id", id).maybeSingle();
+        const token = r ? await tokenValido(supabase, r as Revendedor) : null;
+        return r && token ? { rev: r as Revendedor, token } : null;
+      })());
+    }
+    return cuentas.get(id)!;
+  };
+  let siguiente = 0, frenado = false;
+  await Promise.all(Array.from({ length: 3 }, async () => {
+    while (!frenado && siguiente < pendientes.length && Date.now() - inicio < presupuestoMs) {
+      const p = pendientes[siguiente++];
+      const c = await cuentaDe(p.revendedor_id);
+      try {
+        if (!c) throw new Error("La cuenta de Mercado Libre no está conectada.");
+        await analizar(c.rev, c.token, p.ml_item_id, imp);
+        out.analizadas++;
+      } catch (e) {
+        if (e instanceof LimiteML) { frenado = true; break; }   // ML pidió frenar: se sigue en la próxima corrida
+        out.errores++;
+        // Queda anotado con la hora, así no se reintenta cada minuto la misma.
+        await supabase.from("rev_precios_analisis").upsert({ revendedor_id: p.revendedor_id, ml_item_id: p.ml_item_id, calculado_at: new Date().toISOString(), problema: (e as Error).message.slice(0, 300), pierde: false, bajo_pret: false }, { onConflict: "revendedor_id,ml_item_id" });
+      }
+    }
+  }));
+  return out;
+}
+
+// ───────────────────────── panel ─────────────────────────
+/** Filas de una pestaña. `revId` limita a un revendedor (lo que ve cada uno de lo suyo). */
+export async function listaPrecios(vista: "pierde" | "bajo", revId: number | null) {
+  const filas: Record<string, unknown>[] = [];
+  for (let desde = 0;; desde += 1000) {
+    let q = supabase.from("rev_precios_analisis").select("*").eq("estado_ml", "active").eq(vista === "pierde" ? "pierde" : "bajo_pret", true);
+    if (revId != null) q = q.eq("revendedor_id", revId);
+    const { data, error } = await q.order("revendedor_id").order("ml_item_id").range(desde, desde + 999);
+    if (error) throw new Error(error.message);
+    filas.push(...(data ?? []));
+    if (!data || data.length < 1000) break;
+  }
+  const contar = async (col: string) => {
+    let q = supabase.from("rev_precios_analisis").select("ml_item_id", { count: "exact", head: true }).eq("estado_ml", "active").eq(col, true);
+    if (revId != null) q = q.eq("revendedor_id", revId);
+    return (await q).count ?? 0;
+  };
+  const [pierde, bajo, { data: avance, error }] = await Promise.all([contar("pierde"), contar("bajo_pret"), supabase.rpc("rev_precios_avance", { p_rev: revId })]);
+  if (error) throw new Error(error.message);
+  const skus = [...new Set(filas.map((f) => f.sku).filter(Boolean))] as string[];
+  const titulos: Record<string, string> = {};
+  for (let i = 0; i < skus.length; i += 200) {
+    const { data } = await supabase.from("rev_catalogo_info").select("sku,titulo").in("sku", skus.slice(i, i + 200));
+    for (const t of (data ?? []) as { sku: string; titulo: string }[]) titulos[t.sku] = t.titulo;
+  }
+  const { data: revs } = await supabase.from("rev_revendedores").select("id,nickname");
+  const nombre = new Map(((revs ?? []) as { id: number; nickname: string | null }[]).map((r) => [r.id, r.nickname]));
+  return {
+    filas: filas.map((f) => ({ ...f, nombre: titulos[String(f.sku)] ?? f.titulo, revendedor: nombre.get(Number(f.revendedor_id)) ?? null })),
+    totales: { pierde, bajo }, avance: Array.isArray(avance) ? avance[0] : avance, impuestos_pct: await impuestosPct(), ganancia: GANANCIA_PANEL,
+  };
+}
+
+/** Cuánto quedaría con un precio escrito a mano. */
+export async function probarPrecio(revId: number, itemId: string, precio: number) {
+  const { data: f } = await supabase.from("rev_precios_analisis").select("categoria,tipo,costo,envio_si_paga,envio_gratis,impuestos_pct").eq("revendedor_id", revId).eq("ml_item_id", itemId).maybeSingle();
+  const { data: r } = await supabase.from("rev_revendedores").select(COLUMNAS_REVENDEDOR).eq("id", revId).maybeSingle();
+  if (!f || !r || f.costo == null) return { cuenta: null };
+  const token = await tokenValido(supabase, r as Revendedor);
+  if (!token) return { cuenta: null };
+  // Debajo de $33.000 se saca el envío gratis al aplicar: no se cuenta envío.
+  return { cuenta: await cuenta(Math.round(precio), { costo: Number(f.costo), impuestosPct: Number(f.impuestos_pct), envio: f.envio_si_paga == null ? null : Number(f.envio_si_paga) }, cargosML(token, f.categoria, f.tipo)) };
+}
+
+export interface ResultadoCambio { ml_item_id: string; revendedor_id: number; ok: boolean; error?: string; aviso?: string; fila?: Record<string, unknown> | null }
+
+/** Cambia precios en Mercado Libre (lo pide una persona desde el panel). Controla cada publicación contra lo que hay hoy. */
+export async function aplicarCambios(cambios: Cambio[], quien: string): Promise<{ resultados: ResultadoCambio[] }> {
+  const imp = await impuestosPct();
+  const resultados: ResultadoCambio[] = [];
+  for (const c of cambios) {
+    const anotar = async (x: Omit<ResultadoCambio, "ml_item_id" | "revendedor_id">) => {
+      const { error } = await supabase.from("rev_precio_cambios").insert({
+        revendedor_id: c.revendedor_id, ml_item_id: c.ml_item_id, precio_anterior: c.precio_actual, precio_nuevo: c.precio_nuevo, por: quien, ok: x.ok, detalle: x.error ?? x.aviso ?? null,
+      });
+      if (error) console.error(`rev_precio_cambios ${c.ml_item_id}: ${error.message}`);
+      resultados.push({ ml_item_id: c.ml_item_id, revendedor_id: c.revendedor_id, ...x });
+    };
+    try {
+      const { data: propias } = await supabase.from("rev_publicaciones").select("sku").eq("revendedor_id", c.revendedor_id).eq("ml_item_id", c.ml_item_id);
+      if (!propias?.length) { await anotar({ ok: false, error: "Esa publicación no es de esa cuenta." }); continue; }
+      const { data: r } = await supabase.from("rev_revendedores").select(COLUMNAS_REVENDEDOR).eq("id", c.revendedor_id).maybeSingle();
+      const rev = r as Revendedor | null;
+      const token = rev ? await tokenValido(supabase, rev) : null;
+      if (!rev || !token) { await anotar({ ok: false, error: "La cuenta de Mercado Libre no está conectada." }); continue; }
+      const hoy = (await mlGet<ItemVivo>(token, `/items/${c.ml_item_id}`)).body;
+      if (!hoy) { await anotar({ ok: false, error: "No pude leer la publicación en Mercado Libre." }); continue; }
+      const skus = (propias as { sku: string | null }[]).map((x) => x.sku).filter(Boolean) as string[];
+      const { data: mins } = skus.length ? await supabase.from("rev_catalogo").select("precio_minimo").in("sku", skus).not("precio_minimo", "is", null) : { data: [] };
+      const minimo = mins?.length ? Math.max(...mins.map((m) => Number(m.precio_minimo))) : null;
+      const no = motivoNoAplicar(c, hoy, minimo);
+      if (no) { await anotar({ ok: false, error: no }); continue; }
+      const cuerpo = hoy.variations?.length ? { variations: hoy.variations.map((v) => ({ id: v.id, price: c.precio_nuevo })) } : { price: c.precio_nuevo };
+      const put = await mlEnviar(token, "PUT", `/items/${c.ml_item_id}`, cuerpo);
+      const errores = erroresML(put.status, put.body);
+      if (put.status >= 300 || errores.length) { await anotar({ ok: false, error: "Mercado Libre no aceptó el precio: " + (errores.join(" · ") || `HTTP ${put.status}`) }); continue; }
+      let aviso: string | undefined;
+      // Debajo de $33.000 el envío no tiene por qué pagarlo el vendedor: si la publicación quedó con envío gratis, se saca.
+      if (c.precio_nuevo < ENVIO_GRATIS_DESDE) {
+        const despues = (await mlGet<ItemVivo>(token, `/items/${c.ml_item_id}`)).body;
+        if (despues?.shipping?.free_shipping) {
+          const s = await mlEnviar(token, "PUT", `/items/${c.ml_item_id}`, { shipping: { mode: "me2", local_pick_up: false, free_shipping: false } });
+          const sigue = s.status >= 300 || (await mlGet<ItemVivo>(token, `/items/${c.ml_item_id}`)).body?.shipping?.free_shipping;
+          if (sigue) aviso = "El precio cambió, pero la publicación sigue con envío gratis a tu cargo: revisala en Mercado Libre.";
+        }
+      }
+      await supabase.from("rev_publicaciones").update({ precio: c.precio_nuevo }).eq("revendedor_id", c.revendedor_id).eq("ml_item_id", c.ml_item_id);
+      let fila: Record<string, unknown> | null | undefined;
+      try { fila = await analizar(rev, token, c.ml_item_id, imp); } catch { /* se vuelve a calcular en la próxima corrida */ }
+      await anotar({ ok: true, aviso, fila });
+    } catch (e) {
+      await anotar({ ok: false, error: (e as Error).message });
+      if (e instanceof LimiteML) break;
+    }
+  }
+  return { resultados };
+}

@@ -1,0 +1,75 @@
+import { assert, assertEquals } from "jsr:@std/assert@1";
+import { type BuscarCargo, convieneBajar, cuenta, type Datos, dimensiones, leerCambios, motivoNoAplicar, opciones, precioParaGanancia } from "./precios.ts";
+
+// Cargos como los medidos el 1/12/2026 en manteles: Clásica 14,5 % + fijo por escalón; sin fijo desde $33.000.
+const cargos: BuscarCargo = (p) => {
+  const fijo = p >= 33000 ? 0 : p >= 25000 ? 3320 : p >= 15000 ? 2740 : 1330;
+  return Promise.resolve({ pct: 14.5, fijo, total: Math.round((p * 0.145 + fijo) * 100) / 100 });
+};
+const d = (costo: number, envio: number | null = 11790): Datos => ({ costo, impuestosPct: 5, envio });
+const gana = async (p: number, x: Datos) => (await cuenta(p, x, cargos))!.queda / p;
+
+Deno.test("cuenta: cargo real, impuestos y envío solo desde $33.000", async () => {
+  assertEquals(await cuenta(20000, d(10000), cargos), { precio: 20000, cargo: 5640, envio: 0, impuestos: 1000, costo: 10000, queda: 3360, quedaPct: 16.8 });
+  assertEquals((await cuenta(40000, d(10000), cargos))!.envio, 11790);
+  assertEquals(await cuenta(40000, d(10000, null), cargos), null); // paga envío y no se sabe cuánto
+  assert(await cuenta(20000, d(10000, null), cargos));
+});
+
+Deno.test("precio para ganar 10 %: debajo de $33.000 cuando se puede", async () => {
+  const x = d(16056);
+  const p = (await precioParaGanancia(10, x, cargos))!;
+  assert(p < 33000 && (await gana(p, x)) >= 0.0999, String(p));
+  assert((await gana(p - 200, x)) < 0.1, "no tiene que sobrar");
+});
+
+Deno.test("precio para ganar 10 %: si no se llega sin envío, lo suma", async () => {
+  const x = d(25000);
+  const p = (await precioParaGanancia(10, x, cargos))!;
+  assert(p >= 33000 && (await cuenta(p, x, cargos))!.envio === 11790 && (await gana(p, x)) >= 0.0999, String(p));
+  assertEquals(await precioParaGanancia(10, d(25000, null), cargos), null);
+});
+
+Deno.test("precio para ganar 10 %: escalones del cargo fijo, nunca queda corto", async () => {
+  for (let costo = 500; costo <= 60000; costo += 377) {
+    const x = d(costo, 9000);
+    const p = await precioParaGanancia(10, x, cargos);
+    assert(p != null, `sin precio para costo ${costo}`);
+    assert((await gana(p!, x)) >= 0.0999, `costo ${costo} → ${p}`);
+  }
+  assertEquals(await precioParaGanancia(90, d(1000), cargos), null);
+});
+
+Deno.test("bajar de $33.000: se ofrece solo si deja más", async () => {
+  const b = await convieneBajar(34432, d(20659), cargos);
+  assert(b && b.precio === 32999 && b.envio === 0 && b.queda > 0);
+  assertEquals(await convieneBajar(90000, d(20000), cargos), null); // muy arriba: bajar deja menos
+  assertEquals(await convieneBajar(20000, d(10000), cargos), null);
+});
+
+Deno.test("opciones de corrección: ganancia, bajar de $33.000 y precio de Pret", async () => {
+  const o = await opciones(34432, true, 31981, 10, d(20659), cargos);
+  assertEquals(o.map((x) => x.clave), ["ganancia", "bajo33", "pret"]);
+  assertEquals(o[2].precio, 31981);
+  assertEquals((await opciones(10000, false, null, 10, d(5000), cargos)).map((x) => x.clave), ["ganancia"]);
+});
+
+Deno.test("medidas del paquete para calcular el envío", () => {
+  const a = (h: string, w: string) => [{ id: "SELLER_PACKAGE_HEIGHT", value_name: h }, { id: "SELLER_PACKAGE_WIDTH", value_name: "15 cm" }, { id: "SELLER_PACKAGE_LENGTH", value_name: "12 cm" }, { id: "SELLER_PACKAGE_WEIGHT", value_name: w }];
+  assertEquals(dimensiones(a("36 cm", "750 g")), "36x15x12,750");
+  assertEquals(dimensiones(a("36,4 cm", "1.5 kg")), "36x15x12,1500");
+  assertEquals(dimensiones(a("", "750 g")), null);
+  assertEquals(dimensiones(undefined), null);
+});
+
+Deno.test("cambios de precio: se controla lo que llega y contra lo que hay hoy en Mercado Libre", () => {
+  const c = { revendedor_id: 4, ml_item_id: "MLA1234567890", precio_actual: 1000, precio_nuevo: 1500.4 };
+  const r = leerCambios([c]);
+  assert(r.ok && r.cambios[0].precio_nuevo === 1500);
+  for (const malo of [[], [c, c], [{ ...c, ml_item_id: "x/../y" }], [{ ...c, precio_nuevo: 0 }], Array.from({ length: 21 }, (_, i) => ({ ...c, ml_item_id: `MLA10000000${i}` }))]) assert(!leerCambios(malo).ok);
+  assertEquals(motivoNoAplicar(c, { status: "active", price: 1000 }, null), null);
+  assert(motivoNoAplicar(c, { status: "closed", price: 1000 }, null));
+  assert(motivoNoAplicar(c, { status: "active", price: 1200 }, null));
+  assert(motivoNoAplicar(c, { status: "active", price: 1000 }, 2000));
+  assert(motivoNoAplicar({ ...c, precio_nuevo: 15000 }, { status: "active", price: 1000 }, null));
+});

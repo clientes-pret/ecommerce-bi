@@ -319,3 +319,15 @@ Deno.test("usuarios por revendedor: cada uno con su último ingreso, ordenados; 
   );
   assertEquals(r, { 4: [{ usuario: "ana@ejemplo.com", ultimo_ingreso: null }, { usuario: "zoe", ultimo_ingreso: "2026-11-30T10:00:00Z" }] });
 });
+
+Deno.test("pedido con precio por tipo (calculado con los cargos reales) y bajar de $33.000 en la masiva", () => {
+  const base = { skus: ["A"], tradicional: true, catalogo: false, precio: 1000, tipos_venta: ["gold_special", "gold_pro"] };
+  const r = leerPedido({ ...base, precios: { gold_special: 1000.4, gold_pro: 1300, otro: 5 } });
+  assert(r.ok);
+  if (r.ok) assertEquals(r.pedido.preciosTipo, { gold_special: 1000, gold_pro: 1300 });
+  assert(!leerPedido({ ...base, precios: { gold_special: 1000 } }).ok);
+  const sin = leerPedido(base);
+  assert(sin.ok && !("preciosTipo" in sin.pedido));
+  const m = leerOpcionesMasivas({ tradicional: true, tipos_venta: ["gold_special"], regla: { tipo: "pret" }, bajar_33: true });
+  assert(m.ok && m.op.bajar33 === true);
+});

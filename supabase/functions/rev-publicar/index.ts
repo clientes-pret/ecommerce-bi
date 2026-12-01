@@ -7,15 +7,19 @@
 //   POST /encolar   {skus, …} → publicación masiva: deja los productos elegidos en la cola (rev_publicar_cola).
 //   POST /lotes               → avance de sus publicaciones masivas.
 //   POST /cancelar  {lote}    → cancela lo que todavía no se publicó de un lote.
+//   POST /cotizar   {skus, …} → precio sugerido con la comisión, el cargo fijo y el envío reales (ver precios.ts).
+//   POST /precios/lista | probar | aplicar → panel «Precios bajos» (revendedor: lo suyo; admin: todo).
 // Y el proceso por detrás: la base lo dispara cada minuto con ?t=<token> (pg_cron → disparar_rev_funcion) y publica lo
 // pendiente de la cola. Todo lo que manda el navegador se vuelve a controlar acá (ver nucleo.ts y logic.ts).
 
 import { COLUMNAS_REVENDEDOR, type Revendedor, tokenValido } from "../_shared/rev_ml.ts";
-import { esMarcaPropia, GANANCIA_NETA_POR_DEFECTO, leerMedidas, leerOpcionesMasivas, leerPedido, MAX_PRODUCTOS_POR_LOTE, TIPOS_VENTA } from "./logic.ts";
+import { esMarcaPropia, GANANCIA_NETA_POR_DEFECTO, leerMedidas, leerOpcionesMasivas, leerPedido, MAX_PRODUCTOS_POR_LOTE, TIPOS_VENTA, type TipoVenta } from "./logic.ts";
 import {
   coloresDe, comisionMLEstimada, cuentaPuedePublicar, datosSkus, detalleCatalogo, ErrorUsuario, type Json, leerItemPret, LimiteML, marcasPropias, procesarCola,
-  publicacionesPret, publicarProducto, recargoCuotasEstimado, supabase, tokenPret,
+  publicacionesPret, publicarProducto, recargoCuotasEstimado, supabase, tokenPret, medidasGuardadas,
 } from "./nucleo.ts";
+import { analizarPendientes, aplicarCambios, cargosML, envioVendedor, impuestosPct, listaPrecios, probarPrecio } from "./precios_ml.ts";
+import { convieneBajar, cuenta, dimensiones, ENVIO_GRATIS_DESDE, leerCambios, precioParaGanancia } from "./precios.ts";
 import { marcaDe } from "./logic.ts";
 import { etiquetas, listarVentas, type Quien } from "./ventas.ts";
 import {
@@ -111,6 +115,42 @@ async function preparar(rev: Revendedor, jwt: string, b: Json): Promise<Response
   });
 }
 
+// ───────────────────────── /cotizar (precio sugerido con los cargos reales) ─────────────────────────
+async function cotizar(rev: Revendedor, b: Json): Promise<Response> {
+  const skus = Array.isArray(b.skus) ? [...new Set(b.skus.map((s) => String(s).trim()).filter(Boolean))].slice(0, 40) : [];
+  const tipos = Array.isArray(b.tipos_venta) ? b.tipos_venta.map(String).filter((t): t is TipoVenta => t in TIPOS_VENTA) : [];
+  const ganancia = Number(b.ganancia ?? GANANCIA_NETA_POR_DEFECTO);
+  if (!skus.length || !tipos.length) return fallo("Elegí al menos un color y Clásica o Premium.");
+  if (!Number.isFinite(ganancia) || ganancia < 0 || ganancia > 50) return fallo("La ganancia tiene que estar entre 0 y 50 %.");
+  const d = await datosSkus(skus, true, rev.id);
+  const costo = Math.max(0, ...skus.map((s) => d.costo(s) ?? 0));
+  const imp = await impuestosPct();
+  if (!costo) return json({ costo: null, impuestos_pct: imp, tipos: {} });
+  const tokRev = await tokenValido(supabase, rev);
+  if (!tokRev) return fallo("Tu cuenta de Mercado Libre se desconectó: pedile a Pret a Home el link para reconectarla.", 409);
+  // Categoría y medidas del paquete: las de la publicación de Pret que se va a copiar (o la de catálogo).
+  const filas = await publicacionesPret(skus);
+  const itemId = String(b.item_id ?? "") || filas.find((f) => f.tipo === "tradicional")?.ml_item_id || filas.find((f) => f.tipo === "catalogo")?.ml_item_id;
+  if (!itemId || !filas.some((f) => f.ml_item_id === itemId)) return fallo("No encontré la publicación de Pret a Home de ese producto.");
+  const item = await leerItemPret(await tokenPret(), itemId);
+  const dims = dimensiones(item.attributes) ?? dimensiones(await medidasGuardadas(skus[0]));
+  const out: Record<string, unknown> = {};
+  for (const t of tipos) {
+    const cargos = cargosML(tokRev, item.category_id, t);
+    const envio = dims ? await envioVendedor(tokRev, rev.ml_user_id, { dims, precio: ENVIO_GRATIS_DESDE, tipo: t }) : null;
+    const datos = { costo, impuestosPct: imp, envio };
+    const sugerido = await precioParaGanancia(ganancia, datos, cargos);
+    const manual = Number((b.precios as Record<string, unknown> | undefined)?.[t]);
+    const precio = manual > 0 ? Math.round(manual) : sugerido;
+    out[t] = {
+      sugerido, envio_desconocido: envio == null, sin_medidas: !dims,
+      cuenta: precio ? await cuenta(precio, datos, cargos) : null,
+      bajar: precio ? await convieneBajar(precio, datos, cargos) : null,
+    };
+  }
+  return json({ costo, impuestos_pct: imp, tipos: out });
+}
+
 // ───────────────────────── /publicar (un producto, en el momento) ─────────────────────────
 async function publicarUno(rev: Revendedor, b: Json): Promise<Response> {
   const lp = leerPedido(b);
@@ -121,7 +161,7 @@ async function publicarUno(rev: Revendedor, b: Json): Promise<Response> {
     if (!d.habilitado(s)) return fallo(`${s} no está en el catálogo para revendedores.`);
     if (d.stock(s) < 1) return fallo(`${s} no tiene stock para ofrecer ahora.`);
     const min = d.minimo(s);
-    if (min != null && p.precio < min) return fallo(`El precio mínimo de ${s} es $ ${min.toLocaleString("es-AR")}: no se puede publicar más barato.`);
+    if (min != null && Math.min(p.precio, ...Object.values(p.preciosTipo ?? {})) < min) return fallo(`El precio mínimo de ${s} es $ ${min.toLocaleString("es-AR")}: no se puede publicar más barato.`);
   }
   const itemId = p.tradicional ? String(b.item_id ?? "") : null;
   const tokPret = await tokenPret();
@@ -139,7 +179,7 @@ async function publicarUno(rev: Revendedor, b: Json): Promise<Response> {
   const resultados = await publicarProducto(rev, tokRev, tokPret, {
     itemId, skus: p.skus, precios: new Map(p.skus.map((s) => [s, p.precio])), cantidades: new Map(p.skus.map((s) => [s, d.stock(s)])),
     tradicional: p.tradicional, catalogo: p.catalogo, marca: p.marca, tiposVenta: p.tiposVenta, pausada: p.pausada,
-    recargoCuotas: p.recargoCuotas, comision: await comisionMLEstimada(),
+    recargoCuotas: p.recargoCuotas, comision: await comisionMLEstimada(), preciosTipo: p.preciosTipo,
   });
   console.log(`rev-publicar ${rev.nickname ?? rev.id}: ${resultados.filter((r) => r.ok).length} creadas, ${resultados.filter((r) => !r.ok).length} con error`);
   return json({ resultados });
@@ -171,7 +211,7 @@ async function encolar(rev: Revendedor, b: Json): Promise<Response> {
   }
   if (!grupos.size) return fallo("Ninguno de los productos elegidos tiene una publicación de Pret a Home del tipo que elegiste.");
   const lote = crypto.randomUUID();
-  const opciones = { tradicional: op.tradicional, catalogo: op.catalogo, marca: op.marca, tipos_venta: op.tiposVenta, pausada: op.pausada, regla: op.regla, recargo_cuotas: op.recargoCuotas };
+  const opciones = { tradicional: op.tradicional, catalogo: op.catalogo, marca: op.marca, tipos_venta: op.tiposVenta, pausada: op.pausada, regla: op.regla, recargo_cuotas: op.recargoCuotas, bajar_33: op.bajar33 === true };
   const { error } = await supabase.from("rev_publicar_cola").insert([...grupos.values()].map((g) => ({
     revendedor_id: rev.id, lote, item_id: g.item_id, skus: g.skus, todos_colores: op.todosColores && !!g.item_id, opciones,
   })));
@@ -241,7 +281,13 @@ Deno.serve(async (req) => {
     if (url.searchParams.has("t")) {
       const { data: ok, error } = await supabase.rpc("rev_sync_token_valido", { p: url.searchParams.get("t") ?? "" });
       if (error || ok !== true) return new Response("No autorizado", { status: 401 });
-      return json(await procesarCola());
+      const inicio = Date.now();
+      const cola = await procesarCola();
+      // Con el tiempo que sobra se actualiza el panel «Precios bajos». Si falla, la cola de publicación no se entera.
+      let precios: unknown;
+      try { precios = await analizarPendientes(Math.min(35_000, 115_000 - (Date.now() - inicio))); }
+      catch (e) { console.error("precios:", (e as Error).message); precios = { error: (e as Error).message }; }
+      return json({ ...cola, precios });
     }
     let body: Json = {};
     // Portal de administrador: solo admin/dueño del panel.
@@ -267,6 +313,29 @@ Deno.serve(async (req) => {
       } catch (e) { return fallo((e as Error).message, 400); }
       return fallo("No encontrado.", 404);
     }
+    // Panel «Precios bajos»: cada revendedor ve y corrige lo suyo; el admin/dueño del panel, lo de todos.
+    if (ruta.includes("/precios/")) {
+      const q = await quienLlama(req);
+      if (q instanceof Response) return q;
+      try { body = await req.json(); } catch { /* vacío */ }
+      const mia = q.rev as Revendedor | null;
+      if (!q.admin && (mia!.estado === "inactivo" || !(await cuentaPuedePublicar(mia!)))) return fallo("Tu cuenta de Mercado Libre no está conectada o está desactivada: hablá con Pret a Home.", 409);
+      if (ruta.endsWith("/precios/lista")) return json(await listaPrecios(body.vista === "bajo" ? "bajo" : "pierde", q.admin ? null : mia!.id));
+      if (ruta.endsWith("/precios/probar")) {
+        const revId = q.admin ? Number(body.revendedor_id) : mia!.id, precio = Number(body.precio);
+        if (!(precio > 0)) return fallo("Precio inválido.");
+        return json(await probarPrecio(revId, String(body.ml_item_id ?? ""), precio));
+      }
+      if (ruta.endsWith("/precios/aplicar")) {
+        const lc = leerCambios(body.cambios);
+        if (!lc.ok) return fallo(lc.error);
+        if (!q.admin && lc.cambios.some((c) => c.revendedor_id !== mia!.id)) return fallo("Solo podés cambiar precios de tus publicaciones.", 403);
+        const jwt = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
+        const email = (await supabase.auth.getUser(jwt)).data?.user?.email ?? "";
+        return json(await aplicarCambios(lc.cambios, `${q.admin ? "administrador" : "revendedor"} ${email}`));
+      }
+      return fallo("No encontrado.", 404);
+    }
     // Ventas y etiquetas: las ve el revendedor (las suyas) y el admin/dueño del panel (las de todos).
     if (ruta.endsWith("/ventas") || ruta.endsWith("/etiquetas")) {
       const q = await quienLlama(req);
@@ -281,6 +350,7 @@ Deno.serve(async (req) => {
     if (quien instanceof Response) return quien;
     try { body = await req.json(); } catch { /* vacío */ }
     if (ruta.endsWith("/preparar")) return await preparar(quien.rev, quien.jwt, body);
+    if (ruta.endsWith("/cotizar")) return await cotizar(quien.rev, body);
     if (ruta.endsWith("/publicar")) return await publicarUno(quien.rev, body);
     if (ruta.endsWith("/encolar")) return await encolar(quien.rev, body);
     if (ruta.endsWith("/lotes")) return await lotes(quien.rev);

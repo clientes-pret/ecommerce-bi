@@ -41,7 +41,7 @@
     .colores .grow { flex: 1; min-width: 0; }
     .colores .der { text-align: right; font-size: 12px; white-space: nowrap; }
     .cuentas { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-top: 8px; }
-    .cuentas div { background: var(--line-soft); border-radius: 8px; padding: 8px 10px; font-size: 13px; } .cuentas b { display: block; font-size: 16px; }
+    .cuentas > div { background: var(--line-soft); border-radius: 8px; padding: 8px 10px; font-size: 13px; } .cuentas > div > b { display: block; font-size: 16px; }
     .res { display: flex; flex-direction: column; gap: 8px; }
     .res > div { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
     .res .ok { border-left: 4px solid #2e9e5b; } .res .no { border-left: 4px solid #d14343; }
@@ -223,17 +223,14 @@ async function abrirPanel(sku) {
   st.sel = new Set(d.colores.filter(puedeColor).map((c) => c.sku));
   st.tra = !!d.item; st.cat = !d.item && d.colores.some((c) => c.catalogo);
   st.marcaPropia = false; st.marca = '';
-  st.precio = c0?.precio_pret ? Math.round(c0.precio_pret) : '';
-  // Precio por ganancia neta (opción por defecto): ML + impuestos ≈ comision_ml % del precio.
-  st.ml = Number(d.comision_ml ?? 30); st.ganancia = Number(d.ganancia_defecto ?? 10); st.modoPrecio = 'margen';
+  // Precio por ganancia neta (opción por defecto): se calcula en el servidor con la comisión, el cargo fijo y el envío reales.
+  st.ganancia = Number(d.ganancia_defecto ?? 10); st.modoPrecio = 'margen'; st.manual = {};
   st.tipos = new Set(['gold_special']); st.pausada = false;
-  st.recargo = Number(d.recargo_cuotas ?? 13);
+  st.cot = null; st.cotClave = ''; st.cotError = '';
   pintarPanel();
 }
 
 const puedeColor = (c) => c.en_catalogo && c.ofrecido > 0;
-// Mismas cuentas que rev-publicar/logic.ts: precio = costo / (1 − ML − ganancia). Ej.: costo 60, ML 30 %, ganancia 10 % → 100.
-function precioMargen(costo, ganancia, ml) { const r = 1 - ml / 100 - ganancia / 100; return costo > 0 && r >= 0.05 ? Math.ceil(costo / r) : null; }
 // Premium (cuotas sin interés): ML cobra `recargo` % más. Para que te quede la misma ganancia en pesos que en Clásica:
 // premium = precio × (1 − ML) / (1 − ML − recargo). Mismas cuentas que precioConCuotas() en rev-publicar/logic.ts.
 function precioCuotas(precio, recargo, ml) {
@@ -244,6 +241,54 @@ const bloqueRecargo = (id, valor, ejemplo) => `<div class="recargo"><label for="
   <div class="row" style="gap:6px;align-items:center"><input id="${id}" type="number" inputmode="decimal" min="0" max="40" step="0.5" value="${esc(valor)}" style="width:90px"> <span>% del precio</span></div>
   <p class="muted small" style="margin:4px 0 0">Lo que Mercado Libre cobra de más por las cuotas sin interés (hoy, en tus categorías, unos 13 puntos: 14 % en Clásica y 27 % en Premium). La publicación Premium sube su precio para que te quede la misma ganancia que en Clásica.${ejemplo ? ' ' + ejemplo : ''} Poné 0 para publicar Premium al mismo precio.</p></div>`;
 const elegidos = () => st.d.colores.filter((c) => st.sel.has(c.sku));
+const VENTA_CORTA = { gold_special: 'Clásica', gold_pro: 'Premium' };
+// Precio de cada tipo: el calculado por ganancia o el escrito a mano. Un tipo tildado después de pasar a «a mano», y
+// que todavía no se escribió, arranca con el calculado.
+const campoPrecio = (t) => (st.modoPrecio === 'manual' && st.manual[t] !== undefined ? st.manual[t] : st.cot?.tipos?.[t]?.sugerido || '');
+const precioTipo = (t) => Number(campoPrecio(t)) || 0;
+// Lo que se le pregunta al servidor; cambia cuando cambian colores, tipos, ganancia o un precio escrito a mano.
+function pedidoCotizacion() {
+  const cs = elegidos();
+  if (!cs.length || !st.tipos.size) return null;
+  return { skus: cs.map((c) => c.sku), item_id: st.tra && st.d.item ? st.d.item.id : null, tipos_venta: [...st.tipos], ganancia: st.ganancia,
+    precios: st.modoPrecio === 'manual' ? Object.fromEntries([...st.tipos].filter((t) => Number(st.manual[t]) > 0).map((t) => [t, Number(st.manual[t])])) : undefined };
+}
+let esperaCot = null;
+function cotizar() {
+  const p = pedidoCotizacion(), k = p ? JSON.stringify(p) : '';
+  if (k === st.cotClave) return;
+  st.cotClave = k; st.cotError = ''; st.cotizando = !!p;
+  clearTimeout(esperaCot);
+  if (!p) return;
+  const de = st;
+  esperaCot = setTimeout(async () => {
+    let r, err = '';
+    try { r = await apiPublicar('cotizar', p); } catch (e) { err = e.message; }
+    if (de !== st || st.cotClave !== k || st.resultados || !dp.open) return; // ya se cambió algo o se cerró
+    st.cotizando = false; st.cotError = err; if (r) st.cot = r;
+    redibujar();
+  }, 450);
+}
+// Redibuja sin perder el lugar ni el campo en el que se está escribiendo.
+function redibujar() {
+  const f = dp.contains(document.activeElement) ? document.activeElement : null, id = f?.id, pos = f?.selectionStart, y = $('.dp-cuerpo', dp)?.scrollTop;
+  pintarPanel();
+  if (y != null && $('.dp-cuerpo', dp)) $('.dp-cuerpo', dp).scrollTop = y;
+  if (id) volverAlCampo($('#' + id, dp), pos);
+}
+function cuentaHTML(t) {
+  const q = st.cot?.tipos?.[t], c = q?.cuenta;
+  const al = precioTipo(t);
+  if (st.cotizando) return `<div><b>${VENTA_CORTA[t]}</b><span class="muted">Calculando…</span></div>`;
+  if (!c || c.precio !== Math.round(al)) {
+    return `<div><b>${VENTA_CORTA[t]}</b><span class="muted">${!q ? 'Sin calcular' : q.sin_medidas ? 'Sin las medidas del paquete no se sabe cuánto sale el envío: probá con un precio a mano debajo de $ 33.000.' : q.envio_desconocido ? 'Mercado Libre no informó cuánto sale el envío.' : !al ? 'Poné un precio' : 'No se pudo calcular'}</span></div>`;
+  }
+  const linea = (t2, v) => `<div class="row between small"><span>${t2}</span><span>${v}</span></div>`;
+  return `<div><div class="muted small">${VENTA_CORTA[t]}</div><b>${peso0(c.precio)}</b>
+    ${linea('Comisión y cargo de Mercado Libre', '− ' + peso0(c.cargo))}${c.envio ? linea('Envío a tu cargo', '− ' + peso0(c.envio)) : ''}${linea(`Impuestos (${num.format(st.cot.impuestos_pct)} %)`, '− ' + peso0(c.impuestos))}${linea('Tu costo mayorista', '− ' + peso0(c.costo))}
+    <div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:${c.queda >= 0 ? 'var(--ok-bg, #e6f4ea)' : 'var(--bad-bg, #fde8e8)'}">${c.queda >= 0 ? 'Te queda' : 'Perdés'} <strong>${peso0(Math.abs(c.queda))}</strong> · ${Math.round(c.quedaPct)} %</div>
+    ${q.bajar ? `<div class="small warn-t" style="margin-top:6px">Bajando a ${peso0(q.bajar.precio)} no pagás envío y te quedan <b>${peso0(q.bajar.queda)}</b> (${peso0(q.bajar.queda - c.queda)} más). <button type="button" class="btn sm" data-bajar="${t}">Usar ${peso0(q.bajar.precio)}</button></div>` : ''}</div>`;
+}
 function cuantas() {
   const cs = elegidos(), t = st.tipos.size;
   return (st.tra && st.d.item ? cs.length * t : 0) + (st.cat ? cs.filter((c) => c.catalogo).length * t : 0);
@@ -256,21 +301,18 @@ function pintarPanel() {
   const costo = Math.max(0, ...cs.map((c) => Number(c.costo_mayorista ?? 0)));
   const minimo = Math.max(0, ...cs.map((c) => Number(c.precio_minimo ?? 0)));
   const costos = cs.map((c) => Number(c.costo_mayorista ?? 0)).filter((x) => x > 0);
-  if (st.modoPrecio === 'margen' && costo > 0) st.precio = precioMargen(costo, st.ganancia, st.ml) ?? st.precio;
-  const precio = Number(st.precio) || 0, n = cuantas();
-  const mlPesos = Math.round(precio * st.ml / 100), queda = costo && precio ? precio - mlPesos - costo : null;
-  // Precio escrito a mano: el campo de ganancia muestra la que resulta de ese precio.
-  if (st.modoPrecio === 'manual' && queda != null) st.ganancia = Math.round((queda / precio) * 100);
+  cotizar();
+  const n = cuantas(), tipos = [...st.tipos], precios = tipos.map(precioTipo);
   const sinCatSel = st.cat ? cs.filter((c) => !c.catalogo) : [];
   const problemas = [];
   if (!st.tra && !st.cat) problemas.push('Elegí tradicional, catálogo o las dos.');
   if (!cs.length) problemas.push('Elegí al menos un color.');
   if (!st.tipos.size) problemas.push('Elegí Clásica, Premium o las dos.');
-  if (!(precio > 0)) problemas.push('Poné tu precio de venta.');
-  if (minimo && precio < minimo) problemas.push(`El precio mínimo es ${peso0(minimo)}.`);
-  if (st.modoPrecio === 'margen' && costo > 0 && precioMargen(costo, st.ganancia, st.ml) == null) problemas.push('Esa ganancia estimada no es posible: probá con un porcentaje menor.');
-  const conPremium = st.tipos.has('gold_pro'), premium = conPremium && precio ? precioCuotas(precio, st.recargo, st.ml) : null;
-  if (conPremium && precio && premium == null) problemas.push('Con ese recargo por cuotas el precio Premium no se puede calcular: probá con un porcentaje menor.');
+  if (st.modoPrecio === 'margen' && !costo && cs.length) problemas.push('Falta tu costo mayorista: poné el precio a mano.');
+  if (st.cotError) problemas.push(st.cotError);
+  if (st.modoPrecio === 'margen' && st.cotizando) problemas.push('Calculando el precio…');
+  if (st.tipos.size && precios.some((p) => !(p > 0))) problemas.push(st.modoPrecio === 'margen' ? 'No se pudo calcular el precio: poné uno a mano.' : 'Poné tu precio de venta.');
+  if (minimo && precios.some((p) => p > 0 && p < minimo)) problemas.push(`El precio mínimo es ${peso0(minimo)}.`);
   if (st.tra && st.marcaPropia && st.marca.trim().length < 2) problemas.push('Escribí el nombre de tu marca.');
   if (n > MAX_PUB) problemas.push(`Son ${n} publicaciones; el máximo por vez es ${MAX_PUB}.`);
   if (cs.length && n === 0) problemas.push('Ninguno de los colores elegidos tiene catálogo: tildá también tradicional.');
@@ -301,27 +343,21 @@ function pintarPanel() {
       ${st.cat ? '<p class="muted small" style="margin:6px 0 0">En catálogo la marca no se cambia: va con la marca original.</p>' : ''}</div>`
       : it && st.tra ? `<div class="paso"><h3>3 · Marca</h3><p class="muted small" style="margin:0">Va con la marca original (${esc(it.marca || 'del proveedor')}). Solo los productos marca Pret se pueden publicar con tu marca.</p></div>` : ''}
 
-      <div class="paso"><h3>${it && st.tra ? '4' : '3'} · Precio de venta</h3>
+      <div class="paso"><h3>${it && st.tra ? '4' : '3'} · Cuotas</h3><div class="opciones">
+        <label class="op"><input type="checkbox" data-tipo="gold_special" ${st.tipos.has('gold_special') ? 'checked' : ''}><span>Clásica<span class="muted">Sin cuotas sin interés · menos comisión</span></span></label>
+        <label class="op"><input type="checkbox" data-tipo="gold_pro" ${st.tipos.has('gold_pro') ? 'checked' : ''}><span>Premium<span class="muted">Con cuotas sin interés · más comisión</span></span></label>
+      </div><p class="muted small" style="margin:6px 0 0">Si tildás las dos, se crea una publicación de cada una.</p></div>
+
+      <div class="paso"><h3>${it && st.tra ? '5' : '4'} · Precio de venta</h3>
         <div class="row wrapRow" style="gap:12px;align-items:flex-end">
-          <div><label for="dpGan" style="margin-top:0">Ganancia neta estimada que querés</label><div class="row" style="gap:6px;align-items:center"><input id="dpGan" type="number" inputmode="decimal" min="0" max="50" step="1" value="${esc(st.ganancia)}" style="width:90px" ${costo ? '' : 'disabled'}> <span>%</span></div><div class="row" style="gap:4px;margin-top:6px">${[10, 15, 20].map((g) => `<button type="button" class="btn sm ${st.modoPrecio === 'margen' && Number(st.ganancia) === g ? 'primary' : ''}" data-gan="${g}" ${costo ? '' : 'disabled'}>${g} %</button>`).join('')}</div></div>
-          <div><label for="dpPrecio" style="margin-top:0">Precio de publicación</label><input id="dpPrecio" type="number" inputmode="decimal" min="1" step="1" value="${esc(st.precio)}" style="max-width:200px" aria-label="Precio de venta"></div>
+          <div><label for="dpGan" style="margin-top:0">Ganancia neta que querés</label><div class="row" style="gap:6px;align-items:center"><input id="dpGan" type="number" inputmode="decimal" min="0" max="50" step="1" value="${esc(st.ganancia)}" style="width:90px" ${costo ? '' : 'disabled'}> <span>%</span></div><div class="row" style="gap:4px;margin-top:6px">${[10, 15, 20].map((g) => `<button type="button" class="btn sm ${st.modoPrecio === 'margen' && Number(st.ganancia) === g ? 'primary' : ''}" data-gan="${g}" ${costo ? '' : 'disabled'}>${g} %</button>`).join('')}</div></div>
+          ${tipos.map((t) => `<div><label for="dpP_${t}" style="margin-top:0">Precio ${VENTA_CORTA[t]}</label><input id="dpP_${t}" data-precio="${t}" type="number" inputmode="decimal" min="1" step="1" value="${esc(campoPrecio(t))}" style="max-width:170px"></div>`).join('')}
         </div>
-        <p class="muted small" style="margin:6px 0 0">${costo ? `El precio se calcula solo para que te quede aproximadamente esa ganancia. Es una estimación: suponemos que Mercado Libre + impuestos se quedan cerca del ${st.ml} % del precio (el cargo real depende de la categoría, el envío y el tipo de publicación) y vos le pagás a Pret a Home el costo mayorista.${costos.length > 1 && Math.min(...costos) !== costo ? ' Se toma el costo más alto de los colores elegidos.' : ''} Si cambiás el precio a mano, abajo ves cuánto te queda.` : 'Este producto todavía no tiene costo mayorista: poné el precio a mano.'}</p>
-        <div class="cuentas">
-          <div>Precio de publicación<b>${precio ? peso0(precio) : '—'}</b></div>
-          <div>ML + impuestos (estimado, ≈ ${st.ml} %)<b>${precio ? '− ' + peso0(mlPesos) : '—'}</b></div>
-          <div>Tu costo mayorista<b>${cs.length ? (costo ? '− ' + peso0(costo) : 'a definir') : '—'}</b></div>
-          <div style="${queda != null ? (queda >= 0 ? 'background:var(--ok-bg, #e6f4ea)' : 'background:var(--bad-bg, #fde8e8)') : ''}">Te queda (estimado, aprox.)<b>${queda != null ? peso0(queda) + ` · ${Math.round((queda / precio) * 100)} %` : '—'}</b></div>
-          ${conPremium ? `<div>Precio Premium (cuotas, + recargo)<b>${premium ? peso0(premium) : '—'}</b></div>` : ''}
+        <p class="muted small" style="margin:6px 0 0">${st.modoPrecio === 'margen' ? 'El precio sale de la comisión, el cargo fijo y el envío que cobra Mercado Libre, los impuestos y tu costo mayorista. Si se puede ganar eso por debajo de $ 33.000, no se paga envío.' : 'Precio a mano: abajo ves cuánto te queda. Para volver a calcularlo por ganancia, elegí un porcentaje.'}${cs.length > 1 ? ' Se toma el costo más alto de los colores elegidos.' : ''}</p>
+        <div class="cuentas" style="grid-template-columns:repeat(auto-fit,minmax(250px,1fr))">${tipos.map(cuentaHTML).join('')}
           <div>Precio mínimo<b>${minimo ? peso0(minimo) : 'sin mínimo'}</b></div>
           ${cs[0]?.precio_pret ? `<div>Pret a Home lo vende a<b>${peso0(cs[0].precio_pret)}</b></div>` : ''}
         </div></div>
-
-      <div class="paso"><h3>${it && st.tra ? '5' : '4'} · Cuotas</h3><div class="opciones">
-        <label class="op"><input type="checkbox" data-tipo="gold_special" ${st.tipos.has('gold_special') ? 'checked' : ''}><span>Clásica<span class="muted">Sin cuotas sin interés · menos comisión</span></span></label>
-        <label class="op"><input type="checkbox" data-tipo="gold_pro" ${st.tipos.has('gold_pro') ? 'checked' : ''}><span>Premium<span class="muted">Con cuotas sin interés · más comisión</span></span></label>
-      </div><p class="muted small" style="margin:6px 0 0">Si tildás las dos, se crea una publicación de cada una.</p>
-      ${conPremium ? bloqueRecargo('dpRec', st.recargo, precio && premium ? `Con ${peso0(precio)} en Clásica, Premium va a ${peso0(premium)}.` : '') : ''}</div>
 
       <div class="paso"><h3>${it && st.tra ? '6' : '5'} · Cómo queda en Mercado Libre</h3><div class="opciones">
         <label class="op"><input type="radio" name="estadoPub" data-k="activa" ${st.pausada ? '' : 'checked'}><span>Activa<span class="muted">Queda a la venta enseguida</span></span></label>
@@ -360,7 +396,9 @@ dp.addEventListener('click', (e) => {
   if (e.target === dp || e.target.closest('[data-cerrar]')) { const recargar = st?.resultados?.some((x) => x.ok); dp.close(); if (recargar) location.reload(); return; }
   if (e.target.closest('#dpOk')) publicarYa();
   const bg = e.target.closest('[data-gan]');
-  if (bg) { st.ganancia = Number(bg.dataset.gan); st.modoPrecio = 'margen'; pintarPanel(); return; }
+  if (bg) { st.ganancia = Number(bg.dataset.gan); st.modoPrecio = 'margen'; redibujar(); return; }
+  const bj = e.target.closest('[data-bajar]');
+  if (bj) { aMano(); st.manual[bj.dataset.bajar] = st.cot.tipos[bj.dataset.bajar].bajar.precio; redibujar(); return; }
   const t = e.target.closest('[data-todos]');
   if (t) { e.preventDefault(); st.sel = new Set(t.dataset.todos === '1' ? st.d.colores.filter(puedeColor).map((c) => c.sku) : []); pintarPanel(); }
 });
@@ -386,12 +424,17 @@ function volverAlCampo(el, pos) {
   if (el.type === 'number' || pos == null) { const v = el.value; el.value = ''; el.value = v; return; }
   try { el.setSelectionRange(pos, pos); } catch { /* campo sin selección */ }
 }
-// Precio, ganancia, marca y recargo: se redibuja el panel y se vuelve al campo.
+// Al pasar a precio a mano se parte de lo que estaba calculado.
+function aMano() {
+  if (st.modoPrecio === 'manual') return;
+  st.manual = Object.fromEntries([...st.tipos].filter((t) => precioTipo(t)).map((t) => [t, precioTipo(t)]));
+  st.modoPrecio = 'manual';
+}
+// Precio, ganancia y marca: se redibuja el panel y se vuelve al campo.
 dp.addEventListener('input', (e) => {
-  if (e.target.id === 'dpPrecio') { st.precio = e.target.value; st.modoPrecio = 'manual'; }
+  if (e.target.dataset.precio) { aMano(); st.manual[e.target.dataset.precio] = e.target.value; }
   else if (e.target.id === 'dpGan') { st.ganancia = Number(e.target.value) || 0; st.modoPrecio = 'margen'; }
   else if (e.target.id === 'dpMarca') st.marca = e.target.value;
-  else if (e.target.id === 'dpRec') st.recargo = Number(String(e.target.value).replace(',', '.')) || 0;
   else return;
   const foco = e.target.id, pos = e.target.selectionStart;
   pintarPanel();
@@ -411,22 +454,23 @@ dp.addEventListener('submit', async (e) => {
     const tra = fallidos.some((x) => x.tipo === 'tradicional'), cat = fallidos.some((x) => x.tipo === 'catalogo');
     const r = await apiPublicar('publicar', {
       item_id: tra ? st.d.item?.id ?? null : null, skus: [sku], tradicional: tra, catalogo: cat,
-      marca: tra && st.marcaPropia ? st.marca.trim() : null, precio: Number(st.precio), tipos_venta: [...new Set(fallidos.map((x) => x.tipo_venta))],
-      pausada: st.pausada, recargo_cuotas: fallidos.some((x) => x.tipo_venta === 'gold_pro') ? st.recargo : 0,
+      marca: tra && st.marcaPropia ? st.marca.trim() : null, ...preciosDe([...new Set(fallidos.map((x) => x.tipo_venta))]),
+      pausada: st.pausada,
     });
     st.resultados = [...st.resultados.filter((x) => !(x.sku === sku && x.faltan_medidas)), ...(r.resultados || [])];
     pintarResultados();
   } catch (ex) { err.textContent = ex.message; b.disabled = false; b.textContent = 'Guardar medidas y publicar'; }
 });
 
+const preciosDe = (tipos) => ({ tipos_venta: tipos, precios: Object.fromEntries(tipos.map((t) => [t, st.enviados[t]])), precio: st.enviados[tipos[0]] });
 async function publicarYa() {
   if (st.enviando) return;
+  st.enviados = Object.fromEntries([...st.tipos].map((t) => [t, Math.round(precioTipo(t))]));
   st.enviando = true; pintarPanel();
   try {
     const r = await apiPublicar('publicar', {
       item_id: st.d.item?.id ?? null, skus: [...st.sel], tradicional: st.tra && !!st.d.item, catalogo: st.cat,
-      marca: st.tra && st.marcaPropia ? st.marca.trim() : null, precio: Number(st.precio), tipos_venta: [...st.tipos], pausada: st.pausada,
-      recargo_cuotas: st.tipos.has('gold_pro') ? st.recargo : 0,
+      marca: st.tra && st.marcaPropia ? st.marca.trim() : null, ...preciosDe([...st.tipos]), pausada: st.pausada,
     });
     st.resultados = r.resultados || [];
   } catch (e) {
@@ -450,7 +494,7 @@ const dm = $('#dm');
 let om = null;
 
 $('#pubSel').onclick = () => {
-  om = { tra: true, cat: false, todosColores: true, marcaPropia: false, marca: '', regla: 'margen', pctMargen: GANANCIA_DEF, pctPret: 0, pctCosto: 60, tipos: new Set(['gold_special']), pausada: false, enviando: false, recargo: RECARGO_DEF };
+  om = { tra: true, cat: false, todosColores: true, marcaPropia: false, marca: '', regla: 'margen', pctMargen: GANANCIA_DEF, pctPret: 0, pctCosto: 60, tipos: new Set(['gold_special']), pausada: false, enviando: false, recargo: RECARGO_DEF, bajar33: true };
   pintarMasivo(); dm.showModal();
 };
 
@@ -461,16 +505,16 @@ function pintarMasivo() {
   const aplica = elegidos.filter((p) => (om.tra && p.tra) || (om.cat && p.cat)).length;
   // Con "costo mayorista + %" se puede anticipar cuántos quedan bajo el mínimo; con el precio de Pret se ve al publicar.
   // Con las reglas que parten del costo se puede anticipar cuántos quedan bajo el mínimo o sin costo; con el precio de Pret se ve al publicar.
-  const precioCosto = (p) => om.regla === 'margen' ? precioMargen(p.precio_mayorista, om.pctMargen, ML_EST) : Math.round(p.precio_mayorista * (1 + om.pctCosto / 100));
+  const precioCosto = (p) => Math.round(p.precio_mayorista * (1 + om.pctCosto / 100));
   const usaCosto = om.regla === 'costo' || om.regla === 'margen';
-  const bajoMin = usaCosto ? elegidos.filter((p) => p.precio_mayorista != null && p.precio_minimo != null && precioCosto(p) != null && precioCosto(p) < p.precio_minimo).length : 0;
+  const bajoMin = om.regla === 'costo' ? elegidos.filter((p) => p.precio_mayorista != null && p.precio_minimo != null && precioCosto(p) < p.precio_minimo).length : 0;
   const sinCosto = usaCosto ? elegidos.filter((p) => p.precio_mayorista == null).length : 0;
   const prob = [];
   if (!om.tra && !om.cat) prob.push('Elegí tradicional, catálogo o las dos.');
   if (!om.tipos.size) prob.push('Elegí Clásica, Premium o las dos.');
   if (om.marcaPropia && om.marca.trim().length < 2) prob.push('Escribí el nombre de tu marca.');
   if (!aplica) prob.push('Ninguno de los productos elegidos tiene ese tipo de publicación.');
-  if (om.tipos.has('gold_pro') && precioCuotas(100, om.recargo, ML_EST) == null) prob.push('Con ese recargo por cuotas el precio Premium no se puede calcular: probá con un porcentaje menor.');
+  if (om.regla !== 'margen' && om.tipos.has('gold_pro') && precioCuotas(100, om.recargo, ML_EST) == null) prob.push('Con ese recargo por cuotas el precio Premium no se puede calcular: probá con un porcentaje menor.');
   dm.innerHTML = `<div class="dp-cab"><div class="grow"><h2 id="dmTit">Publicar ${num.format(elegidos.length)} ${elegidos.length === 1 ? 'producto' : 'productos'}</h2>
       <div class="muted small">${conTra} con publicación tradicional · ${conCat} con catálogo · ${pret} marca Pret</div></div><button class="btn sm" data-cerrar>Cerrar</button></div>
     <div class="dp-cuerpo">
@@ -487,15 +531,15 @@ function pintarMasivo() {
       <div class="paso"><h3>4 · Precio de venta</h3><div class="regla">
         <label class="op"><input type="radio" name="rg" data-r="margen" ${om.regla === 'margen' ? 'checked' : ''}><span>Ganancia neta estimada para todos: <input type="number" id="pctMargen" value="${om.pctMargen}" step="1" min="0" max="50" aria-label="Ganancia neta estimada"> %
           <span class="row" style="gap:4px;margin:6px 0">${[10, 15, 20].map((g) => `<button type="button" class="btn sm ${om.regla === 'margen' && Number(om.pctMargen) === g ? 'primary' : ''}" data-mg="${g}">${g} %</button>`).join('')}</span>
-          <span class="muted">Recomendado. Calcula el precio de cada producto para que, después de Mercado Libre + impuestos y tu costo mayorista, te quede aproximadamente ese porcentaje. Es una estimación: suponemos que ML + impuestos se quedan cerca del ${ML_EST} % del precio. Ej.: costo $60 → publicás a $100, ML se queda aprox. $30, te quedan aprox. $10.</span></span></label>
+          <span class="muted">Recomendado. Calcula cada precio con la comisión, el cargo fijo y el envío que cobra Mercado Libre, 5 % de impuestos y tu costo mayorista, para que te quede ese porcentaje. Si se puede ganar eso por debajo de $ 33.000, no pagás envío. Premium se calcula con su propia comisión.</span></span></label>
         <label class="op"><input type="radio" name="rg" data-r="pret" ${om.regla === 'pret' ? 'checked' : ''}><span>Igual que Pret a Home</span></label>
         <label class="op"><input type="radio" name="rg" data-r="pretPct" ${om.regla === 'pretPct' ? 'checked' : ''}><span>Pret a Home <input type="number" id="pctPret" value="${om.pctPret}" step="1" min="-89" max="500" aria-label="Porcentaje sobre Pret"> % <span class="muted">(ej. -5 = 5 % más barato que Pret)</span></span></label>
         <label class="op"><input type="radio" name="rg" data-r="costo" ${om.regla === 'costo' ? 'checked' : ''}><span>Costo mayorista + <input type="number" id="pctCosto" value="${om.pctCosto}" step="1" min="0" max="1000" aria-label="Porcentaje sobre el costo"> %</span></label>
-      </div><p class="muted small" style="margin:6px 0 0">${bajoMin ? `<b class="warn-t">${bajoMin} quedarían debajo de su precio mínimo y se van a saltear.</b> ` : ''}${sinCosto ? `${sinCosto} no tienen costo mayorista y se van a saltear. ` : ''}Si alguno queda debajo de su precio mínimo, se saltea y te avisamos.</p></div>
+      </div>${om.regla !== 'margen' ? `<label class="op" style="margin-top:8px"><input type="checkbox" data-m="bajar33" ${om.bajar33 ? 'checked' : ''}><span>Bajar a $ 32.999 cuando así me queda más plata<span class="muted">Desde $ 33.000 el envío lo pagás vos: si quedándose justo debajo ganás más, se publica a $ 32.999 (nunca por debajo del precio mínimo).</span></span></label>` : ''}<p class="muted small" style="margin:6px 0 0">${bajoMin ? `<b class="warn-t">${bajoMin} quedarían debajo de su precio mínimo y se van a saltear.</b> ` : ''}${sinCosto ? `${sinCosto} no tienen costo mayorista y se van a saltear. ` : ''}Si alguno queda debajo de su precio mínimo, se saltea y te avisamos.</p></div>
       <div class="paso"><h3>5 · Cuotas</h3><div class="opciones">
         <label class="op"><input type="checkbox" data-t="gold_special" ${om.tipos.has('gold_special') ? 'checked' : ''}><span>Clásica<span class="muted">Sin cuotas sin interés · menos comisión</span></span></label>
         <label class="op"><input type="checkbox" data-t="gold_pro" ${om.tipos.has('gold_pro') ? 'checked' : ''}><span>Premium<span class="muted">Con cuotas sin interés · más comisión</span></span></label>
-      </div>${om.tipos.has('gold_pro') ? bloqueRecargo('pctRec', om.recargo, precioCuotas(100000, om.recargo, ML_EST) ? `Ej.: un producto a ${peso0(100000)} en Clásica va a ${peso0(precioCuotas(100000, om.recargo, ML_EST))} en Premium.` : '') : ''}</div>
+      </div>${om.regla !== 'margen' && om.tipos.has('gold_pro') ? bloqueRecargo('pctRec', om.recargo, precioCuotas(100000, om.recargo, ML_EST) ? `Ej.: un producto a ${peso0(100000)} en Clásica va a ${peso0(precioCuotas(100000, om.recargo, ML_EST))} en Premium.` : '') : ''}</div>
       <div class="paso"><h3>6 · Cómo quedan en Mercado Libre</h3><div class="opciones">
         <label class="op"><input type="radio" name="estadoMas" data-m="activa" ${om.pausada ? '' : 'checked'}><span>Activas<span class="muted">Quedan a la venta enseguida</span></span></label>
         <label class="op"><input type="radio" name="estadoMas" data-m="pausada" ${om.pausada ? 'checked' : ''}><span>Pausadas<span class="muted">Las revisás en Mercado Libre y las activás vos cuando quieras</span></span></label>
@@ -543,7 +587,7 @@ async function encolarYa() {
   try {
     const r = await apiPublicar('encolar', {
       skus: [...sel], tradicional: om.tra, catalogo: om.cat, todos_colores: om.todosColores, marca: om.marcaPropia ? om.marca.trim() : null,
-      regla, tipos_venta: [...om.tipos], pausada: om.pausada, recargo_cuotas: om.tipos.has('gold_pro') ? om.recargo : 0,
+      regla, tipos_venta: [...om.tipos], pausada: om.pausada, recargo_cuotas: om.regla !== 'margen' && om.tipos.has('gold_pro') ? om.recargo : 0, bajar_33: om.regla !== 'margen' && om.bajar33,
     });
     dm.close();
     sel.clear(); guardarSeleccion(sel); pintar();

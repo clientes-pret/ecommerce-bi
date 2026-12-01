@@ -14,6 +14,8 @@ import {
   type Atributo, atributosMedidas, conMedidas, faltanMedidas, MAX_RECARGO_CUOTAS, medidasPaquete, type OpcionesMasivas, payloadCatalogo, payloadTradicional, precioPorRegla, precioPorTipo, RECARGO_CUOTAS_ESTIMADO, skuDe, type TipoVenta,
   type VariacionML,
 } from "./logic.ts";
+import { convieneBajar, type Datos, dimensiones, ENVIO_GRATIS_DESDE, precioParaGanancia } from "./precios.ts";
+import { cargosML, envioVendedor, impuestosPct } from "./precios_ml.ts";
 
 /** Stock que se ofrece: stock de Ecomm-App − colchón, nunca negativo (misma cuenta que rev-sync y que rev_ofrecido_de). */
 const stockOfrecido = (stock: number, colchon: number) =>
@@ -176,6 +178,12 @@ export interface PedidoProducto {
   pausada: boolean;
   recargoCuotas: number;           // % extra en Premium para que la ganancia quede igual que en Clásica
   comision: number;                // % estimado que se quedan ML + impuestos (para el recargo)
+  // Precios con los cargos reales (1/12/2026):
+  preciosTipo?: Partial<Record<TipoVenta, number>>; // ya calculado por tipo (publicar de a uno)
+  ganancia?: number;               // regla «ganancia %»: el precio se calcula acá con comisión, cargo fijo y envío reales
+  bajar33?: boolean;               // otras reglas: bajar a $32.999 cuando así queda más plata
+  costos?: Map<string, number>;    // mayorista por SKU (para ganancia y bajar33)
+  minimos?: Map<string, number>;   // precio mínimo por SKU, para los precios que se calculan acá
 }
 
 const MSJ_MEDIDAS = "Mercado Libre pide las medidas del paquete y la publicación de Pret a Home no las tiene: cargalas acá abajo.";
@@ -209,11 +217,41 @@ export async function publicarProducto(rev: Revendedor, tokRev: string, tokPret:
   const anotar = async (r: Resultado) => { resultados.push(r); if (alGuardar) await alGuardar(r); };
   const filas = await publicacionesPret(p.skus);
 
-  // Premium lleva el recargo por cuotas; Clásica, el precio elegido.
-  const precioDe = (sku: string, tv: TipoVenta) => precioPorTipo(p.precios.get(sku)!, tv, p.recargoCuotas, p.comision);
-  async function crear(sku: string, tipo: Resultado["tipo"], tv: TipoVenta, payload: Json | null, descripcion: string | null) {
-    const base: Resultado = { sku, tipo, tipo_venta: tv, ok: false, precio: precioDe(sku, tv) ?? undefined };
-    if (!payload) return anotar({ ...base, error: "Con ese recargo por cuotas el precio no se puede calcular: probá con un porcentaje menor." });
+  const imp = p.ganancia != null || p.bajar33 ? await impuestosPct() : 0;
+  /** Precio de una publicación. Con «ganancia %» sale de los cargos reales de ML (categoría y medidas del paquete);
+   *  con las otras reglas, el precio elegido (Premium con su recargo) y, si conviene, bajado a $32.999. */
+  async function precioDe(sku: string, tv: TipoVenta, payload: Json): Promise<{ precio?: number; error?: string; faltan_medidas?: boolean }> {
+    if (p.preciosTipo?.[tv]) return { precio: p.preciosTipo[tv] };
+    const costo = p.costos?.get(sku), minimo = p.minimos?.get(sku);
+    const datos = async (precioRef: number): Promise<{ d: Datos; sinMedidas: boolean }> => {
+      const dims = dimensiones(payload.attributes as Atributo[]);
+      const envio = dims ? await envioVendedor(tokRev, rev.ml_user_id, { dims, precio: precioRef, tipo: tv }) : null;
+      return { d: { costo: costo!, impuestosPct: imp, envio }, sinMedidas: !dims };
+    };
+    const cargos = cargosML(tokRev, String(payload.category_id), tv);
+    if (p.ganancia != null) {
+      if (!costo) return { error: "No tiene costo mayorista cargado." };
+      const { d, sinMedidas } = await datos(ENVIO_GRATIS_DESDE);
+      const precio = await precioParaGanancia(p.ganancia, d, cargos);
+      if (precio == null) return d.envio == null
+        ? { error: sinMedidas ? MSJ_MEDIDAS : "Mercado Libre no informó cuánto sale el envío, así que no se puede calcular el precio.", faltan_medidas: sinMedidas }
+        : { error: "Con esa ganancia no se puede calcular el precio: probá con un porcentaje menor." };
+      if (minimo != null && precio < minimo) return { error: `Con esa ganancia quedaría a $ ${precio.toLocaleString("es-AR")}, debajo del mínimo ($ ${minimo.toLocaleString("es-AR")}).` };
+      return { precio };
+    }
+    const precio = precioPorTipo(p.precios.get(sku)!, tv, p.recargoCuotas, p.comision);
+    if (precio == null) return { error: "Con ese recargo por cuotas el precio no se puede calcular: probá con un porcentaje menor." };
+    if (p.bajar33 && costo && precio >= ENVIO_GRATIS_DESDE) {
+      const abajo = await convieneBajar(precio, (await datos(precio)).d, cargos);
+      if (abajo && (minimo == null || abajo.precio >= minimo)) return { precio: abajo.precio };
+    }
+    return { precio };
+  }
+  async function crear(sku: string, tipo: Resultado["tipo"], tv: TipoVenta, armar: Json, descripcion: string | null) {
+    const calculado = await precioDe(sku, tv, armar);
+    const base: Resultado = { sku, tipo, tipo_venta: tv, ok: false, precio: calculado.precio };
+    if (calculado.precio == null) return anotar({ ...base, error: calculado.error, ...(calculado.faltan_medidas ? { faltan_medidas: true } : {}) });
+    const payload: Json = { ...armar, price: Math.round(calculado.precio * 100) / 100 };
     if ((await condicionesDe(sku)).has(claveCondicion(tipo, tv))) {
       return anotar({ ...base, error: "Ya tenés una publicación igual de este producto (mismo tipo y mismas cuotas). Mercado Libre no permite publicaciones duplicadas: no se creó otra." });
     }
@@ -266,9 +304,8 @@ export async function publicarProducto(rev: Revendedor, tokRev: string, tokPret:
       if (fuera.length) console.log(`${col.sku}: ${fuera.length} foto(s) de marca o sin revisar no se copiaron`);
       const guardadas = await medidasGuardadas(col.sku); // si la publicación de Pret no trae las medidas del paquete
       for (const tv of pendientes) {
-        const precio = precioDe(col.sku, tv);
-        await crear(col.sku, "tradicional", tv, precio == null ? null : conMedidas(payloadTradicional(item, {
-          variacion: col.variacion, fotos: quedan.map((i) => pics.get(i)!), precio,
+        await crear(col.sku, "tradicional", tv, conMedidas(payloadTradicional(item, {
+          variacion: col.variacion, fotos: quedan.map((i) => pics.get(i)!), precio: 0,   // el precio lo pone crear()
           cantidad: p.cantidades.get(col.sku)!, tipoVenta: tv, marca: p.marca,
         }), guardadas), descripcion);
       }
@@ -300,9 +337,8 @@ export async function publicarProducto(rev: Revendedor, tokRev: string, tokPret:
       }
       if (!medidas.length) medidas = await medidasGuardadas(s);
       for (const tv of pendientes) {
-        const precio = precioDe(s, tv);
-        await crear(s, "catalogo", tv, precio == null ? null : payloadCatalogo({
-          categoryId: ci.body.category_id, catalogProductId: f.catalog_product_id!, sku: s, precio,
+        await crear(s, "catalogo", tv, payloadCatalogo({
+          categoryId: ci.body.category_id, catalogProductId: f.catalog_product_id!, sku: s, precio: 0,   // el precio lo pone crear()
           cantidad: p.cantidades.get(s)!, tipoVenta: tv, medidas, condicionesPret: ci.body.sale_terms,
         }), null);
       }
@@ -313,7 +349,7 @@ export async function publicarProducto(rev: Revendedor, tokRev: string, tokPret:
 
 // ───────────────────────── cola de publicación masiva ─────────────────────────
 interface FilaCola { id: number; revendedor_id: number; item_id: string | null; skus: string[]; todos_colores: boolean; opciones: OpcionesMasivasJson; resultados: Resultado[]; intentos: number }
-type OpcionesMasivasJson = Omit<OpcionesMasivas, "tiposVenta" | "todosColores" | "recargoCuotas"> & { tipos_venta: TipoVenta[]; recargo_cuotas?: number };
+type OpcionesMasivasJson = Omit<OpcionesMasivas, "tiposVenta" | "todosColores" | "recargoCuotas" | "bajar33"> & { tipos_venta: TipoVenta[]; recargo_cuotas?: number; bajar_33?: boolean };
 
 /** Toma un producto pendiente (atómico: si otro proceso lo tomó primero, no lo repite). */
 async function tomarSiguiente(): Promise<FilaCola | null> {
@@ -366,7 +402,7 @@ async function procesarFila(f: FilaCola, tokPret: string, cupo: { restantes: num
     skus = f.todos_colores ? [...new Set([...skus.filter((s) => delItem.includes(s)), ...delItem])] : skus.filter((s) => delItem.includes(s));
   }
   const filas = await publicacionesPret(skus);
-  const d = await datosSkus(skus, op.regla.tipo === "costo_pct" || op.regla.tipo === "margen", rev.id);
+  const d = await datosSkus(skus, true, rev.id); // el costo hace falta también para ofrecer bajar de $33.000
   const comision = await comisionMLEstimada();
   const marcaOk = !!op.marca && !!item && esMarcaPropia(marcaDe(item), await marcasPropias());
 
@@ -374,6 +410,7 @@ async function procesarFila(f: FilaCola, tokPret: string, cupo: { restantes: num
   const hechos = new Set(previos.filter((r) => r.ok).map((r) => claveResultado(r.sku, r.tipo, r.tipo_venta)));
   const nuevos: Resultado[] = [];
   const precios = new Map<string, number>(), cantidades = new Map<string, number>(), validos: string[] = [];
+  const costos = new Map<string, number>(), minimos = new Map<string, number>();
   const saltear = (sku: string, error: string) => {
     if (previos.some((r) => r.sku === sku && !r.ok && r.error === error)) return;
     nuevos.push({ sku, tipo: op.tradicional ? "tradicional" : "catalogo", tipo_venta: op.tipos_venta[0], ok: false, error });
@@ -381,13 +418,17 @@ async function procesarFila(f: FilaCola, tokPret: string, cupo: { restantes: num
   for (const s of skus) {
     const precioPret = filas.find((x) => x.sku === s && x.tipo === "tradicional" && x.ml_item_id === f.item_id)?.precio
       ?? filas.find((x) => x.sku === s)?.precio ?? null;
-    const precio = precioPorRegla(op.regla, { pret: precioPret != null ? Number(precioPret) : null, costo: d.costo(s) }, comision);
+    // Con «ganancia %» el precio se calcula al publicar (necesita categoría y medidas); acá solo se controla el costo.
+    const porGanancia = op.regla.tipo === "margen";
+    const precio = porGanancia ? (d.costo(s) != null ? 0 : null) : precioPorRegla(op.regla, { pret: precioPret != null ? Number(precioPret) : null, costo: d.costo(s) }, comision);
     const minimo = d.minimo(s);
     if (!d.habilitado(s)) { if (f.skus.includes(s)) saltear(s, "No está en tu catálogo."); continue; }
     if (d.stock(s) < 1) { if (f.skus.includes(s)) saltear(s, "Sin stock para ofrecer."); continue; }
     if (precio == null) { saltear(s, op.regla.tipo === "costo_pct" || op.regla.tipo === "margen" ? "No tiene costo mayorista cargado." : "No encontré el precio de Pret a Home."); continue; }
-    if (minimo != null && precio < minimo) { saltear(s, `Con esa regla quedaría a $ ${precio.toLocaleString("es-AR")}, debajo del mínimo ($ ${minimo.toLocaleString("es-AR")}).`); continue; }
+    if (!porGanancia && minimo != null && precio < minimo) { saltear(s, `Con esa regla quedaría a $ ${precio.toLocaleString("es-AR")}, debajo del mínimo ($ ${minimo.toLocaleString("es-AR")}).`); continue; }
     precios.set(s, precio); cantidades.set(s, d.stock(s)); validos.push(s);
+    if (d.costo(s) != null) costos.set(s, d.costo(s)!);
+    if (minimo != null) minimos.set(s, minimo);
   }
   // Aviso (sin publicación ni error): pidió su marca pero el producto no es Pret → va con la marca original.
   if (op.marca && !marcaOk && op.tradicional && item && !previos.some((r) => r.aviso && !r.ml_item_id && !r.error)) {
@@ -401,6 +442,7 @@ async function procesarFila(f: FilaCola, tokPret: string, cupo: { restantes: num
       itemId: f.item_id, skus: validos, precios, cantidades, tradicional: op.tradicional && !!f.item_id, catalogo: op.catalogo,
       marca: marcaOk ? op.marca : null, tiposVenta: op.tipos_venta, pausada: op.pausada,
       recargoCuotas: Number(op.recargo_cuotas ?? 0) || 0, comision,
+      ganancia: op.regla.tipo === "margen" ? op.regla.valor : undefined, bajar33: op.regla.tipo !== "margen" && op.bajar_33 === true, costos, minimos,
     }, hechos, async (r) => { nuevos.push(r); await guardar(); }, cupo);
   }
   const todos = [...previos, ...nuevos].filter((r) => r.ml_item_id || r.error); // los avisos no cuentan para el estado
