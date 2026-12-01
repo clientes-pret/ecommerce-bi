@@ -47,11 +47,13 @@ const otro = new Map();    // clave de fila → { precio, cuenta, cargando }
 const hecho = new Map();   // clave de fila → { ok, texto }
 
 const clave = (f) => `${f.revendedor_id}|${f.ml_item_id}`;
-const opDe = (f, c) => (f.opciones || []).find((o) => o.clave === c);
+const CLAVES = { pierde: ['ganancia', 'bajo33'], bajo: ['ganancia', 'bajo33', 'pret'] };
+const opcionesDe = (f) => (f.opciones || []).filter((o) => CLAVES[vista].includes(o.clave));
+const opDe = (f, c) => opcionesDe(f).find((o) => o.clave === c);
 // Opción marcada de entrada: en «Pierden plata», ganar 10 %; en «debajo de Pret», el precio de Pret si no pierde.
 function porDefecto(f) {
   if (vista === 'bajo' && opDe(f, 'pret')?.queda >= 0) return 'pret';
-  return opDe(f, 'ganancia') ? 'ganancia' : (f.opciones || [])[0]?.clave || 'otro';
+  return opDe(f, 'ganancia') ? 'ganancia' : opcionesDe(f)[0]?.clave || 'otro';
 }
 /** Precio nuevo elegido para una fila, según su opción (o la estrategia de «corregir seleccionadas»). */
 function nuevoDe(f, como = null) {
@@ -87,7 +89,7 @@ function filas() {
 function filaHTML(f) {
   const k = clave(f), h = hecho.get(k), e = elegida.get(k) || porDefecto(f), o = otro.get(k);
   const promo = f.precio_lista && f.precio < f.precio_lista - 1;
-  const opciones = (f.opciones || []).map((x) => `<label><input type="radio" name="op-${esc(k)}" value="${x.clave}" data-k="${esc(k)}" ${e === x.clave ? 'checked' : ''}>
+  const opciones = opcionesDe(f).map((x) => `<label><input type="radio" name="op-${esc(k)}" value="${x.clave}" data-k="${esc(k)}" ${e === x.clave ? 'checked' : ''}>
       <span><b>${peso0(x.precio)}</b> · ${NOMBRE_OP[x.clave]}<br>${quedaTxt(x.queda, x.precio)}${x.clave !== 'pret' && refPret(f) ? ` <span class="muted">· ${vsPret(x.precio, refPret(f))}</span>` : ''}</span></label>`).join('');
   return `<tr data-k="${esc(k)}">
     <td class="full"><label class="elegir"><input type="checkbox" data-sel="${esc(k)}" ${sel.has(k) ? 'checked' : ''} ${h?.ok || f.costo == null ? 'disabled' : ''} aria-label="Elegir ${esc(f.nombre || f.ml_item_id)}"><span>Elegir para corregir varias juntas</span></label></td>
@@ -123,7 +125,7 @@ function pintar() {
       ${admin ? `<select id="rev" aria-label="Revendedor"><option value="">Todos los revendedores</option>${revs.map(([id, n]) => `<option value="${id}" ${id === filtroRev ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>` : ''}
       <span class="muted small">${num.format(todas.length)} ${todas.length === 1 ? 'publicación' : 'publicaciones'}</span></div>
     ${sel.size ? `<div class="barra"><b>${num.format(sel.size)} ${sel.size === 1 ? 'elegida' : 'elegidas'}</b><span>Corregir con</span>
-      <select id="estrategia" aria-label="Con qué precio corregir"><option value="fila">el precio marcado en cada una</option>${Object.entries(NOMBRE_OP).map(([v, t]) => `<option value="${v}" ${estrategia === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
+      <select id="estrategia" aria-label="Con qué precio corregir"><option value="fila">el precio marcado en cada una</option>${Object.entries(NOMBRE_OP).filter(([v]) => CLAVES[vista].includes(v)).map(([v, t]) => `<option value="${v}" ${estrategia === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
       <button class="btn sm primary" id="aplicarSel">Revisar y aplicar</button><button class="btn sm" id="limpiar">Quitar selección</button>
       ${todas.length > sel.size ? `<button class="btn sm" id="todas">Elegir las ${num.format(todas.filter((f) => f.costo != null && !hecho.get(clave(f))?.ok).length)}</button>` : ''}</div>` : ''}
     <div class="scroll">${ver.length ? `<table class="apilar" style="min-width:960px"><thead><tr>
@@ -134,7 +136,7 @@ function pintar() {
   </section>
   <p class="muted small" style="line-height:1.6">Son cuentas estimadas por unidad vendida: el envío es el que informa Mercado Libre (por Flex puede costar distinto). Al bajar de $ 33.000 se saca el envío gratis de la publicación. Nada cambia en Mercado Libre hasta que confirmás.</p>`;
 
-  $$('[data-vista]').forEach((b) => (b.onclick = () => { if (vista === b.dataset.vista) return; vista = b.dataset.vista; history.replaceState(null, '', `?vista=${vista}${location.search.includes('api=') ? '&api=' + encodeURIComponent(new URLSearchParams(location.search).get('api')) : ''}`); sel.clear(); elegida.clear(); pag = 0; datos = null; cargar(); }));
+  $$('[data-vista]').forEach((b) => (b.onclick = () => { if (vista === b.dataset.vista) return; vista = b.dataset.vista; if (!CLAVES[vista].includes(estrategia)) estrategia = 'fila'; history.replaceState(null, '', `?vista=${vista}${location.search.includes('api=') ? '&api=' + encodeURIComponent(new URLSearchParams(location.search).get('api')) : ''}`); sel.clear(); elegida.clear(); pag = 0; datos = null; cargar(); }));
   $('#recargar').onclick = () => { sel.clear(); hecho.clear(); datos = null; cargar(); };
   $('#busca').oninput = (e) => { busca = e.target.value; pag = 0; const p = e.target.selectionStart; pintar(); const i = $('#busca'); i.focus(); i.setSelectionRange(p, p); };
   if ($('#rev')) $('#rev').onchange = (e) => { filtroRev = e.target.value; sel.clear(); pag = 0; pintar(); };
