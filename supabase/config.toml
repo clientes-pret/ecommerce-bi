@@ -65,3 +65,7 @@ verify_jwt = false
 # Plataforma Usuarios y accesos (dar y quitar ingresos): la función valida ella la sesión y el rol (ver index.ts).
 [functions.usuarios-api]
 verify_jwt = false
+
+# Ventas de revendedores en solo lectura: la función valida la sesión y el permiso en cada pedido.
+[functions.rev-ventas]
+verify_jwt = false

@@ -6,6 +6,7 @@ import { sb, $, $$, esc, qs, peso, peso0, fecha, fechaHora, hoy, parseMonto, LIN
 
 export { sb, $, $$, esc, qs, peso, peso0, fecha, fechaHora, hoy, parseMonto, LINK_RECUPERO, SUPABASE_ANON_KEY };
 import { SUPABASE_URL } from '../proveedores/app.js';
+import { veVentasRevendedores } from './permiso.js';
 
 // Función "Publicar en mi cuenta" (Edge Function rev-publicar). Para probar con la función corriendo en la compu:
 // agregar ?api=http://localhost:8000 a la dirección de la página.
@@ -101,6 +102,8 @@ export async function guardRev(permitidos = ['rev', 'admin']) {
   else {
     const { data: p } = await sb.from('cc_perfiles').select('nombre,rol').eq('id', data.session.user.id).maybeSingle();
     if (p && ['admin', 'dueno'].includes(p.rol)) s = { tipo: 'admin', nombre: p.nombre };
+    // Equipo con permiso de solo ver ventas: va a esa pantalla (sin cerrarle la sesión).
+    else if (p && await veVentasRevendedores(sb)) { location.replace('consolidado.html'); throw new Error('solo ventas'); }
   }
   if (!s) { await sb.auth.signOut({ scope: 'local' }); location.replace('index.html?sinacceso=1'); throw new Error('sin acceso'); }
   if (!permitidos.includes(s.tipo)) { location.replace(s.tipo === 'admin' ? 'dashboard.html' : 'catalogo.html'); throw new Error('rol incorrecto'); }

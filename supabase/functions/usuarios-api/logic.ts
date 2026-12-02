@@ -3,6 +3,8 @@
 
 export const ROLES_EQUIPO = ["dueno", "admin", "marketing", "mercadolibre", "deposito"];
 export const ADMINISTRAN = ["dueno", "admin"];
+/** Permiso extra que se suma al rol: ver las ventas de revendedores, sin poder cambiar nada (función rev-ventas). */
+export const PERMISO_VENTAS = "rev_ventas";
 export const DOMINIO_USUARIOS = "usuarios.revendedores.pretahome.com.ar";
 
 export type UsuarioAuth = {
@@ -10,7 +12,7 @@ export type UsuarioAuth = {
   email?: string | null;
   last_sign_in_at?: string | null;
   banned_until?: string | null;
-  app_metadata?: { providers?: string[] } | null;
+  app_metadata?: { providers?: string[]; permisos?: unknown } | null;
 };
 export type Perfil = { id: string; nombre: string | null; rol: string | null };
 export type Vinculo = { user_id: string; revendedor_id: number };
@@ -27,6 +29,7 @@ export type Fila = {
   revendedor_id: number | null;
   cuenta: string | null;
   google: boolean;
+  ve_ventas: boolean;
   ultimo_ingreso: string | null;
 };
 
@@ -46,6 +49,7 @@ export function armarLista(usuarios: UsuarioAuth[], perfiles: Perfil[], vinculos
       revendedor_id: r ?? null,
       cuenta: r != null ? cuenta.get(r) ?? `Cuenta ${r}` : null,
       google: u.app_metadata?.providers?.includes("google") ?? false,
+      ve_ventas: !!p && permisosDe(u.app_metadata).includes(PERMISO_VENTAS),
       ultimo_ingreso: u.last_sign_in_at ?? null,
     };
   });
@@ -86,6 +90,26 @@ export function validarRol(quien: Quien, v: unknown): string {
 export function puedeTocar(quien: Quien, destino: Fila): void {
   if (destino.id === quien.id) throw new Error("No podés cambiar ni quitar tu propio acceso.");
   if (destino.rol === "dueno" && quien.rol !== "dueno") throw new Error("Solo un dueño puede cambiar o quitar a otro dueño.");
+}
+
+export function permisosDe(appMetadata: unknown): string[] {
+  const v = (appMetadata as { permisos?: unknown } | null | undefined)?.permisos;
+  return Array.isArray(v) ? v.map(String) : [];
+}
+
+/** Dar o sacar "ver ventas de revendedores". Dueño y admin ya las ven por su rol. */
+export function validarVentas(quien: Quien, destino: Fila, valor: unknown): boolean {
+  puedeTocar(quien, destino);
+  if (destino.tipo !== "equipo") throw new Error("Este permiso es solo para alguien del equipo.");
+  if (ADMINISTRAN.includes(destino.rol ?? "")) throw new Error("Dueños y administradores ya ven las ventas por su rol.");
+  if (typeof valor !== "boolean") throw new Error("Falta decir si se da o se saca el permiso.");
+  return valor;
+}
+
+/** La lista de permisos que queda al dar o sacar uno, sin tocar los demás. */
+export function conPermiso(actuales: string[], permiso: string, tiene: boolean): string[] {
+  const resto = actuales.filter((x) => x !== permiso);
+  return tiene ? [...resto, permiso] : resto;
 }
 
 /** Al autorizar un email que ya existe: solo se puede si hoy no tiene ningún acceso. */

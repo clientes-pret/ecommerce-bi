@@ -1,4 +1,4 @@
-import { armarLista, emailValido, puedeTocar, validarAlta, validarRol, yaTieneAcceso } from "./logic.ts";
+import { armarLista, conPermiso, emailValido, puedeTocar, validarAlta, validarRol, validarVentas, yaTieneAcceso } from "./logic.ts";
 
 function igual(a: unknown, b: unknown) {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${JSON.stringify(a)} ≠ ${JSON.stringify(b)}`);
@@ -56,4 +56,19 @@ Deno.test("roles y frenos", () => {
 Deno.test("no se autoriza dos veces", () => {
   if (!yaTieneAcceso(lista[0]) || !yaTieneAcceso(lista[1])) throw new Error("debería avisar");
   igual(yaTieneAcceso(lista[2]), null);
+});
+
+Deno.test("permiso de ver ventas de revendedores", () => {
+  const [dep, adm] = armarLista(
+    [{ id: "m", email: "m@x.com", app_metadata: { permisos: ["rev_ventas"] } }, { id: "z", email: "z@x.com" }],
+    [{ id: "m", nombre: "M", rol: "deposito" }, { id: "z", nombre: "Z", rol: "admin" }], [], REVS,
+  );
+  igual([dep.ve_ventas, adm.ve_ventas, lista[2].ve_ventas], [true, false, false]);
+  igual(validarVentas(admin, dep, false), false);
+  falla(() => validarVentas(dueno, adm, true), "por su rol");
+  falla(() => validarVentas(admin, lista[1], true), "alguien del equipo");
+  falla(() => validarVentas(admin, dep, "si"), "Falta decir");
+  falla(() => validarVentas({ id: "m", rol: "admin" }, dep, true), "tu propio acceso");
+  igual(conPermiso(["otro"], "rev_ventas", true), ["otro", "rev_ventas"]);
+  igual(conPermiso(["rev_ventas", "otro"], "rev_ventas", false), ["otro"]);
 });

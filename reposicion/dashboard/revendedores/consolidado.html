@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ventas por revendedor · Pret a Home</title>
+  <link rel="icon" href="../proveedores/icon-192.png">
+  <meta name="theme-color" content="#F5F4F0">
+  <link rel="stylesheet" href="../proveedores/estilo.css?v=12">
+</head>
+<body>
+<div class="wrap" id="app"><p class="muted"><span class="spin"></span> Cargando…</p></div>
+<script type="module">
+// Ventas consolidadas de revendedores, SOLO LECTURA: para alguien del equipo con el permiso (o dueño/admin).
+// No hay nada para cambiar. Los datos salen de la función rev-ventas, que vuelve a revisar el permiso.
+import { sb, $, esc, rutaPara, salir } from '../proveedores/app.js';
+import { pintarVentas } from './ventas-consolidadas.js';
+
+const alIngreso = () => location.replace('../proveedores/index.html?volver=revendedores/consolidado.html');
+const estado = { revSel: '', gran: 'semana' };
+
+function menu(perfil) {
+  const el = document.createElement('nav');
+  el.className = 'side';
+  el.setAttribute('aria-label', 'Ventas de revendedores');
+  const vuelta = perfil.rol === 'deposito' ? '← Recepción' : '← Inicio';
+  el.innerHTML = '<div class="marca"><img src="../assets/logo-white.png" alt="Pret a Home" onerror="this.remove()"><div class="titulo">Revendedores</div></div>' +
+    `<div class="links"><a href="${rutaPara(perfil.rol)}">${vuelta}</a><a href="consolidado.html" class="on" aria-current="page">Ventas</a><span class="sp"></span></div>` +
+    `<div class="usuario"><span>${esc(perfil.nombre)}</span><a href="#" id="salir">Salir</a></div>`;
+  document.body.classList.add('panel');
+  document.body.prepend(el);
+  $('#salir').onclick = (e) => { e.preventDefault(); salir(); };
+}
+
+async function cargar() {
+  $('#cuerpo').innerHTML = '<p class="muted"><span class="spin"></span> Cargando ventas…</p>';
+  const { data, error } = await sb.functions.invoke('rev-ventas', { body: {} });
+  if (!error) { pintarVentas($('#cuerpo'), data, estado); return; }
+  let motivo = 'No pude leer las ventas. Esperá unos segundos y probá de nuevo.';
+  try { motivo = (await error.context.json()).error || motivo; } catch { /* sin detalle */ }
+  $('#cuerpo').innerHTML = `<section class="card"><p class="err" style="margin-top:0">${esc(motivo)}</p><button class="btn" id="otra">Probar de nuevo</button></section>`;
+  $('#otra').onclick = cargar;
+}
+
+const { data: s } = await sb.auth.getSession();
+if (!s.session) alIngreso();
+else {
+  const { data: perfil, error } = await sb.from('cc_perfiles').select('nombre,rol').eq('id', s.session.user.id).maybeSingle();
+  if (error) $('#app').innerHTML = `<p class="err">No pude revisar tu usuario: ${esc(error.message)}. Probá recargar.</p>`;
+  else if (!perfil) { await sb.auth.signOut({ scope: 'local' }); alIngreso(); }
+  else {
+    menu(perfil);
+    $('#app').innerHTML = '<div class="cabecera"><div><h1>Ventas por revendedor</h1><p>Cuánto vendió cada uno, a qué precio y cuánto te tiene que pagar. Solo para consultar.</p></div></div><div id="cuerpo"></div>';
+    cargar();
+  }
+}
+</script>
+</body>
+</html>
