@@ -78,22 +78,46 @@ def sku_de(attrs, scf=None):
     return (v or scf or "").strip() or None
 
 
+def _numero(valor, unidad_g=False):
+    """'30 cm' -> 30; '1,2 kg' -> 1200 (en gramos si unidad_g). None si no se entiende."""
+    partes = str(valor or "").strip().replace(",", ".").split()
+    try:
+        n = float(partes[0])
+    except (IndexError, ValueError):
+        return None
+    if unidad_g and len(partes) > 1 and partes[1].lower() == "kg":
+        n *= 1000
+    return n if n > 0 else None
+
+
+def medidas_de(*listas_de_atributos):
+    """Medidas del paquete (SELLER_PACKAGE_*) de la publicación o, si no están, de la variante. Todas o nada."""
+    for attrs in listas_de_atributos:
+        d = {a.get("id"): a.get("value_name") for a in attrs or []}
+        m = {"alto_cm": _numero(d.get("SELLER_PACKAGE_HEIGHT")), "ancho_cm": _numero(d.get("SELLER_PACKAGE_WIDTH")),
+             "largo_cm": _numero(d.get("SELLER_PACKAGE_LENGTH")), "peso_g": _numero(d.get("SELLER_PACKAGE_WEIGHT"), True)}
+        if all(v is not None for v in m.values()):
+            return m
+    return {"alto_cm": None, "ancho_cm": None, "largo_cm": None, "peso_g": None}
+
+
 def filas_de_item(it, ahora):
     """Una fila por variante con SKU (o una por la publicación si no tiene variantes)."""
     tipo = "catalogo" if it.get("catalog_listing") else "tradicional"
     marca = next((a.get("value_name") for a in it.get("attributes") or [] if a.get("id") == "BRAND"), None)
     base = {"ml_item_id": it["id"], "tipo": tipo, "catalog_product_id": it.get("catalog_product_id") if tipo == "catalogo" else None,
             "marca": marca, "titulo": it.get("title"), "vendidas": it.get("sold_quantity"), "permalink": it.get("permalink"),
-            "visto_at": ahora, "creada_at": it.get("date_created")}
+            "visto_at": ahora, "creada_at": it.get("date_created"), "medidas_leidas": True}
     out = []
     for v in it.get("variations") or []:
         s = sku_de(v.get("attributes"), v.get("seller_custom_field"))
         if s:
-            out.append(dict(base, ml_variation_id=v["id"], sku=s, precio=v.get("price") or it.get("price")))
+            out.append(dict(base, ml_variation_id=v["id"], sku=s, precio=v.get("price") or it.get("price"),
+                            **medidas_de(it.get("attributes"), v.get("attributes"))))
     if not it.get("variations"):
         s = sku_de(it.get("attributes"), it.get("seller_custom_field"))
         if s:
-            out.append(dict(base, ml_variation_id=0, sku=s, precio=it.get("price")))
+            out.append(dict(base, ml_variation_id=0, sku=s, precio=it.get("price"), **medidas_de(it.get("attributes"))))
     return out
 
 
