@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reposición web · Marketing Pret a Home</title>
+  <link rel="icon" href="../proveedores/icon-192.png">
+  <meta name="theme-color" content="#F5F4F0">
+  <link rel="stylesheet" href="../proveedores/estilo.css?v=12">
+  <link rel="stylesheet" href="marketing.css?v=6">
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<script type="module">
+// Reposición con foco en la web: qué reponer, cuánto y para cuándo mirando SOLO las ventas de Tienda Nube Pret a Home.
+// Los números los calcula reposicion/mkt_reposicion.py con las fórmulas de core.py (la reposición general suma todos los canales y
+// Mercado Libre se lleva el peso). Acá solo se leen y se trabajan: filtrar, ver qué ya está pedido y pasarle el pedido a Compras
+// como tarea (queda en el tablero de Tareas).
+import { sb, $, $$, esc, guard, navMarketing, qs } from '../proveedores/app.js';
+import { n0, pct, hace, ddmm, hoyAR, linkTienda } from './mkt-lib.js';
+
+const perfil = await guard(['admin', 'dueno', 'marketing']);
+navMarketing(perfil, 'reposicion');
+
+async function cargar() {
+  const out = [];
+  for (let i = 0; ; i += 1000) {
+    const { data, error } = await sb.rpc('mkt_reposicion_tablero').range(i, i + 999);
+    if (error) throw error;
+    out.push(...data);
+    if (data.length < 1000) return out;
+  }
+}
+let rows;
+try { rows = await cargar(); }
+catch (e) {
+  $('#app').innerHTML = `<div class="cabecera"><div><h1>Reposición web</h1></div></div><div class="card"><h2>Todavía no hay datos de reposición</h2>
+    <p class="muted">${esc(e?.message || 'No se pudo leer.')}</p>
+    <p class="small muted">Si es la primera vez: falta aplicar la migración de reposición y correr una vez <code>python3 -m reposicion.mkt_reposicion --aplicar</code> (o el workflow «Marketing — reposición web»).</p></div>`;
+  throw e;
+}
+
+const sinAcentos = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+for (const r of rows) {
+  r.texto = sinAcentos(`${r.producto} ${r.variante} ${r.sku}`);
+  r.falta = Math.max(0, r.a_reponer - r.pedido_unidades);        // lo que todavía no está pedido
+}
+const cobertura = rows[0]?.cobertura_dias ?? 60;
+const ultima = rows.reduce((m, r) => (r.actualizado_at > m ? r.actualizado_at : m), '');
+const HISTORIAL_DESDE = '12/08/2026';                              // primer snapshot de stock: antes de eso no se sabe cuándo se agotó
+
+const ALERTAS = {
+  sin_stock: ['Sin stock', '#D64545', 'Agotado y con ventas en la web en los últimos 60 días'],
+  critico: ['Crítico', '#E0A100', `Le quedan menos de 14 días de stock al ritmo de la web`],
+  bajo: ['Bajo', '#2B8CD9', 'Le quedan menos de 30 días de stock al ritmo de la web'],
+  ok: ['OK', '#2F9E5B', 'Stock para 30 días o más al ritmo de la web'],
+};
+const PRIO = { sin_stock: 0, critico: 1, bajo: 2, ok: 3 };
+const chipAlerta = (a) => (ALERTAS[a] ? `<span class="chip" title="${esc(ALERTAS[a][2])}"><span class="dot" style="background:${ALERTAS[a][1]}"></span>${ALERTAS[a][0]}</span>` : '');
+
+const POR_PAGINA = 50;
+const st = { a: qs('a') || '', cat: '', mk: '', q: '', soloVende: true, ocultarPedidos: false, verTemporada: false, k: 'prio', dir: 1, pag: 0, modal: null };
+const COLS = {
+  prio: (r) => PRIO[r.alerta] * 1e9 - r.u30 * 1e3 - r.u7,          // más grave primero; dentro de cada nivel, el que más vende en la web
+  nombre: (r) => `${r.producto} ${r.variante}`.toLowerCase(), u30: (r) => r.u30, u7: (r) => r.u7, vel: (r) => r.vel_semanal, stock: (r) => r.stock,
+  dias: (r) => r.dias_quiebre, falta: (r) => r.falta, gen: (r) => r.gen_a_reponer,
+};
+const unicos = (k) => [...new Set(rows.map((r) => r[k]).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+const opciones = (lista, sel, todas) => `<option value="">${todas}</option>` + lista.map((x) => `<option ${x === sel ? 'selected' : ''}>${esc(x)}</option>`).join('');
+
+// Los que no se muestran por defecto: fuera de temporada (se marca en la reposición general) y sin ventas en 30 días.
+const base = () => rows.filter((r) => (st.verTemporada || !r.fuera_de_temporada) && (!st.soloVende || r.u30 > 0));
+function filtradas() {
+  const palabras = sinAcentos(st.q).split(/\s+/).filter(Boolean);
+  return base().filter((r) => (!st.a || r.alerta === st.a) && (!st.cat || r.categoria === st.cat) && (!st.mk || r.marca === st.mk)
+    && (!st.ocultarPedidos || r.pedido_unidades <= 0) && palabras.every((p) => r.texto.includes(p)));
+}
+function ordenadas(l) {
+  const g = COLS[st.k];
+  return [...l].sort((a, b) => {
+    const x = g(a), y = g(b);
+    if (x == null && y == null) return 0;
+    if (x == null) return 1;
+    if (y == null) return -1;
+    return (x < y ? -1 : x > y ? 1 : 0) * st.dir;
+  });
+}
+
+const th = (k, txt, der = true) => `<th class="ord ${der ? 'r' : ''} ${st.k === k ? 'on' : ''}" data-k="${k}" data-flecha="${st.dir < 0 ? '▼' : '▲'}">${txt}</th>`;
+const sub = (t) => `<div class="muted small" style="font-weight:400">${t}</div>`;
+
+function celdaCobertura(r) {
+  if (r.alerta === 'sin_stock') {
+    return `<span class="bad-t">Agotado</span>${sub(r.agotado_desde ? `desde el ${ddmm(r.agotado_desde)}` : `desde antes del ${HISTORIAL_DESDE}`)}`;
+  }
+  if (r.dias_quiebre == null) return '—';
+  return `${n0(r.dias_quiebre)} días${r.fecha_quiebre ? sub(`se agota ~${ddmm(r.fecha_quiebre)}`) : ''}`;
+}
+function celdaPedido(r) {
+  const t = r.tarea_id ? `<span class="chip info" title="${esc(r.tarea_nota || '')}">✎ Pedido a Compras · ${r.tarea_estado === 'en_curso' ? 'en curso' : 'por hacer'}</span>` : '';
+  const p = r.pedido_unidades > 0
+    ? `<span class="chip ok" title="Hay un pedido al proveedor para el depósito sin recibir (OC ${r.pedido_oc}, desde el ${ddmm(r.pedido_desde)})">En camino · ${n0(r.pedido_unidades)} u.</span>`
+    : r.pedido_bultos ? '<span class="chip warn" title="Hay un pedido en bultos: no se puede pasar a unidades. Consultarlo en Compras.">Pedido en bultos</span>' : '';
+  return `${p}${p && t ? '<div style="height:4px"></div>' : ''}${t}` || '<span class="muted">—</span>';
+}
+function fila(r) {
+  const prod = `<td><div class="mk-producto">${r.imagen ? `<img src="${esc(r.imagen)}" alt="" loading="lazy">` : ''}<div style="min-width:0">
+    <a class="prov" href="producto.html?id=${r.product_id}">${esc(r.producto)}</a> ${linkTienda(r.handle)}
+    <div class="muted small">${esc(r.variante || 'Única')} · <code>${esc(r.sku)}</code>${r.fuera_de_temporada ? ' · 🍂 fuera de temporada' : ''}</div></div></div></td>`;
+  const gen = r.gen_a_reponer == null ? '<span class="muted">—</span>' : `${n0(r.gen_a_reponer)}${sub('todos los canales')}`;
+  const falta = r.falta > 0 ? `<b>${n0(r.falta)}</b>${r.pedido_unidades > 0 ? sub(`de ${n0(r.a_reponer)}, ya pedido ${n0(r.pedido_unidades)}`) : ''}` : (r.a_reponer > 0 ? '<span class="muted">Cubierto</span>' : '<span class="muted">—</span>');
+  const accion = r.falta > 0 && !r.tarea_id ? `<button class="btn sm" data-pedir="${esc(r.sku)}">Pedir</button>` : '';
+  return `<tr>${prod}<td>${chipAlerta(r.alerta)}</td><td class="r">${n0(r.u30)}${sub(`${n0(r.u7)} en 7 d`)}</td><td class="r">${pct(r.vel_semanal, 1).replace(' %', '')}</td>
+    <td class="r ${r.stock <= 0 ? 'bad-t' : ''}">${n0(r.stock)}</td><td class="r">${celdaCobertura(r)}</td><td class="r">${falta}</td><td class="r">${gen}</td><td>${celdaPedido(r)}</td><td class="r">${accion}</td></tr>`;
+}
+
+function pintarTabla() {
+  const l = ordenadas(filtradas()), paginas = Math.max(1, Math.ceil(l.length / POR_PAGINA));
+  st.pag = Math.min(st.pag, paginas - 1);
+  $('#cuenta').textContent = `${n0(l.length)} de ${n0(base().length)} productos`;
+  $('#thead').innerHTML = `<tr>${th('nombre', 'Producto', false)}<th>Estado</th>${th('u30', 'Ventas web<div class="muted small" style="font-weight:400">30 días</div>')}${th('vel', 'Vel. web<div class="muted small" style="font-weight:400">u. por semana</div>')}${th('stock', 'Stock')}${th('dias', 'Cobertura')}${th('falta', `Falta pedir<div class="muted small" style="font-weight:400">para ${cobertura} días</div>`)}${th('gen', 'Repos. general')}<th>Pedido</th><th></th></tr>`;
+  $('#tbody').innerHTML = l.slice(st.pag * POR_PAGINA, (st.pag + 1) * POR_PAGINA).map(fila).join('') || '<tr><td colspan="10" class="muted" style="text-align:center;padding:24px">Ningún producto cumple la búsqueda y los filtros.</td></tr>';
+  $('#pie').innerHTML = `<span>Página ${st.pag + 1} de ${paginas}</span><span class="row"><button class="btn sm" id="ant" ${st.pag ? '' : 'disabled'}>← Anterior</button><button class="btn sm" id="sig" ${st.pag < paginas - 1 ? '' : 'disabled'}>Siguiente →</button></span>`;
+  $('#ant').onclick = () => { st.pag--; pintarTabla(); }; $('#sig').onclick = () => { st.pag++; pintarTabla(); };
+  $$('#thead th.ord').forEach((h) => { h.onclick = () => { st.dir = st.k === h.dataset.k ? -st.dir : (['nombre', 'dias', 'prio'].includes(h.dataset.k) ? 1 : -1); st.k = h.dataset.k; st.pag = 0; pintarTabla(); }; });
+  $$('[data-pedir]').forEach((b) => { b.onclick = () => abrirPedido(rows.find((r) => r.sku === b.dataset.pedir)); });
+}
+
+function descargar() {
+  const l = ordenadas(filtradas());
+  const celda = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const enc = ['SKU', 'Producto', 'Variante', 'Estado', 'Ventas web 30 d', 'Ventas web 7 d', 'Stock', 'Días de cobertura', 'A reponer (web)', 'Ya pedido', 'Falta pedir', 'Repos. general'];
+  const csv = [enc, ...l.map((r) => [r.sku, r.producto, r.variante, ALERTAS[r.alerta]?.[0], r.u30, r.u7, r.stock, r.dias_quiebre, r.a_reponer, r.pedido_unidades, r.falta, r.gen_a_reponer])]
+    .map((f) => f.map(celda).join(';')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = `reposicion-web-${hoyAR()}.csv`; a.click(); URL.revokeObjectURL(a.href);
+}
+
+// "Pedir": deja una tarea de tipo Reposición en el tablero de Tareas, con el SKU y la cantidad. No toca stock ni arma pedidos al proveedor.
+function abrirPedido(r) {
+  const d = document.createElement('div');
+  d.className = 'mk-modal';
+  d.innerHTML = `<div class="mk-modal-caja" style="width:min(560px,100%)"><div class="mk-modal-cab"><h2>Pedir reposición</h2><button class="btn sm" id="pc">Cerrar</button></div>
+    <div class="mk-modal-cuerpo"><p style="margin-top:0"><b>${esc(r.producto)}</b><br><span class="muted">${esc(r.variante || 'Única')} · <code>${esc(r.sku)}</code></span></p>
+      <p class="small muted">Stock ${n0(r.stock)} · ${n0(r.u30)} vendidas en la web en 30 días · falta pedir ${n0(r.falta)} u. para ${cobertura} días.</p>
+      <label for="pq">Cantidad a pedir (unidades)</label><input id="pq" type="number" min="1" value="${r.falta}">
+      <label for="pn">Nota para Compras (opcional)</label><input id="pn" placeholder="Ej: urgente, se está haciendo publicidad">
+      <p class="small muted">Se crea una tarea «Reposición» en <b>Tareas</b>. Compras arma el pedido al proveedor; cuando se confirma, acá pasa a «En camino».</p>
+      <div class="pie"><span class="err" id="perr"></span><button class="btn primary" id="pok">Crear tarea</button></div></div></div>`;
+  document.body.appendChild(d);
+  $('#pc', d).onclick = () => d.remove();
+  $('#pok', d).onclick = async () => {
+    const cant = Math.round(Number($('#pq', d).value));
+    if (!(cant > 0)) { $('#perr', d).textContent = 'Poné una cantidad mayor a cero.'; return; }
+    const b = $('#pok', d); b.disabled = true;
+    const nota = `Reponer ${cant} u. de ${r.sku} (${r.producto}${r.variante ? ' · ' + r.variante : ''}). Stock ${r.stock}, ${r.u30} vendidas en la web en 30 días.${$('#pn', d).value.trim() ? '\n' + $('#pn', d).value.trim() : ''}`;
+    const { data, error } = await sb.from('mkt_tareas').insert({ product_id: r.product_id, sku: r.sku, tipo: 'reposicion', estado: 'pendiente', nota }).select();
+    if (error) { b.disabled = false; $('#perr', d).textContent = 'No se pudo guardar: ' + error.message; return; }
+    r.tarea_id = data[0].id; r.tarea_estado = 'pendiente'; r.tarea_nota = nota;
+    d.remove(); pintar();
+  };
+}
+
+function pintar() {
+  const b = base();
+  const n = (a) => b.filter((r) => r.alerta === a).length;
+  const faltaTotal = b.filter((r) => ['sin_stock', 'critico', 'bajo'].includes(r.alerta)).reduce((s, r) => s + r.falta, 0);
+  const kpi = (k) => `<button class="cc-card ${k === 'sin_stock' && n(k) ? 'alerta' : ''}" data-a="${k}" style="${st.a === k ? 'border:2px solid var(--brand);padding:13px 15px' : ''}" title="${esc(ALERTAS[k][2])}"><div class="cc-label">${ALERTAS[k][0]}</div><div class="cc-valor">${n0(n(k))}</div></button>`;
+  $('#app').innerHTML = `
+  <div class="cabecera"><div><h1>Reposición web</h1><p>Qué reponer para que la web no se quede sin stock · solo ventas de Tienda Nube Pret a Home (60 días) · cobertura objetivo ${cobertura} días · actualizado ${esc(hace(ultima))}</p></div>
+    <button class="btn" id="csv">⬇ Descargar lista</button></div>
+  <div class="mk-kpis">${['sin_stock', 'critico', 'bajo', 'ok'].map(kpi).join('')}
+    <div class="cc-card" title="Unidades que faltan pedir (ya descontado lo que está en camino) en los productos sin stock, críticos y bajos"><div class="cc-label">Falta pedir</div><div class="cc-valor">${n0(faltaTotal)} u.</div></div></div>
+  <div class="mk-buscador"><input id="fq" type="search" aria-label="Buscar productos" placeholder="🔍  Buscar por nombre o SKU" autocomplete="off" value="${esc(st.q)}"></div>
+  <div class="card"><div class="row between wrapRow"><h2 style="margin:0">Filtrar</h2><button class="btn sm" id="limpiar">Limpiar filtros</button></div>
+    <div class="seg" style="margin-top:10px" role="group" aria-label="Estado"><button data-a="" aria-pressed="${!st.a}">Todos</button>${Object.entries(ALERTAS).map(([k, s]) => `<button data-a="${k}" aria-pressed="${st.a === k}" title="${esc(s[2])}"><span class="dot" style="background:${s[1]}"></span>${s[0]}</button>`).join('')}</div>
+    <div class="mk-filtros"><div><label for="fcat">Categoría</label><select id="fcat">${opciones(unicos('categoria'), st.cat, 'Todas')}</select></div>
+      <div><label for="fmk">Marca</label><select id="fmk">${opciones(unicos('marca'), st.mk, 'Todas')}</select></div></div>
+    <label style="display:flex;gap:8px;align-items:center;font-weight:400;margin-top:12px"><input type="checkbox" id="fvende" ${st.soloVende ? 'checked' : ''}> Solo los que vendieron en la web en los últimos 30 días</label>
+    <label style="display:flex;gap:8px;align-items:center;font-weight:400;margin-top:8px"><input type="checkbox" id="fped" ${st.ocultarPedidos ? 'checked' : ''}> Ocultar los que ya tienen un pedido en camino</label>
+    <label style="display:flex;gap:8px;align-items:center;font-weight:400;margin-top:8px"><input type="checkbox" id="ftemp" ${st.verTemporada ? 'checked' : ''}> Mostrar también los fuera de temporada 🍂</label></div>
+  <div class="row between wrapRow" style="margin:4px 0 10px"><span class="muted" id="cuenta"></span></div>
+  <div class="card tabla"><div class="scroll"><table><thead id="thead"></thead><tbody id="tbody"></tbody></table></div><div class="mk-pie" id="pie"></div></div>
+  <p class="muted small"><b>Cómo se calcula.</b> Igual que la reposición general (velocidad sobre los días con stock, con el ritmo de los últimos 7 días, hacia ${cobertura} días de cobertura), pero contando <b>solo las ventas de la web de Pret a Home</b>: Mercado Libre y Casa Laván no entran. Stock = depósito. «Repos. general» es lo que dice el tablero de Reposición con todos los canales, para comparar: si es mucho mayor, el producto también sale por Mercado Libre y el stock se va más rápido de lo que muestra la web. «Falta pedir» ya descuenta lo que está en camino del proveedor. Los productos sin ventas en la web en 60 días no figuran.</p>`;
+  $$('[data-a]').forEach((x) => { x.onclick = () => { st.a = st.a === x.dataset.a ? '' : x.dataset.a; st.pag = 0; pintar(); }; });
+  $('#fcat').onchange = (e) => { st.cat = e.target.value; st.pag = 0; pintarTabla(); };
+  $('#fmk').onchange = (e) => { st.mk = e.target.value; st.pag = 0; pintarTabla(); };
+  $('#fvende').onchange = (e) => { st.soloVende = e.target.checked; st.pag = 0; pintar(); };
+  $('#fped').onchange = (e) => { st.ocultarPedidos = e.target.checked; st.pag = 0; pintar(); };
+  $('#ftemp').onchange = (e) => { st.verTemporada = e.target.checked; st.pag = 0; pintar(); };
+  $('#fq').oninput = (e) => { st.q = e.target.value; st.pag = 0; pintarTabla(); };
+  $('#limpiar').onclick = () => { Object.assign(st, { a: '', cat: '', mk: '', q: '', soloVende: true, ocultarPedidos: false, verTemporada: false, k: 'prio', dir: 1, pag: 0 }); pintar(); };
+  $('#csv').onclick = descargar;
+  pintarTabla();
+}
+pintar();
+</script>
+</body>
+</html>

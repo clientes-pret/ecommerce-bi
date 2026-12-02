@@ -1,0 +1,27 @@
+name: Marketing — reposición web (Tienda Nube Pret a Home)
+
+# Reposición con las fórmulas de core.py pero solo con ventas de Tienda Nube Pret → tabla mkt_reposicion.
+# Usa lo que ya dejaron las corridas del día (ventas, snapshot de stock, reposición general), así que va después de ellas.
+# GitHub arranca los crons con horas de retraso: la pantalla muestra "actualizado hace…".
+on:
+  schedule:
+    - cron: "0 12 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: mkt-reposicion
+  cancel-in-progress: false
+
+jobs:
+  mkt_reposicion:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r reposicion/requirements.txt
+      - run: python3 -m reposicion.mkt_reposicion --aplicar
+        env:
+          CONFIG_JSON: ${{ secrets.CONFIG_JSON }}

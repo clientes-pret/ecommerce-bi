@@ -156,7 +156,7 @@ export const rangoDias = (hasta, n) => Array.from({ length: n }, (_, i) => sumar
 export const sumar = (a) => a.reduce((x, y) => x + (y ?? 0), 0);
 
 // ---- Tareas del equipo (ficha del producto y tablero Kanban) ----
-export const TIPOS = { fotos: 'Cambio de fotos', precio: 'Mejora de precio', publicidad: 'Armado de publicidad', titulo: 'Título y descripción', otro: 'Otro' };
+export const TIPOS = { fotos: 'Cambio de fotos', precio: 'Mejora de precio', publicidad: 'Armado de publicidad', titulo: 'Título y descripción', reposicion: 'Reposición', otro: 'Otro' };
 // Columnas del tablero, en orden: [clave en la base, título, clase del chip].
 export const ESTADOS = [['pendiente', 'Por hacer', ''], ['en_curso', 'En curso', 'info'], ['hecho', 'Hecho', 'ok']];
 export const nombreEstado = (e) => (ESTADOS.find((x) => x[0] === e) || [e, e])[1];
