@@ -54,12 +54,15 @@ function menu() {
   $('#salir').onclick = (e) => { e.preventDefault(); salir(); };
 }
 
-async function api(body) {
+async function api(body, reintento = true) {
   const { data, error } = await sb.functions.invoke('usuarios-api', { body });
   if (error) {
     let motivo = error.message;
     try { motivo = (await error.context.json()).error || motivo; } catch { /* sin detalle */ }
-    throw new Error(motivo);
+    // Si Supabase no responde llega una página de error entera: no sirve mostrarla.
+    const caido = /<(!doctype|html)|failed to (send|fetch)|timed? ?out/i.test(motivo);
+    if (caido && body.accion === 'listar' && reintento) return api(body, false); // solo se repiten las lecturas
+    throw new Error(caido ? 'Supabase no respondió. Esperá unos segundos, recargá y revisá la lista antes de repetir el cambio.' : motivo);
   }
   return data;
 }
