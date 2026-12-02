@@ -22,6 +22,7 @@ import { analizarPendientes, aplicarCambios, cargosML, envioVendedor, impuestosP
 import { convieneBajar, cuenta, dimensiones, ENVIO_GRATIS_DESDE, leerCambios, precioParaGanancia, sinPrecioDePret, vistaPermitida } from "./precios.ts";
 import { marcaDe } from "./logic.ts";
 import { etiquetas, listarVentas, type Quien } from "./ventas.ts";
+import { guardarDescripcion, guardarFotoFinal, verConfiguracion } from "./configuracion_db.ts";
 import {
   cambiarColchon, cambiarCondiciones, cambiarDescuento, cambiarEstado, cambiarSincroniza, descontarVenta, guardarAcceso, guardarFicha, guardarLogo, linkConectar, publicaciones as publicacionesAdmin, resumen as resumenAdmin,
 } from "./admin.ts";
@@ -311,6 +312,21 @@ Deno.serve(async (req) => {
         if (ruta.endsWith("/admin/config/colchon")) return json(await cambiarColchon(b));
         if (ruta.endsWith("/admin/revendedor/acceso")) return json(await guardarAcceso(b));
       } catch (e) { return fallo((e as Error).message, 400); }
+      return fallo("No encontrado.", 404);
+    }
+    // Configuración de publicaciones nuevas (fotos finales y descripción de la empresa): cada revendedor la suya; el administrador, la de cualquiera.
+    if (ruta.includes("/configuracion/")) {
+      const q = await quienLlama(req);
+      if (q instanceof Response) return q;
+      try { body = await req.json(); } catch { /* vacío */ }
+      const revId = q.admin ? Number(body.revendedor_id) : (q.rev as Revendedor).id;
+      if (!Number.isInteger(revId) || revId <= 0) return fallo("Falta elegir el revendedor.");
+      const por = q.admin ? "administrador" : `revendedor ${revId}`;
+      try {
+        if (ruta.endsWith("/configuracion/leer")) return json(await verConfiguracion(revId));
+        if (ruta.endsWith("/configuracion/descripcion")) return json(await guardarDescripcion(revId, body.descripcion, por));
+        if (ruta.endsWith("/configuracion/foto")) return json(await guardarFotoFinal(revId, body, por));
+      } catch (e) { return fallo((e as Error).message); }
       return fallo("No encontrado.", 404);
     }
     // Panel «Precios bajos»: cada revendedor ve y corrige lo suyo; el admin/dueño del panel, lo de todos.

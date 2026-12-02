@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Configuración · Revendedores</title>
+  <link rel="icon" href="../proveedores/icon-192.png">
+  <meta name="theme-color" content="#F5F4F0">
+  <link rel="stylesheet" href="../proveedores/estilo.css?v=12">
+  <style>
+    .fotos { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; padding: 4px 0 14px; }
+    .foto { border: 1px solid var(--line); border-radius: 12px; padding: 14px; background: #fff; }
+    .foto .vista { aspect-ratio: 1; border-radius: 10px; background: var(--line-soft); display: grid; place-items: center; overflow: hidden; margin-bottom: 10px; color: var(--muted); font-size: 13px; text-align: center; padding: 8px; }
+    .foto .vista img { width: 100%; height: 100%; object-fit: contain; background: #fff; }
+    .foto .acciones { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .foto input[type=file] { display: none; }
+    .bloque { padding: 4px 0 6px; }
+    [hidden] { display: none !important; }
+    .bloque textarea { width: 100%; min-height: 220px; resize: vertical; font: inherit; line-height: 1.5; }
+    .bloque .pie { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+    .ok-t { color: var(--ok); font-weight: 600; font-size: 13px; }
+  </style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<script type="module">
+import { $, esc, qs, guardRev, navRev, apiPublicar, num } from './app.js';
+
+const sesion = await guardRev();
+navRev(sesion, 'configuracion');
+const admin = sesion.tipo === 'admin';
+const rid = admin ? Number(qs('r')) || null : null;
+if (admin && !rid) { location.replace('admin.html'); throw new Error('falta el revendedor'); }
+const arg = (b = {}) => (admin ? { revendedor_id: rid, ...b } : b);
+const MAX_DESC = 3000;
+let cfg;
+
+$('#app').innerHTML = '<p class="muted"><span class="spin"></span> Cargando…</p>';
+try { cfg = await apiPublicar('configuracion/leer', arg()); }
+catch (e) { $('#app').innerHTML = `<p class="err">No pude cargar la configuración: ${esc(e.message)}</p>`; throw e; }
+
+$('#app').innerHTML = `<div class="cabecera"><div><h1>Configuración</h1><p>Lo que se agrega solo a cada publicación nueva que crees desde el catálogo</p></div>${admin ? '<a class="btn" href="admin.html">← Volver</a>' : ''}</div>
+<section class="card">
+  <div class="cab"><div><h2>Fotos finales</h2><span class="muted">Hasta dos fotos que van al final de las fotos de cada publicación nueva (por ejemplo: tu marca, envíos, garantía o medios de pago)</span></div></div>
+  <div class="fotos" id="fotos"></div>
+  <p class="muted small" style="margin:0">JPG o PNG, hasta 5 MB y de al menos 500 px de lado (mejor 1000 × 1000 o más). Las publicaciones tienen como máximo 10 fotos: si hace falta lugar, se sacan las últimas del producto, nunca las tuyas.</p>
+</section>
+<section class="card">
+  <div class="cab"><div><h2>Descripción de la empresa</h2><span class="muted">Se agrega al final de la descripción de cada publicación nueva, después de la del producto</span></div></div>
+  <div class="bloque">
+    <label for="desc">Texto</label>
+    <textarea id="desc" maxlength="${MAX_DESC + 500}" placeholder="Quiénes somos, cómo trabajamos, tiempos de entrega, garantía, facturación…"></textarea>
+    <div class="pie"><button class="btn primary" id="gDesc">Guardar descripción</button><span class="muted small" id="cuenta"></span><span id="mDesc" class="small"></span></div>
+    <p class="muted small" style="margin:12px 0 0">Mercado Libre pide texto plano y no permite teléfonos, mails, links, redes sociales ni WhatsApp: si los ponés, pausa la publicación. Por eso no te dejamos guardarlos.</p>
+  </div>
+</section>
+<section class="card"><div class="bloque"><b>Cuándo se aplica</b>
+  <p class="muted small" style="margin:6px 0 0">Solo a las publicaciones nuevas «tradicionales» que crees desde el catálogo (Clásica o Premium). Las publicaciones que ya tenés no cambian, y las de catálogo de Mercado Libre usan siempre la ficha del producto, que no admite fotos ni descripción propias.</p></div></section>`;
+
+// Fotos
+function pintarFoto(n) {
+  const url = cfg.fotos[n - 1];
+  $(`#vista${n}`).innerHTML = url ? `<img src="${esc(url)}" alt="Foto final ${n}">` : 'Sin foto';
+  $(`#quitar${n}`).hidden = !url;
+}
+$('#fotos').innerHTML = [1, 2].map((n) => `<div class="foto"><b>Foto final ${n}</b>
+  <div class="vista" id="vista${n}" style="margin-top:8px"></div>
+  <div class="acciones"><label class="btn sm" for="arch${n}" style="margin:0;cursor:pointer">Elegir foto</label><input type="file" id="arch${n}" accept="image/jpeg,image/png"><button class="btn sm" id="quitar${n}">Quitar</button></div>
+  <div class="small err" id="err${n}" style="margin-top:6px"></div></div>`).join('');
+const aBase64 = (f) => new Promise((ok, mal) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = () => mal(new Error('No pude leer el archivo.')); r.readAsDataURL(f); });
+const medidas = (f) => new Promise((ok) => { const u = URL.createObjectURL(f), i = new Image(); i.onload = () => { URL.revokeObjectURL(u); ok([i.naturalWidth, i.naturalHeight]); }; i.onerror = () => ok(null); i.src = u; });
+for (const n of [1, 2]) {
+  pintarFoto(n);
+  $(`#arch${n}`).onchange = async (e) => {
+    const f = e.target.files[0], msg = $(`#err${n}`); msg.textContent = ''; e.target.value = '';
+    if (!f) return;
+    if (!/^image\/(jpeg|png)$/.test(f.type)) { msg.textContent = 'La foto tiene que ser JPG o PNG.'; return; }
+    if (f.size > 5 * 1024 * 1024) { msg.textContent = 'La foto pesa más de 5 MB.'; return; }
+    const m = await medidas(f);
+    if (m && Math.min(...m) < 500) { msg.textContent = `La foto mide ${m[0]}×${m[1]} px: tiene que tener al menos 500 px de lado.`; return; }
+    msg.innerHTML = '<span class="spin"></span> Subiendo…';
+    try { const x = await apiPublicar('configuracion/foto', arg({ lugar: n, base64: await aBase64(f) })); cfg.fotos[n - 1] = x.url; msg.textContent = ''; pintarFoto(n); }
+    catch (err) { msg.textContent = err.message; }
+  };
+  $(`#quitar${n}`).onclick = async () => {
+    const msg = $(`#err${n}`); msg.textContent = '';
+    try { await apiPublicar('configuracion/foto', arg({ lugar: n, quitar: true })); cfg.fotos[n - 1] = null; pintarFoto(n); }
+    catch (err) { msg.textContent = err.message; }
+  };
+}
+
+// Descripción
+const area = $('#desc');
+area.value = cfg.descripcion_empresa || '';
+const contar = () => { const l = area.value.trim().length; $('#cuenta').textContent = `${num.format(l)} de ${num.format(MAX_DESC)} letras`; $('#cuenta').style.color = l > MAX_DESC ? 'var(--bad)' : ''; };
+area.oninput = () => { contar(); $('#mDesc').textContent = ''; };
+contar();
+$('#gDesc').onclick = async (e) => {
+  const b = e.currentTarget, m = $('#mDesc'); b.disabled = true; m.className = 'small'; m.textContent = 'Guardando…';
+  try {
+    const x = await apiPublicar('configuracion/descripcion', arg({ descripcion: area.value }));
+    cfg.descripcion_empresa = x.descripcion_empresa; area.value = x.descripcion_empresa || ''; contar();
+    m.className = 'small ok-t'; m.textContent = x.descripcion_empresa ? '✓ Guardada' : '✓ Quitada';
+  } catch (err) { m.className = 'small err'; m.textContent = err.message; }
+  b.disabled = false;
+};
+</script>
+</body>
+</html>

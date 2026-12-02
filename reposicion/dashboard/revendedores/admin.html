@@ -94,7 +94,7 @@ function pintarRevendedores(revsRpc, cuenta) {
         <td class="r num" data-label="Publicaciones"><a href="vinculadas.html?r=${r.id}">${num.format(r.publicaciones.vinculadas)}</a><div class="muted small">${r.publicaciones.activas} activas</div></td>
         <td class="full" data-label="Usuarios del portal">${usuariosHTML(r)}<button class="btn sm" data-a="acceso">＋ Agregar usuario</button></td>
         <td class="r num" data-label="Te debe" style="font-weight:600">${peso0(cuenta.get(r.id)?.saldo || 0)}</td>
-        <td class="full"><div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn sm" data-a="ficha">Ficha</button><a class="btn sm" href="cuenta.html?r=${r.id}">Ver cuenta</a></div><span class="small err" data-e></span></td></tr>`;
+        <td class="full"><div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn sm" data-a="ficha">Ficha</button><a class="btn sm" href="cuenta.html?r=${r.id}">Ver cuenta</a><a class="btn sm" href="configuracion.html?r=${r.id}">Configuración</a></div><span class="small err" data-e></span></td></tr>`;
     }).join('') || '<tr><td colspan="8" class="muted">Todavía no hay revendedores conectados. Pasales el link de abajo.</td></tr>'}</tbody></table></div>`;
   const porId = new Map(lista.map((r) => [String(r.id), r]));
   $('#revSec').onclick = async (e) => {

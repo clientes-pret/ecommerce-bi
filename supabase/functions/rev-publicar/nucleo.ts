@@ -16,6 +16,7 @@ import {
 } from "./logic.ts";
 import { convieneBajar, type Datos, dimensiones, ENVIO_GRATIS_DESDE, precioParaGanancia } from "./precios.ts";
 import { cargosML, envioVendedor, impuestosPct } from "./precios_ml.ts";
+import { agregarEmpresa, combinarFotos, type ConfiguracionRev } from "./configuracion.ts";
 
 /** Stock que se ofrece: stock de Ecomm-App − colchón, nunca negativo (misma cuenta que rev-sync y que rev_ofrecido_de). */
 const stockOfrecido = (stock: number, colchon: number) =>
@@ -186,6 +187,13 @@ export interface PedidoProducto {
   minimos?: Map<string, number>;   // precio mínimo por SKU, para los precios que se calculan acá
 }
 
+/** Configuración del revendedor para publicaciones nuevas (fotos finales y descripción de la empresa). Sin nada cargado = vacía. */
+export async function leerConfiguracion(revId: number): Promise<ConfiguracionRev> {
+  const { data } = await supabase.from("rev_configuracion").select("descripcion_empresa, foto1_url, foto2_url").eq("revendedor_id", revId).maybeSingle();
+  if (!data) return { descripcion_empresa: null, fotos: [null, null] };
+  return { descripcion_empresa: data.descripcion_empresa ?? null, fotos: [data.foto1_url ?? null, data.foto2_url ?? null] };
+}
+
 const MSJ_MEDIDAS = "Mercado Libre pide las medidas del paquete y la publicación de Pret a Home no las tiene: cargalas acá abajo.";
 
 /** Crea las publicaciones de UN producto en la cuenta del revendedor. `hechos` = claves ya publicadas (se saltean);
@@ -291,7 +299,9 @@ export async function publicarProducto(rev: Revendedor, tokRev: string, tokPret:
   if (p.tradicional && p.itemId) {
     const item = await leerItemPret(tokPret, p.itemId);
     const desc = await mlGet<{ plain_text?: string }>(tokPret, `/items/${p.itemId}/description`);
-    const descripcion = desc.body?.plain_text ? limpiarDescripcion(desc.body.plain_text, p.marca) : null;
+    // Lo que el revendedor dejó en Configuración: su descripción va después de la del producto y sus fotos finales, al final.
+    const cfg = await leerConfiguracion(rev.id);
+    const descripcion = agregarEmpresa(desc.body?.plain_text ? limpiarDescripcion(desc.body.plain_text, p.marca) : null, cfg.descripcion_empresa);
     const pics = new Map((item.pictures ?? []).map((x) => [x.id, x.secure_url || x.url || ""]));
     for (const col of coloresDe(item).filter((c) => p.skus.includes(c.sku))) {
       const pendientes = p.tiposVenta.filter((tv) => !hechos.has(claveResultado(col.sku, "tradicional", tv)));
@@ -305,7 +315,7 @@ export async function publicarProducto(rev: Revendedor, tokRev: string, tokPret:
       const guardadas = await medidasGuardadas(col.sku); // si la publicación de Pret no trae las medidas del paquete
       for (const tv of pendientes) {
         await crear(col.sku, "tradicional", tv, conMedidas(payloadTradicional(item, {
-          variacion: col.variacion, fotos: quedan.map((i) => pics.get(i)!), precio: 0,   // el precio lo pone crear()
+          variacion: col.variacion, fotos: combinarFotos(quedan.map((i) => pics.get(i)!), cfg.fotos.filter((f): f is string => !!f)), precio: 0,   // el precio lo pone crear()
           cantidad: p.cantidades.get(col.sku)!, tipoVenta: tv, marca: p.marca,
         }), guardadas), descripcion);
       }
