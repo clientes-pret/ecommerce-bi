@@ -11,7 +11,7 @@ import { mlGet, type Revendedor, tokenValido, COLUMNAS_REVENDEDOR } from "../_sh
 import { erroresML } from "./logic.ts";
 import { LimiteML, mlEnviar, supabase, tokenPret } from "./nucleo.ts";
 import {
-  type BuscarCargo, type Cambio, cuenta, type Datos, dimensiones, ENVIO_GRATIS_DESDE, estimarEnvio, IMPUESTOS_PCT_DEFECTO, LIMITE_BAJO_PRET, medidasNumeros, motivoNoAplicar, type MuestraEnvio, opciones, pesoFacturableG,
+  type BuscarCargo, campanaCuotas, type Cambio, cargoPorCuotas, envioDePublicacion, cuenta, type Datos, dimensiones, ENVIO_GRATIS_DESDE, estimarEnvio, IMPUESTOS_PCT_DEFECTO, LIMITE_BAJO_PRET, medidasNumeros, motivoNoAplicar, type MuestraEnvio, opciones, pesoFacturableG,
 } from "./precios.ts";
 
 /** Versión del cálculo guardado: 2 = compara con el precio FINAL de Pret (con promoción) y guarda el detalle del paquete. */
@@ -27,20 +27,23 @@ export async function impuestosPct(): Promise<number> {
 }
 
 // ───────────────────────── cargos y envío ─────────────────────────
-const cargosGuardados = new Map<string, { pct: number; fijo: number; total: number }>();
+const cargosGuardados = new Map<string, Awaited<ReturnType<BuscarCargo>>>();
 
-export function cargosML(token: string, categoria: string, tipo: string): BuscarCargo {
+export function cargosML(token: string, categoria: string, tipo: string, campana: string | null = null): BuscarCargo {
   return async (precio) => {
-    const p = Math.round(precio), k = `${categoria}|${tipo}|${p}`;
+    const p = Math.round(precio), k = `${categoria}|${tipo}|${campana ?? ""}|${p}`;
     const g = cargosGuardados.get(k);
     if (g) return g;
-    const r = await mlGet<unknown>(token, `/sites/MLA/listing_prices?price=${p}&listing_type_id=${tipo}&category_id=${categoria}`);
+    const url = `/sites/MLA/listing_prices?price=${p}&listing_type_id=${tipo}&category_id=${categoria}`;
+    let r = await mlGet<unknown>(token, campana ? `${url}&tags=${campana}` : url);
+    // Si ML no acepta la campaña, se usa el cargo común del tipo (el más caro en Premium: nunca promete de más).
+    if (campana && r.status >= 400 && r.status !== 429) { console.warn(`cargos con ${campana}: HTTP ${r.status}`); r = await mlGet<unknown>(token, url); }
     if (r.status === 429) throw new LimiteML("Mercado Libre pidió ir más despacio.");
-    const x = (Array.isArray(r.body) ? r.body[0] : r.body) as { sale_fee_amount?: number; sale_fee_details?: { percentage_fee?: number; fixed_fee?: number } } | null;
+    const x = (Array.isArray(r.body) ? r.body[0] : r.body) as { sale_fee_amount?: number; sale_fee_details?: { percentage_fee?: number; fixed_fee?: number; meli_percentage_fee?: number; financing_add_on_fee?: number } } | null;
     const total = Number(x?.sale_fee_amount), pct = Number(x?.sale_fee_details?.percentage_fee), fijo = Number(x?.sale_fee_details?.fixed_fee ?? 0);
     // Sin el cargo real no se calcula nada: mejor avisar que inventar un precio.
     if (!Number.isFinite(total) || !Number.isFinite(pct)) throw new Error("Mercado Libre no informó cuánto cobra por esta venta; probá de nuevo.");
-    const c = { pct, fijo: Number.isFinite(fijo) ? fijo : 0, total };
+    const c = { pct, fijo: Number.isFinite(fijo) ? fijo : 0, total, cuotas: cargoPorCuotas(p, x?.sale_fee_details) };
     if (cargosGuardados.size > 5000) cargosGuardados.clear();
     cargosGuardados.set(k, c);
     return c;
@@ -118,7 +121,7 @@ export async function preciosPret(skus: string[]): Promise<{ lista: number | nul
 // ───────────────────────── análisis de una publicación ─────────────────────────
 interface ItemVivo {
   status?: string; price?: number; category_id?: string; listing_type_id?: string; title?: string; permalink?: string; catalog_listing?: boolean;
-  shipping?: { free_shipping?: boolean }; attributes?: { id: string; value_name?: string | null }[]; variations?: { id: number }[];
+  tags?: string[]; shipping?: { free_shipping?: boolean }; attributes?: { id: string; value_name?: string | null }[]; variations?: { id: number }[];
 }
 
 async function mayoristaDe(skus: string[], revId: number): Promise<number | null> {
@@ -130,6 +133,10 @@ async function mayoristaDe(skus: string[], revId: number): Promise<number | null
   if (error) throw new Error(error.message);
   return Number(m) > 0 ? Number(m) : null;
 }
+
+/** El envío de una publicación activa a otro precio (ver envioDePublicacion en precios.ts). */
+const otroPrecio = (token: string, mlUserId: number, envioHoy: number, precioHoy: number, dims: string, tipo: string) =>
+  envioDePublicacion(envioHoy, precioHoy, (p) => envioVendedor(token, mlUserId, { dims, precio: p, tipo }));
 
 /** Analiza una publicación con lo que hay HOY en Mercado Libre y guarda el resultado. Devuelve la fila guardada, o null
  *  si ya no está activa (se borra del análisis). */
@@ -157,6 +164,7 @@ export async function analizar(rev: Revendedor, token: string, itemId: string, i
   if (det == null && dims) det = await envioDetalle(token, rev.ml_user_id, { dims, precio, tipo: it.listing_type_id! });
   const envio = det?.costo ?? null;
   const med = medidasNumeros(it.attributes);
+  const campana = campanaCuotas(it.listing_type_id, it.tags);
   const { lista: pretLista, final: pretFinal } = await preciosPret(skus);
   const referencia = pretFinal ?? pretLista;   // el cliente de Pret paga el final
   const base = {
@@ -164,16 +172,17 @@ export async function analizar(rev: Revendedor, token: string, itemId: string, i
     precio, precio_lista: Number(it.price), envio_gratis: envioGratis, envio_si_paga: envio, pret: pretLista, pret_final: pretFinal,
     bajo_pret: referencia != null && precio < referencia * LIMITE_BAJO_PRET, impuestos_pct: impPct, version: VERSION_ANALISIS,
     paquete: med ? { ...med, facturable_g: det?.facturable_g ?? null } : null,
+    campana_cuotas: campana, ml_tags: it.tags ?? null,
   };
   const costo = skus.length ? await mayoristaDe(skus, rev.id) : null;
-  if (costo == null) return await guardar({ ...base, costo: null, cargo: null, envio: null, impuestos: null, queda_pct: null, problema: "Sin costo cargado: no se puede saber si gana o pierde." });
-  const d: Datos = { costo, impuestosPct: impPct, envio };
-  const cargos = cargosML(token, it.category_id!, it.listing_type_id!);
+  if (costo == null) return await guardar({ ...base, costo: null, cargo: null, cargo_cuotas: null, cargo_fijo: null, envio: null, impuestos: null, queda_pct: null, problema: "Sin costo cargado: no se puede saber si gana o pierde." });
+  const d: Datos = { costo, impuestosPct: impPct, envio, ...(envio != null && dims ? { envioA: otroPrecio(token, rev.ml_user_id, envio, precio, dims, it.listing_type_id!) } : {}) };
+  const cargos = cargosML(token, it.category_id!, it.listing_type_id!, campana);
   const paga = envioGratis || precio >= ENVIO_GRATIS_DESDE;
   const c = await cuenta(precio, d, cargos, paga);
   const ops = await opciones(precio, paga, referencia, GANANCIA_PANEL, d, cargos);
   return await guardar({
-    ...base, costo, cargo: c?.cargo ?? null, envio: c?.envio ?? null, impuestos: c?.impuestos ?? null, queda: c?.queda ?? null, queda_pct: c?.quedaPct ?? null,
+    ...base, costo, cargo: c?.cargo ?? null, cargo_cuotas: c?.cuotas ?? null, cargo_fijo: c?.fijo ?? null, envio: c?.envio ?? null, impuestos: c?.impuestos ?? null, queda: c?.queda ?? null, queda_pct: c?.quedaPct ?? null,
     pierde: !!c && c.queda < 0, opciones: ops, problema: c ? null : "Mercado Libre no informó cuánto sale el envío: no se puede calcular.",
   });
 }
@@ -256,13 +265,16 @@ export async function listaPrecios(vista: "pierde" | "bajo", revId: number | nul
 
 /** Cuánto quedaría con un precio escrito a mano. */
 export async function probarPrecio(revId: number, itemId: string, precio: number) {
-  const { data: f } = await supabase.from("rev_precios_analisis").select("categoria,tipo,costo,envio_si_paga,envio_gratis,impuestos_pct").eq("revendedor_id", revId).eq("ml_item_id", itemId).maybeSingle();
+  const { data: f } = await supabase.from("rev_precios_analisis").select("categoria,tipo,costo,envio_si_paga,envio_gratis,precio,paquete,campana_cuotas").eq("revendedor_id", revId).eq("ml_item_id", itemId).maybeSingle();
   const { data: r } = await supabase.from("rev_revendedores").select(COLUMNAS_REVENDEDOR).eq("id", revId).maybeSingle();
   if (!f || !r || f.costo == null) return { cuenta: null };
   const token = await tokenValido(supabase, r as Revendedor);
   if (!token) return { cuenta: null };
   // Debajo de $33.000 se saca el envío gratis al aplicar: no se cuenta envío.
-  return { cuenta: await cuenta(Math.round(precio), { costo: Number(f.costo), impuestosPct: Number(f.impuestos_pct), envio: f.envio_si_paga == null ? null : Number(f.envio_si_paga) }, cargosML(token, f.categoria, f.tipo)) };
+  const envio = f.envio_si_paga == null ? null : Number(f.envio_si_paga), q = f.paquete as { alto: number; ancho: number; largo: number; peso_g: number } | null;
+  const datos: Datos = { costo: Number(f.costo), impuestosPct: await impuestosPct(), envio,
+    ...(envio != null && q ? { envioA: otroPrecio(token, (r as Revendedor).ml_user_id, envio, Number(f.precio), `${q.alto}x${q.ancho}x${q.largo},${q.peso_g}`, f.tipo) } : {}) };
+  return { cuenta: await cuenta(Math.round(precio), datos, cargosML(token, f.categoria, f.tipo, f.campana_cuotas ?? null)) };
 }
 
 export interface ResultadoCambio { ml_item_id: string; revendedor_id: number; ok: boolean; error?: string; aviso?: string; fila?: Record<string, unknown> | null }

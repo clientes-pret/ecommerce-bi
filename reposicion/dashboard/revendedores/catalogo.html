@@ -281,6 +281,13 @@ function redibujar() {
   if (y != null && $('.dp-cuerpo', dp)) $('.dp-cuerpo', dp).scrollTop = y;
   if (id) volverAlCampo($('#' + id, dp), pos);
 }
+// Lo que cobra Mercado Libre, separado: comisión por vender, cargo fijo (precios bajos) y, en Premium, las cuotas sin interés.
+function lineasML(c, linea) {
+  const pct = (v) => num.format(Math.round(v / c.precio * 1000) / 10);
+  if (c.cuotas == null) return linea(`Mercado Libre (${pct(c.cargo)} %)`, '− ' + peso0(c.cargo));
+  const venta = c.cargo - c.cuotas - (c.fijo || 0);
+  return linea(`Comisión de venta (${pct(venta)} %)`, '− ' + peso0(venta)) + (c.fijo ? linea('Cargo fijo', '− ' + peso0(c.fijo)) : '') + (c.cuotas ? linea(`Cuotas sin interés (${pct(c.cuotas)} %)`, '− ' + peso0(c.cuotas)) : '');
+}
 // El desglose de un grupo de colores que dan la misma cuenta.
 function cuentaHTML(t, g, varios) {
   const q = g.q, c = q?.cuenta;
@@ -289,9 +296,9 @@ function cuentaHTML(t, g, varios) {
   if (!c || c.precio !== g.precio) {
     return `<div><b>${titulo}</b><span class="muted">${motivoSin(q, g.precio)}</span></div>`;
   }
-  const linea = (t2, v) => `<div class="row between small"><span>${t2}</span><span>${v}</span></div>`;
+  const linea = (t2, v) => `<div class="row between small"><span>${t2}</span><span style="white-space:nowrap">${v}</span></div>`;
   return `<div><div class="muted small">${titulo}</div><b>${peso0(c.precio)}</b>
-    ${linea('Comisión y cargo de Mercado Libre', '− ' + peso0(c.cargo))}${c.envio ? linea(q.envio_estimado ? 'Envío a tu cargo (ESTIMADO)' : 'Envío a tu cargo', '− ' + peso0(c.envio)) : ''}${linea(`Impuestos (${num.format(st.cot.impuestos_pct)} %)`, '− ' + peso0(c.impuestos))}${linea('Tu costo mayorista', '− ' + peso0(c.costo))}
+    ${lineasML(c, linea)}${c.envio ? linea(q.envio_estimado ? 'Envío a tu cargo (ESTIMADO)' : 'Envío a tu cargo', '− ' + peso0(c.envio)) : ''}${c.impuestos ? linea(`Impuestos (${num.format(st.cot.impuestos_pct)} %)`, '− ' + peso0(c.impuestos)) : ''}${linea('Tu costo mayorista', '− ' + peso0(c.costo))}
     <div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:${c.queda >= 0 ? 'var(--ok-bg, #e6f4ea)' : 'var(--bad-bg, #fde8e8)'}">${c.queda >= 0 ? 'Te queda' : 'Perdés'} <strong>${peso0(Math.abs(c.queda))}</strong> · ${Math.round(c.quedaPct)} %</div>
     ${q.envio_estimado && c.envio ? '<div class="small warn-t" style="margin-top:6px">Mercado Libre no informó el costo del envío de este producto: se calculó una <b>estimación</b> por el peso del paquete. El monto real puede variar.</div>' : ''}
     ${!varios && q.bajar ? botonBajar(t, g.skus[0], q) : ''}</div>`;
@@ -390,7 +397,7 @@ function pintarPanel() {
           <div><label for="dpGan" style="margin-top:0">Ganancia neta que querés</label><div class="row" style="gap:6px;align-items:center"><input id="dpGan" type="number" inputmode="decimal" min="0" max="50" step="1" value="${esc(st.ganancia)}" style="width:90px" ${conCosto ? '' : 'disabled'}> <span>%</span></div><div class="row" style="gap:4px;margin-top:6px">${[10, 20, 30].map((g) => `<button type="button" class="btn sm ${st.modoPrecio === 'margen' && Number(st.ganancia) === g ? 'primary' : ''}" data-gan="${g}" ${conCosto ? '' : 'disabled'}>${g} %</button>`).join('')}</div></div>
           ${cs.length === 1 ? tipos.map((t) => `<div><label for="dpP_${t}" style="margin-top:0">Precio ${VENTA_CORTA[t]}</label><input id="dpP_${t}" data-precio="${t}" data-psku="${esc(cs[0].sku)}" type="number" inputmode="decimal" min="1" step="1" value="${esc(campoPrecio(cs[0].sku, t))}" style="max-width:170px"></div>`).join('') : ''}
         </div>
-        <p class="muted small" style="margin:6px 0 0">${st.modoPrecio === 'margen' ? `${varios ? 'Cada color sale a su propio precio, calculado' : 'El precio sale'} de la comisión, el cargo fijo y el envío que cobra Mercado Libre, los impuestos y ${varios ? 'su' : 'tu'} costo mayorista. Si se puede ganar eso por debajo de $ 33.000, no se paga envío.` : 'Precio a mano: ves cuánto te queda. Para volver a calcularlo por ganancia, elegí un porcentaje.'}</p>
+        <p class="muted small" style="margin:6px 0 0">${st.modoPrecio === 'margen' ? `${varios ? 'Cada color sale a su propio precio, calculado' : 'El precio sale'} de la comisión, el cargo fijo y el envío que cobra Mercado Libre y ${varios ? 'su' : 'tu'} costo mayorista. Si se puede ganar eso por debajo de $ 33.000, no se paga envío. No se descuentan tus impuestos.` : 'Precio a mano: ves cuánto te queda. Para volver a calcularlo por ganancia, elegí un porcentaje.'}</p>
         ${varios ? preciosPorColor(cs, tipos) : ''}
         <div class="cuentas" style="grid-template-columns:repeat(auto-fit,minmax(250px,1fr))">${tipos.map((t) => { const g = grupos(t, cs); return g.length > 3 ? '' : g.map((x) => cuentaHTML(t, x, varios)).join(''); }).join('')}
           ${varios ? '' : `<div>Precio mínimo<b>${minimo ? peso0(minimo) : 'sin mínimo'}</b></div>`}
@@ -576,7 +583,7 @@ function pintarMasivo() {
       <div class="paso"><h3>4 · Precio de venta</h3><div class="regla">
         <label class="op"><input type="radio" name="rg" data-r="margen" ${om.regla === 'margen' ? 'checked' : ''}><span>Ganancia neta estimada para todos: <input type="number" id="pctMargen" value="${om.pctMargen}" step="1" min="0" max="50" aria-label="Ganancia neta estimada"> %
           <span class="row" style="gap:4px;margin:6px 0">${[10, 20, 30].map((g) => `<button type="button" class="btn sm ${om.regla === 'margen' && Number(om.pctMargen) === g ? 'primary' : ''}" data-mg="${g}">${g} %</button>`).join('')}</span>
-          <span class="muted">Recomendado. Calcula cada precio con la comisión, el cargo fijo y el envío que cobra Mercado Libre, 5 % de impuestos y tu costo mayorista, para que te quede ese porcentaje. Si se puede ganar eso por debajo de $ 33.000, no pagás envío. Premium se calcula con su propia comisión.</span></span></label>
+          <span class="muted">Recomendado. Calcula cada precio con la comisión, el cargo fijo y el envío que cobra Mercado Libre y tu costo mayorista, para que te quede ese porcentaje (antes de tus impuestos). Si se puede ganar eso por debajo de $ 33.000, no pagás envío. Premium se calcula con su propia comisión.</span></span></label>
         <label class="op"><input type="radio" name="rg" data-r="pret" ${om.regla === 'pret' ? 'checked' : ''}><span>Igual que Pret a Home</span></label>
         <label class="op"><input type="radio" name="rg" data-r="pretPct" ${om.regla === 'pretPct' ? 'checked' : ''}><span>Pret a Home <input type="number" id="pctPret" value="${om.pctPret}" step="1" min="-89" max="500" aria-label="Porcentaje sobre Pret"> % <span class="muted">(ej. -5 = 5 % más barato que Pret)</span></span></label>
         <label class="op"><input type="radio" name="rg" data-r="costo" ${om.regla === 'costo' ? 'checked' : ''}><span>Costo mayorista + <input type="number" id="pctCosto" value="${om.pctCosto}" step="1" min="0" max="1000" aria-label="Porcentaje sobre el costo"> %</span></label>

@@ -14,7 +14,7 @@ import {
   type Atributo, atributosMedidas, conMedidas, faltanMedidas, MAX_RECARGO_CUOTAS, medidasPaquete, type OpcionesMasivas, payloadCatalogo, payloadTradicional, precioPorRegla, precioPorTipo, RECARGO_CUOTAS_ESTIMADO, skuDe, type TipoVenta,
   type VariacionML,
 } from "./logic.ts";
-import { convieneBajar, type Datos, dimensiones, ENVIO_GRATIS_DESDE, precioParaGanancia } from "./precios.ts";
+import { convieneBajar, type Datos, dimensiones, ENVIO_GRATIS_DESDE, envioSegunPrecio, precioParaGanancia } from "./precios.ts";
 import { cargosML, envioConEstimado, envioVendedor, impuestosPct } from "./precios_ml.ts";
 import { agregarEmpresa, combinarFotos, type ConfiguracionRev } from "./configuracion.ts";
 
@@ -235,9 +235,10 @@ export async function publicarProducto(rev: Revendedor, tokRev: string, tokPret:
     const costo = p.costos?.get(sku), minimo = p.minimos?.get(sku);
     const datos = async (precioRef: number): Promise<{ d: Datos; sinMedidas: boolean; estimado: boolean }> => {
       const dims = dimensiones(payload.attributes as Atributo[]);
-      // Si Mercado Libre no informa el envío, se usa una estimación por peso y se avisa (`estimado`).
-      const e = dims ? await envioConEstimado(tokRev, rev.ml_user_id, { dims, precio: precioRef, tipo: tv }) : null;
-      return { d: { costo: costo!, impuestosPct: imp, envio: e?.costo ?? null }, sinMedidas: !dims, estimado: !!e?.estimado };
+      // El envío cambia con el precio. Si Mercado Libre no lo informa, se usa una estimación por peso y se avisa (`estimado`).
+      const segun = dims ? envioSegunPrecio((p) => envioConEstimado(tokRev, rev.ml_user_id, { dims, precio: p, tipo: tv })) : null;
+      const e = segun ? await segun(precioRef) : null;
+      return { d: { costo: costo!, impuestosPct: imp, envio: e?.costo ?? null, ...(segun ? { envioA: async (p: number) => (await segun(p))?.costo ?? null } : {}) }, sinMedidas: !dims, estimado: !!e?.estimado };
     };
     const cargos = cargosML(tokRev, String(payload.category_id), tv);
     if (p.ganancia != null) {

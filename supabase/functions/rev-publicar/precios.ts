@@ -3,53 +3,111 @@
 // Cuentas de precios con los cargos REALES de Mercado Libre (sin red ni base: se prueban en precios_test.ts).
 // Decisiones del usuario (1/12/2026), después de ver 165 publicaciones de revendedores con pérdida:
 //   - La ganancia se calcula con la comisión y el cargo fijo reales (los informa ML por precio, categoría y tipo), el
-//     envío que paga el vendedor desde $33.000, un 5 % de impuestos (rev_config 'impuestos_pct') y el costo mayorista.
+//     envío que paga el vendedor desde $33.000 y el costo mayorista. Los impuestos NO se descuentan desde el 2/12/2026
+//     (pedido del usuario: son de cada vendedor); si volvieran, alcanza con rev_config 'impuestos_pct'.
 //   - Si se puede ganar lo pedido por debajo de $33.000, se usa ese precio (no se paga envío).
 //   - Cuando el precio está en $33.000 o más y bajar a $32.999 deja más plata, se ofrece.
 
 export const ENVIO_GRATIS_DESDE = 33000;
 export const TOPE_SIN_ENVIO = ENVIO_GRATIS_DESDE - 1;
-export const IMPUESTOS_PCT_DEFECTO = 5;
+export const IMPUESTOS_PCT_DEFECTO = 0;
 /** «Muy por debajo de Pret»: más de 10 % más barato que la publicación más barata de Pret a Home. */
 export const LIMITE_BAJO_PRET = 0.9;
 
-/** Cargo de venta de ML para un precio: porcentaje, parte fija y total en pesos. */
-export interface Cargo { pct: number; fijo: number; total: number }
+/** Cargo de venta de ML para un precio: porcentaje, parte fija y total en pesos. `cuotas` = la parte del total que es
+ *  por ofrecer cuotas sin interés (Premium); falta si ML no informa el detalle. */
+export interface Cargo { pct: number; fijo: number; total: number; cuotas?: number }
 export type BuscarCargo = (precio: number) => Promise<Cargo>;
 
 export interface Datos {
   costo: number;                 // lo que el vendedor le paga a Pret a Home (mayorista); cuentas propias: el costo
   impuestosPct: number;
   envio: number | null;          // lo que paga el vendedor cuando el envío es a su cargo; null = no se pudo saber
+  envioA?: (precio: number) => Promise<number | null>; // el envío cambia con el precio (sube desde $50.000): manda sobre `envio`
 }
 
-export interface Cuenta { precio: number; cargo: number; envio: number; impuestos: number; costo: number; queda: number; quedaPct: number }
+const envioEn = (precio: number, d: Datos) => (d.envioA ? d.envioA(precio) : Promise.resolve(d.envio));
+
+// ── El envío depende del precio (2/12/2026) ──
+// En los datos de ML, para el mismo paquete y vendedor, de $50.000 para arriba cuesta unos $700 más que entre $33.000 y
+// $49.999. Calcular un precio nuevo con el envío del precio viejo prometía una ganancia que no era.
+/** De $50.000 para arriba no volvió a cambiar (37 de 37 grupos hasta $80.000, 14 de 14 más arriba). */
+export const ENVIO_SUBE_DESDE = 50000;
+/** Todos los precios de un mismo tramo se preguntan una sola vez. */
+export const tramoEnvio = (precio: number) => (Math.round(precio) >= ENVIO_SUBE_DESDE ? 1 : 0);
+
+export function envioSegunPrecio<T>(buscar: (precio: number) => Promise<T>): (precio: number) => Promise<T> {
+  const hechos = new Map<number, Promise<T>>();
+  return (precio) => {
+    const k = tramoEnvio(precio);
+    let v = hechos.get(k);
+    if (!v) {
+      v = buscar(Math.max(ENVIO_GRATIS_DESDE, Math.round(precio)));
+      hechos.set(k, v);
+      v.catch(() => hechos.delete(k));
+    }
+    return v;
+  };
+}
+
+/** Envío de una publicación ya activa: el que ML mide para ella al precio de hoy y, para otro precio, ese más lo que
+ *  cambia el envío de un paquete igual entre los dos precios. Si ML no informa la diferencia, queda el de hoy. */
+export function envioDePublicacion(envioHoy: number, precioHoy: number, porPaquete: (precio: number) => Promise<number | null>): (precio: number) => Promise<number | null> {
+  const paquete = envioSegunPrecio(porPaquete);
+  return async (precio) => {
+    if (tramoEnvio(precio) === tramoEnvio(precioHoy)) return envioHoy;
+    const [alla, aca] = [await paquete(precio), await paquete(precioHoy)];
+    return alla != null && aca != null ? Math.max(0, r2(envioHoy + alla - aca)) : envioHoy;
+  };
+}
+
+// ── Campañas de cuotas (2/12/2026) ──
+// Una publicación Premium puede estar en la campaña de 3 cuotas (cobra menos que la Premium común) y una Clásica en la de
+// cuotas con interés bajo (cobra más). ML lo marca con una etiqueta en la publicación y hay que pedir el cargo con ella.
+const CAMPANAS: Record<string, string[]> = {
+  gold_pro: ["3x_campaign", "6x_campaign", "9x_campaign", "12x_campaign", "cuota-simple-3", "cuota-simple-6"],
+  gold_special: ["pcj-co-funded"],
+};
+export const campanaCuotas = (tipo: string | undefined, etiquetas: string[] | undefined): string | null =>
+  CAMPANAS[tipo ?? ""]?.find((c) => etiquetas?.includes(c)) ?? null;
+
+/** `cargo` es todo lo que cobra ML; `cuotas` y `fijo` son las partes de ese total (solo si ML informa el detalle). */
+export interface Cuenta { precio: number; cargo: number; envio: number; impuestos: number; costo: number; queda: number; quedaPct: number; cuotas?: number; fijo?: number }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
+
+/** El detalle de la respuesta de ML (sale_fee_details) → lo que es por cuotas, en pesos. undefined si no viene. */
+export function cargoPorCuotas(precio: number, detalle: { meli_percentage_fee?: number; financing_add_on_fee?: number } | undefined): number | undefined {
+  if (detalle?.meli_percentage_fee == null) return undefined;
+  const pct = Number(detalle.financing_add_on_fee ?? 0);
+  return Number.isFinite(pct) && pct >= 0 ? r2(precio * pct / 100) : undefined;
+}
 
 /** Lo que queda al vender a `precio`. `pagaEnvio` fuerza el envío (publicaciones con envío gratis debajo del tope).
  *  null si hay que pagar envío y no se sabe cuánto es. */
 export async function cuenta(precio: number, d: Datos, cargos: BuscarCargo, pagaEnvio?: boolean): Promise<Cuenta | null> {
   if (!(precio > 0) || !(d.costo > 0)) return null;
   const paga = pagaEnvio ?? precio >= ENVIO_GRATIS_DESDE;
-  if (paga && d.envio == null) return null;
-  const cargo = (await cargos(precio)).total, envio = paga ? d.envio! : 0, impuestos = r2(precio * d.impuestosPct / 100);
+  const suyo = paga ? await envioEn(precio, d) : 0;
+  if (suyo == null) return null;
+  const ml = await cargos(precio), cargo = ml.total, envio = suyo, impuestos = r2(precio * d.impuestosPct / 100);
   const queda = r2(precio - cargo - envio - impuestos - d.costo);
-  return { precio, cargo, envio, impuestos, costo: d.costo, queda, quedaPct: r2(queda / precio * 100) };
+  return { precio, cargo, envio, impuestos, costo: d.costo, queda, quedaPct: r2(queda / precio * 100), ...(ml.cuotas == null ? {} : { cuotas: ml.cuotas, fijo: ml.fijo }) };
 }
 
 /** El precio más bajo del tramo [desde, hasta] que deja al menos `ganancia` % del precio. null si no existe. */
 async function enTramo(ganancia: number, d: Datos, cargos: BuscarCargo, desde: number, hasta: number): Promise<number | null> {
   const paga = desde >= ENVIO_GRATIS_DESDE;
-  if (paga && d.envio == null) return null;
+  const envioDe = (precio: number) => (paga ? envioEn(precio, d) : Promise.resolve(0));
   const alcanza = async (p: number) => { const c = await cuenta(p, d, cargos, paga); return !!c && c.queda >= p * ganancia / 100 - 0.5; };
   let p = Math.min(hasta, Math.max(desde, Math.ceil(d.costo / Math.max(0.05, 0.7 - ganancia / 100))));
   const probados = new Set<number>();
   for (let i = 0; i < 8; i++) {
-    const c = await cargos(p);
+    const c = await cargos(p), envio = await envioDe(p);
+    if (envio == null) return null;
     const resto = 1 - (c.pct + d.impuestosPct + ganancia) / 100;
     if (resto < 0.05) return null;
-    const q = Math.max(desde, Math.ceil((c.fijo + (paga ? d.envio! : 0) + d.costo) / resto));
+    const q = Math.max(desde, Math.ceil((c.fijo + envio + d.costo) / resto));
     if (q > hasta) {
       // La cuenta pide un precio fuera del tramo: sirve el borde solo si con sus propios cargos alcanza.
       if (p === hasta) return await alcanza(hasta) ? hasta : null;
@@ -57,7 +115,7 @@ async function enTramo(ganancia: number, d: Datos, cargos: BuscarCargo, desde: n
     }
     if (probados.has(q)) { p = Math.max(p, q); break; }   // el cargo fijo cambia por escalón: no oscilar
     probados.add(p); p = q;
-    if (Math.abs((await cargos(p)).fijo - c.fijo) < 0.5 && Math.abs((await cargos(p)).pct - c.pct) < 0.001) break;
+    if (Math.abs((await cargos(p)).fijo - c.fijo) < 0.5 && Math.abs((await cargos(p)).pct - c.pct) < 0.001 && await envioDe(p) === envio) break;
   }
   // Se confirma con el cargo real de ese precio; si un escalón lo dejó corto, se sube de a poco.
   for (let i = 0; i < 40 && p <= hasta; i++) {
@@ -85,7 +143,7 @@ export async function convieneBajar(precio: number, d: Datos, cargos: BuscarCarg
 // Antes se tomaba el costo más alto de los colores elegidos y se ponía un solo precio: un color con el costo mal cargado
 // (o de un diseño más caro) subía el precio de todos.
 export interface Color { sku: string; costo: number; dims: string | null }
-export type BuscarEnvio = (dims: string) => Promise<{ costo: number; estimado: boolean } | null>;
+export type BuscarEnvio = (dims: string, precio: number) => Promise<{ costo: number; estimado: boolean } | null>;
 export interface CotizacionColor {
   costo: number | null; sugerido: number | null; envio_desconocido: boolean; sin_medidas: boolean; envio_estimado: boolean;
   cuenta: Cuenta | null; bajar: Cuenta | null;
@@ -94,7 +152,7 @@ export interface CotizacionColor {
 /** Para cada color: el precio que deja `ganancia` % con su costo y, para el precio elegido (el escrito a mano o ese), la cuenta. */
 export async function cotizarColores(colores: Color[], ganancia: number, impuestosPct: number, manual: (sku: string) => number,
   envioDe: BuscarEnvio, cargos: BuscarCargo): Promise<Record<string, CotizacionColor>> {
-  const envios = new Map<string, Awaited<ReturnType<BuscarEnvio>>>();
+  const envios = new Map<string, (precio: number) => ReturnType<BuscarEnvio>>(); // por paquete
   const hechas = new Map<string, CotizacionColor>(); // los colores con mismo costo, paquete y precio dan lo mismo
   const out: Record<string, CotizacionColor> = {};
   for (const col of colores) {
@@ -102,11 +160,15 @@ export async function cotizarColores(colores: Color[], ganancia: number, impuest
     const clave = `${col.costo}|${col.dims}|${aMano}`;
     let q = hechas.get(clave);
     if (!q) {
-      if (col.dims && !envios.has(col.dims)) envios.set(col.dims, await envioDe(col.dims));
-      const e = col.dims ? envios.get(col.dims) ?? null : null;
-      const datos = { costo: col.costo, impuestosPct, envio: e?.costo ?? null };
+      const dims = col.dims;
+      if (dims && !envios.has(dims)) envios.set(dims, envioSegunPrecio((p) => envioDe(dims, p)));
+      const segun = dims ? envios.get(dims)! : null;
+      const base = segun ? await segun(ENVIO_GRATIS_DESDE) : null;
+      const datos: Datos = { costo: col.costo, impuestosPct, envio: base?.costo ?? null,
+        ...(segun ? { envioA: async (p: number) => (await segun(p))?.costo ?? null } : {}) };
       const sugerido = await precioParaGanancia(ganancia, datos, cargos);
       const precio = aMano || sugerido;
+      const e = segun && precio ? await segun(precio) : base;
       q = {
         costo: col.costo > 0 ? col.costo : null, sugerido, envio_desconocido: datos.envio == null, sin_medidas: !col.dims,
         envio_estimado: !!e?.estimado, cuenta: precio ? await cuenta(precio, datos, cargos) : null,

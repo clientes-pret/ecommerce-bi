@@ -19,7 +19,7 @@ import {
   publicacionesPret, publicarProducto, recargoCuotasEstimado, supabase, tokenPret, medidasGuardadas,
 } from "./nucleo.ts";
 import { analizarPendientes, aplicarCambios, cargosML, envioConEstimado, impuestosPct, listaPrecios, probarPrecio } from "./precios_ml.ts";
-import { cotizarColores, dimensiones, ENVIO_GRATIS_DESDE, leerCambios, sinPrecioDePret, vistaPermitida } from "./precios.ts";
+import { cotizarColores, dimensiones, leerCambios, sinPrecioDePret, vistaPermitida } from "./precios.ts";
 import { marcaDe } from "./logic.ts";
 import { etiquetas, listarVentas, type Quien } from "./ventas.ts";
 import { guardarDescripcion, guardarFotoFinal, verConfiguracion } from "./configuracion_db.ts";
@@ -143,7 +143,7 @@ async function cotizar(rev: Revendedor, b: Json): Promise<Response> {
   for (const t of tipos) {
     const unico = Number((b.precios as Record<string, unknown> | undefined)?.[t]);
     const q = await cotizarColores(colores, ganancia, imp, (s) => Number(manualSku?.[s]?.[t]) || unico || 0,
-      (dims) => envioConEstimado(tokRev, rev.ml_user_id, { dims, precio: ENVIO_GRATIS_DESDE, tipo: t }), cargosML(tokRev, item.category_id, t));
+      (dims, precio) => envioConEstimado(tokRev, rev.ml_user_id, { dims, precio, tipo: t }), cargosML(tokRev, item.category_id, t));
     // Lo de arriba (el color más caro) es lo que lee una pantalla vieja todavía abierta.
     out[t] = { ...q[masCaro.sku], colores: q };
   }

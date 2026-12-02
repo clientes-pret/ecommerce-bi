@@ -81,6 +81,19 @@ function paqueteTxt(p) {
   return `<br><span class="muted">caja ${p.alto}×${p.ancho}×${p.largo} cm · pesa ${kg(p.peso_g)}${p.facturable_g ? ` · se factura ${kg(p.facturable_g)}` : ''}</span>${grande ? '<br><span class="warn-t">Caja grande para su peso: si el paquete real es más chico, el envío baja.</span>' : ''}`;
 }
 
+// Lo que cobra Mercado Libre, separado: comisión por vender, cargo fijo (precios bajos) y, en Premium, las cuotas sin
+// interés. Si el análisis guardado todavía no tiene el detalle, va el total.
+const pctDe = (v, precio) => `(${(v / precio * 100).toLocaleString('es-AR', { maximumFractionDigits: 1 })} %)`;
+// La campaña de cuotas de la publicación, si Mercado Libre la marca: 3 cuotas cuesta menos que la Premium común.
+const nombreCuotas = (c) => { const n = /^(\d+)x_campaign$|^cuota-simple-(\d+)$/.exec(c || ''); return c === 'pcj-co-funded' ? 'Cuotas con interés bajo' : n ? `${n[1] || n[2]} cuotas sin interés` : 'Cuotas sin interés'; };
+const cargoTxt = (f) => {
+  if (!(f.cargo > 0) || !(f.precio > 0)) return `Mercado Libre ${peso0(f.cargo)}`;
+  if (f.cargo_cuotas == null) return `Mercado Libre ${peso0(f.cargo)} <span class="muted">${pctDe(f.cargo, f.precio)}</span>`;
+  const cuotas = Number(f.cargo_cuotas), fijo = Number(f.cargo_fijo || 0), venta = f.cargo - cuotas - fijo;
+  return [`Comisión ML ${peso0(venta)} <span class="muted">${pctDe(venta, f.precio)}</span>`,
+    fijo > 0 ? `Cargo fijo ML ${peso0(fijo)}` : '', cuotas > 0 ? `${nombreCuotas(f.campana_cuotas)} ${peso0(cuotas)} <span class="muted">${pctDe(cuotas, f.precio)}</span>` : ''].filter(Boolean).join('<br>');
+};
+
 function filas() {
   const q = quitarAcentos(busca.trim());
   return (datos?.filas || []).filter((f) => (!filtroRev || String(f.revendedor_id) === filtroRev) &&
@@ -101,7 +114,7 @@ function filaHTML(f) {
     <td data-label="Precio hoy" class="num"><b>${peso0(f.precio)}</b>${promo ? `<div class="detalle warn-t">con promoción (lista ${peso0(f.precio_lista)})</div>` : ''}
       ${admin ? `<div class="detalle">${pretTxt(f)}${refPret(f) ? `<br>${vsPret(f.precio, refPret(f))}` : ''}</div>` : ''}</td>
     <td data-label="Hoy por unidad">${f.queda == null ? `<span class="muted small">${esc(f.problema || 'sin calcular')}</span>` : `${quedaTxt(f.queda, f.precio)}
-      <div class="detalle">Mercado Libre ${peso0(f.cargo)}<br>${f.envio ? `Envío ${peso0(f.envio)}${paqueteTxt(f.paquete)}<br>` : ''}Impuestos ${peso0(f.impuestos)}<br>${admin ? 'Mayorista' : 'Tu costo'} ${peso0(f.costo)}</div>`}</td>
+      <div class="detalle">${cargoTxt(f)}<br>${f.envio ? `Envío ${peso0(f.envio)}${paqueteTxt(f.paquete)}<br>` : ''}${Number(f.impuestos) ? `Impuestos ${peso0(f.impuestos)}<br>` : ''}${admin ? 'Mayorista' : 'Tu costo'} ${peso0(f.costo)}</div>`}</td>
     <td class="full" data-label="Precio nuevo">${h ? `<div class="${h.ok ? 'pos' : 'neg'} small">${esc(h.texto)}</div>` : ''}${h?.ok || f.costo == null ? '' : `<div class="ops">${opciones}
       <label><input type="radio" name="op-${esc(k)}" value="otro" data-k="${esc(k)}" ${e === 'otro' ? 'checked' : ''}><span>Otro precio <input type="number" min="1" step="1" inputmode="numeric" data-otro="${esc(k)}" value="${esc(o?.precio ?? '')}" aria-label="Otro precio"><br><span data-queda="${esc(k)}">${o?.cargando ? '<span class="muted">calculando…</span>' : o?.cuenta ? quedaTxt(o.cuenta.queda, o.cuenta.precio) : ''}</span></span></label></div>`}</td>
     <td class="r">${h?.ok || f.costo == null ? '' : `<button class="btn sm primary" data-aplicar="${esc(k)}">Aplicar</button>`}</td></tr>`;
@@ -121,7 +134,7 @@ function pintar() {
     <span class="muted small">${av.mas_nuevo ? `Último cálculo: ${fechaHora(av.mas_nuevo)}` : ''} <button class="btn sm" id="recargar">Actualizar</button></span></div>
   <section class="card tabla">
     <div class="cab"><div><h2>${VISTAS[vista]}</h2><span class="muted">${vista === 'pierde'
-      ? `Con la comisión, el cargo fijo y el envío que cobra Mercado Libre, ${num.format(datos.impuestos_pct)} % de impuestos y ${admin ? 'el precio mayorista' : 'tu costo'}, cada venta de estas publicaciones deja pérdida.`
+      ? `Con la comisión, el cargo fijo y el envío que cobra Mercado Libre${datos.impuestos_pct ? `, ${num.format(datos.impuestos_pct)} % de impuestos` : ''} y ${admin ? 'el precio mayorista' : 'tu costo'}, cada venta de estas publicaciones deja pérdida.${datos.impuestos_pct ? '' : ' No se descuentan impuestos.'}`
       : 'Publicadas más de 10 % por debajo del precio final (con su promoción) de la publicación más barata de Pret a Home para el mismo producto. El precio de lista de Pret se muestra al lado.'}</span></div></div>
     <div class="filtros"><input type="search" id="busca" placeholder="Buscar por producto, SKU o publicación" value="${esc(busca)}">
       ${admin ? `<select id="rev" aria-label="Revendedor"><option value="">Todos los revendedores</option>${revs.map(([id, n]) => `<option value="${id}" ${id === filtroRev ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>` : ''}

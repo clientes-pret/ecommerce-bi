@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { type BuscarCargo, convieneBajar, cuenta, type Datos, dimensiones, leerCambios, medidasNumeros, motivoNoAplicar, opciones, estimarEnvio, pesoFacturableG, precioParaGanancia, sinPrecioDePret, vistaPermitida, cotizarColores } from "./precios.ts";
+import { type BuscarCargo, convieneBajar, cuenta, type Datos, dimensiones, leerCambios, medidasNumeros, motivoNoAplicar, opciones, estimarEnvio, pesoFacturableG, precioParaGanancia, sinPrecioDePret, vistaPermitida, cotizarColores, cargoPorCuotas, campanaCuotas, envioDePublicacion, envioSegunPrecio } from "./precios.ts";
 
 // Cargos como los medidos el 1/12/2026 en manteles: Clásica 14,5 % + fijo por escalón; sin fijo desde $33.000.
 const cargos: BuscarCargo = (p) => {
@@ -128,8 +128,48 @@ Deno.test("publicar: cada color se calcula con su costo; uno más caro no sube a
   assertEquals(q.D.sugerido, null);
   assertEquals(q.D.costo, null);
   assert(q.E.sin_medidas);
-  assertEquals(pedidosDeEnvio, 1); // mismo paquete: se pregunta una sola vez
+  assertEquals(pedidosDeEnvio, 2); // mismo paquete: una vez por tramo de precio, no por color
   const aMano = await cotizarColores([{ sku: "A", costo: 25445, dims }, { sku: "B", costo: 43974, dims }], 10, 5, (s) => s === "B" ? 90000 : 0, envio, cargos);
   assertEquals(aMano.A.cuenta!.precio, 49979);
   assertEquals(aMano.B.cuenta!.precio, 90000);
+});
+
+Deno.test("cuotas separadas de la comisión (2/12/2026): sábana a $38.920 Premium", async () => {
+  assertEquals(cargoPorCuotas(38920, { meli_percentage_fee: 14.5, financing_add_on_fee: 12.9 }), 5020.68);
+  assertEquals(cargoPorCuotas(38920, { meli_percentage_fee: 14.5 }), 0);   // Clásica
+  assertEquals(cargoPorCuotas(38920, {}), undefined);                      // sin detalle: se muestra el total
+  const premium: BuscarCargo = () => Promise.resolve({ pct: 27.4, fijo: 0, total: 10664.08, cuotas: 5020.68 });
+  const c = (await cuenta(38920, { costo: 21375, impuestosPct: 0, envio: 8890 }, premium))!;
+  assertEquals([c.cargo, c.cuotas, c.fijo, c.queda], [10664.08, 5020.68, 0, -2009.08]);
+});
+
+Deno.test("envío según el precio: el precio sugerido cuenta el salto desde $50.000 (2/12/2026)", async () => {
+  // La sábana del ejemplo: 3.. $8.890 hasta $49.999 y $9.590 de $50.000 para arriba; Premium 27,4 %.
+  const premium: BuscarCargo = (p) => Promise.resolve({ pct: 27.4, fijo: 0, total: Math.round(p * 27.4) / 100 });
+  const paquete = (p: number) => Promise.resolve(p >= 50000 ? 9590 : 8890);
+  const x: Datos = { costo: 24000, impuestosPct: 0, envio: 8890, envioA: envioDePublicacion(8890, 38920, paquete) };
+  const p = (await precioParaGanancia(10, x, premium))!;
+  const c = (await cuenta(p, x, premium))!;
+  assert(p >= 50000);
+  assertEquals(c.envio, 9590);
+  assert(c.queda >= p * 0.10 - 0.5);
+  assertEquals((await cuenta(49999, x, premium))!.envio, 8890);
+  // La diferencia se aplica sobre lo que ML mide para la publicación; sin dato, queda el de hoy.
+  assertEquals(await envioDePublicacion(9000, 38920, paquete)(60000), 9700);
+  assertEquals(await envioDePublicacion(9590, 57920, paquete)(45000), 8890);
+  assertEquals(await envioDePublicacion(9000, 38920, () => Promise.resolve(null))(60000), 9000);
+});
+
+Deno.test("envío según el precio: cada tramo se pregunta una sola vez", async () => {
+  const pedidos: number[] = [];
+  const f = envioSegunPrecio((p) => { pedidos.push(p); return Promise.resolve(p); });
+  await f(1000); await f(33000); await f(33400); await f(49999); await f(50000); await f(50100);
+  assertEquals(pedidos, [33000, 50000]); // abajo de $50.000 y desde $50.000
+});
+
+Deno.test("campaña de cuotas según el tipo y las etiquetas de la publicación", () => {
+  assertEquals(campanaCuotas("gold_pro", ["good_quality_picture", "3x_campaign"]), "3x_campaign");
+  assertEquals(campanaCuotas("gold_pro", ["good_quality_picture"]), null);
+  assertEquals(campanaCuotas("gold_special", ["3x_campaign", "pcj-co-funded"]), "pcj-co-funded");
+  assertEquals(campanaCuotas("gold_special", undefined), null);
 });
