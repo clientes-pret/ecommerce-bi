@@ -11,7 +11,7 @@ import { mlGet, type Revendedor, tokenValido, COLUMNAS_REVENDEDOR } from "../_sh
 import { erroresML } from "./logic.ts";
 import { LimiteML, mlEnviar, supabase, tokenPret } from "./nucleo.ts";
 import {
-  type BuscarCargo, type Cambio, cuenta, type Datos, dimensiones, ENVIO_GRATIS_DESDE, IMPUESTOS_PCT_DEFECTO, LIMITE_BAJO_PRET, medidasNumeros, motivoNoAplicar, opciones,
+  type BuscarCargo, type Cambio, cuenta, type Datos, dimensiones, ENVIO_GRATIS_DESDE, estimarEnvio, IMPUESTOS_PCT_DEFECTO, LIMITE_BAJO_PRET, medidasNumeros, motivoNoAplicar, type MuestraEnvio, opciones, pesoFacturableG,
 } from "./precios.ts";
 
 /** Versión del cálculo guardado: 2 = compara con el precio FINAL de Pret (con promoción) y guarda el detalle del paquete. */
@@ -65,6 +65,26 @@ export async function envioDetalle(token: string, mlUserId: number, q: EnvioQ): 
     if (Number.isFinite(v) && v > 0) return { costo: v, facturable_g: Number.isFinite(f) && f > 0 ? f : null };
   }
   return null;
+}
+
+let muestrasGuardadas: { m: MuestraEnvio[]; hasta: number } | null = null;
+
+/** Envíos ya medidos por Mercado Libre en las publicaciones analizadas (peso facturable → costo), para estimar. */
+async function muestrasDeEnvio(): Promise<MuestraEnvio[]> {
+  if (muestrasGuardadas && muestrasGuardadas.hasta > Date.now()) return muestrasGuardadas.m;
+  const { data } = await supabase.from("rev_precios_analisis").select("paquete, envio_si_paga").not("envio_si_paga", "is", null).not("paquete", "is", null).limit(4000);
+  const m = ((data ?? []) as { paquete: { facturable_g?: number | null } | null; envio_si_paga: number }[])
+    .map((r) => ({ g: Number(r.paquete?.facturable_g), envio: Number(r.envio_si_paga) })).filter((x) => x.g > 0 && x.envio > 0);
+  muestrasGuardadas = { m, hasta: Date.now() + 3600_000 };
+  return m;
+}
+
+/** Envío que paga el vendedor: el que informa Mercado Libre y, si no informa nada, una ESTIMACIÓN por peso (`estimado: true`). */
+export async function envioConEstimado(token: string, mlUserId: number, q: { dims: string; precio: number; tipo: string }): Promise<{ costo: number; estimado: boolean } | null> {
+  const real = await envioVendedor(token, mlUserId, q);
+  if (real != null) return { costo: real, estimado: false };
+  const est = estimarEnvio(pesoFacturableG(q.dims), await muestrasDeEnvio());
+  return est != null ? { costo: est, estimado: true } : null;
 }
 
 // ───────────────────────── precio de Pret a Home (lista y final) ─────────────────────────

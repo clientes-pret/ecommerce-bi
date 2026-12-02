@@ -15,7 +15,7 @@ import {
   type VariacionML,
 } from "./logic.ts";
 import { convieneBajar, type Datos, dimensiones, ENVIO_GRATIS_DESDE, precioParaGanancia } from "./precios.ts";
-import { cargosML, envioVendedor, impuestosPct } from "./precios_ml.ts";
+import { cargosML, envioConEstimado, envioVendedor, impuestosPct } from "./precios_ml.ts";
 import { agregarEmpresa, combinarFotos, type ConfiguracionRev } from "./configuracion.ts";
 
 /** Stock que se ofrece: stock de Ecomm-App − colchón, nunca negativo (misma cuenta que rev-sync y que rev_ofrecido_de). */
@@ -228,24 +228,25 @@ export async function publicarProducto(rev: Revendedor, tokRev: string, tokPret:
   const imp = p.ganancia != null || p.bajar33 ? await impuestosPct() : 0;
   /** Precio de una publicación. Con «ganancia %» sale de los cargos reales de ML (categoría y medidas del paquete);
    *  con las otras reglas, el precio elegido (Premium con su recargo) y, si conviene, bajado a $32.999. */
-  async function precioDe(sku: string, tv: TipoVenta, payload: Json): Promise<{ precio?: number; error?: string; faltan_medidas?: boolean }> {
+  async function precioDe(sku: string, tv: TipoVenta, payload: Json): Promise<{ precio?: number; error?: string; faltan_medidas?: boolean; envio_estimado?: boolean }> {
     if (p.preciosTipo?.[tv]) return { precio: p.preciosTipo[tv] };
     const costo = p.costos?.get(sku), minimo = p.minimos?.get(sku);
-    const datos = async (precioRef: number): Promise<{ d: Datos; sinMedidas: boolean }> => {
+    const datos = async (precioRef: number): Promise<{ d: Datos; sinMedidas: boolean; estimado: boolean }> => {
       const dims = dimensiones(payload.attributes as Atributo[]);
-      const envio = dims ? await envioVendedor(tokRev, rev.ml_user_id, { dims, precio: precioRef, tipo: tv }) : null;
-      return { d: { costo: costo!, impuestosPct: imp, envio }, sinMedidas: !dims };
+      // Si Mercado Libre no informa el envío, se usa una estimación por peso y se avisa (`estimado`).
+      const e = dims ? await envioConEstimado(tokRev, rev.ml_user_id, { dims, precio: precioRef, tipo: tv }) : null;
+      return { d: { costo: costo!, impuestosPct: imp, envio: e?.costo ?? null }, sinMedidas: !dims, estimado: !!e?.estimado };
     };
     const cargos = cargosML(tokRev, String(payload.category_id), tv);
     if (p.ganancia != null) {
       if (!costo) return { error: "No tiene costo mayorista cargado." };
-      const { d, sinMedidas } = await datos(ENVIO_GRATIS_DESDE);
+      const { d, sinMedidas, estimado } = await datos(ENVIO_GRATIS_DESDE);
       const precio = await precioParaGanancia(p.ganancia, d, cargos);
       if (precio == null) return d.envio == null
         ? { error: sinMedidas ? MSJ_MEDIDAS : "Mercado Libre no informó cuánto sale el envío, así que no se puede calcular el precio.", faltan_medidas: sinMedidas }
         : { error: "Con esa ganancia no se puede calcular el precio: probá con un porcentaje menor." };
       if (minimo != null && precio < minimo) return { error: `Con esa ganancia quedaría a $ ${precio.toLocaleString("es-AR")}, debajo del mínimo ($ ${minimo.toLocaleString("es-AR")}).` };
-      return { precio };
+      return { precio, envio_estimado: estimado && precio >= ENVIO_GRATIS_DESDE };
     }
     const precio = precioPorTipo(p.precios.get(sku)!, tv, p.recargoCuotas, p.comision);
     if (precio == null) return { error: "Con ese recargo por cuotas el precio no se puede calcular: probá con un porcentaje menor." };
@@ -278,6 +279,7 @@ export async function publicarProducto(rev: Revendedor, tokRev: string, tokPret:
     if (faltanMedidas(errC)) return anotar({ ...base, error: MSJ_MEDIDAS, faltan_medidas: true });
     if (errC.length || !it?.id) return anotar({ ...base, error: "No se pudo crear: " + (errC.join(" · ") || `HTTP ${c.status}`) });
     const r: Resultado = { ...base, ok: true, ml_item_id: it.id, permalink: it.permalink, estado: it.status };
+    if (calculado.envio_estimado) r.aviso = "El precio se calculó con un envío ESTIMADO por peso (Mercado Libre no informó el costo): revisá el precio.";
     if (descripcion) {
       const d = await mlEnviar(tokRev, "POST", `/items/${it.id}/description`, { plain_text: descripcion });
       if (d.status >= 300) r.aviso = "Se creó sin descripción (Mercado Libre no la aceptó); podés cargarla desde tu cuenta.";

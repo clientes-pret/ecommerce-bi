@@ -109,6 +109,29 @@ export function dimensiones(attrs: { id: string; value_name?: string | null }[] 
   return n.every((x) => Number.isFinite(x) && x > 0) ? `${n[0]}x${n[1]}x${n[2]},${n[3]}` : null;
 }
 
+/** Peso que factura Mercado Libre en gramos: el mayor entre el real y el volumétrico (1 kg cada 4.000 cm³). `dims` = "AltoxAnchoxLargo,peso". */
+export function pesoFacturableG(dims: string | null): number | null {
+  if (!dims) return null;
+  const [caja, peso] = dims.split(","), [a, b, c] = caja.split("x").map(Number), real = Number(peso);
+  const g = Math.max(real, (a * b * c) / 4000 * 1000);
+  return Number.isFinite(g) && g > 0 ? Math.round(g) : null;
+}
+
+/** Un envío ya medido por Mercado Libre: peso facturable (g) y lo que cobró al vendedor. */
+export interface MuestraEnvio { g: number; envio: number }
+export const MUESTRAS_MIN = 5;
+
+/** ESTIMA lo que cuesta el envío de un paquete cuando Mercado Libre no lo informa: toma los envíos ya medidos de paquetes de
+ *  peso parecido (±20 %, hasta 15) y devuelve el valor del cuartil alto, para no quedar corto. null si hay muy pocos parecidos. */
+export function estimarEnvio(g: number | null, muestras: MuestraEnvio[]): number | null {
+  if (!g || g <= 0) return null;
+  const cerca = muestras.filter((m) => m.g > 0 && m.envio > 0 && Math.abs(m.g / g - 1) <= 0.2)
+    .sort((a, b) => Math.abs(a.g - g) - Math.abs(b.g - g)).slice(0, 15);
+  if (cerca.length < MUESTRAS_MIN) return null;
+  const v = cerca.map((m) => m.envio).sort((a, b) => a - b);
+  return Math.round(v[Math.min(v.length - 1, Math.floor(v.length * 0.75))] / 10) * 10;
+}
+
 /** Medidas del paquete declaradas (cm y gramos), o null si falta alguna. */
 export function medidasNumeros(attrs: { id: string; value_name?: string | null }[] | undefined): { alto: number; ancho: number; largo: number; peso_g: number } | null {
   const d = dimensiones(attrs);

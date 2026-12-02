@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { type BuscarCargo, convieneBajar, cuenta, type Datos, dimensiones, leerCambios, medidasNumeros, motivoNoAplicar, opciones, precioParaGanancia, sinPrecioDePret, vistaPermitida } from "./precios.ts";
+import { type BuscarCargo, convieneBajar, cuenta, type Datos, dimensiones, leerCambios, medidasNumeros, motivoNoAplicar, opciones, estimarEnvio, pesoFacturableG, precioParaGanancia, sinPrecioDePret, vistaPermitida } from "./precios.ts";
 
 // Cargos como los medidos el 1/12/2026 en manteles: Clásica 14,5 % + fijo por escalón; sin fijo desde $33.000.
 const cargos: BuscarCargo = (p) => {
@@ -97,4 +97,19 @@ Deno.test("el revendedor no recibe los precios de Pret ni la opción de igualarl
   assertEquals(r.precio, 100);
   assertEquals(f.opciones.length, 3); // no toca el original
   assertEquals(sinPrecioDePret({ opciones: null as unknown as [] }).opciones, []);
+});
+
+Deno.test("peso facturable: el mayor entre el real y el volumétrico", () => {
+  assertEquals(pesoFacturableG("66x48x28,1250"), 22176);   // 88.704 cm³ → 22,2 kg volumétricos
+  assertEquals(pesoFacturableG("10x10x10,1500"), 1500);    // pesa más de lo que ocupa
+  assertEquals(pesoFacturableG(null), null);
+});
+
+Deno.test("envío estimado: cuartil alto de paquetes de peso parecido; sin parecidos no se inventa", () => {
+  const m = [9000, 9500, 10000, 10500, 11000, 11500, 12000].map((envio, i) => ({ g: 2000 + i * 20, envio }));
+  assertEquals(estimarEnvio(2050, m), 11500);
+  assertEquals(estimarEnvio(2050, [...m, { g: 30000, envio: 90000 }]), 11500);   // los de peso muy distinto no cuentan
+  assertEquals(estimarEnvio(2050, m.slice(0, 4)), null);                          // muy pocos parecidos
+  assertEquals(estimarEnvio(9000, m), null);
+  assertEquals(estimarEnvio(null, m), null);
 });

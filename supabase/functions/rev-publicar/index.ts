@@ -18,7 +18,7 @@ import {
   coloresDe, comisionMLEstimada, cuentaPuedePublicar, datosSkus, detalleCatalogo, ErrorUsuario, type Json, leerItemPret, LimiteML, marcasPropias, procesarCola,
   publicacionesPret, publicarProducto, recargoCuotasEstimado, supabase, tokenPret, medidasGuardadas,
 } from "./nucleo.ts";
-import { analizarPendientes, aplicarCambios, cargosML, envioVendedor, impuestosPct, listaPrecios, probarPrecio } from "./precios_ml.ts";
+import { analizarPendientes, aplicarCambios, cargosML, envioConEstimado, impuestosPct, listaPrecios, probarPrecio } from "./precios_ml.ts";
 import { convieneBajar, cuenta, dimensiones, ENVIO_GRATIS_DESDE, leerCambios, precioParaGanancia, sinPrecioDePret, vistaPermitida } from "./precios.ts";
 import { marcaDe } from "./logic.ts";
 import { etiquetas, listarVentas, type Quien } from "./ventas.ts";
@@ -138,13 +138,14 @@ async function cotizar(rev: Revendedor, b: Json): Promise<Response> {
   const out: Record<string, unknown> = {};
   for (const t of tipos) {
     const cargos = cargosML(tokRev, item.category_id, t);
-    const envio = dims ? await envioVendedor(tokRev, rev.ml_user_id, { dims, precio: ENVIO_GRATIS_DESDE, tipo: t }) : null;
+    const e = dims ? await envioConEstimado(tokRev, rev.ml_user_id, { dims, precio: ENVIO_GRATIS_DESDE, tipo: t }) : null;
+    const envio = e?.costo ?? null;
     const datos = { costo, impuestosPct: imp, envio };
     const sugerido = await precioParaGanancia(ganancia, datos, cargos);
     const manual = Number((b.precios as Record<string, unknown> | undefined)?.[t]);
     const precio = manual > 0 ? Math.round(manual) : sugerido;
     out[t] = {
-      sugerido, envio_desconocido: envio == null, sin_medidas: !dims,
+      sugerido, envio_desconocido: envio == null, sin_medidas: !dims, envio_estimado: !!e?.estimado,
       cuenta: precio ? await cuenta(precio, datos, cargos) : null,
       bajar: precio ? await convieneBajar(precio, datos, cargos) : null,
     };
