@@ -19,7 +19,7 @@ import {
   publicacionesPret, publicarProducto, recargoCuotasEstimado, supabase, tokenPret, medidasGuardadas,
 } from "./nucleo.ts";
 import { analizarPendientes, aplicarCambios, cargosML, envioConEstimado, impuestosPct, listaPrecios, probarPrecio } from "./precios_ml.ts";
-import { convieneBajar, cuenta, dimensiones, ENVIO_GRATIS_DESDE, leerCambios, precioParaGanancia, sinPrecioDePret, vistaPermitida } from "./precios.ts";
+import { cotizarColores, dimensiones, ENVIO_GRATIS_DESDE, leerCambios, sinPrecioDePret, vistaPermitida } from "./precios.ts";
 import { marcaDe } from "./logic.ts";
 import { etiquetas, listarVentas, type Quien } from "./ventas.ts";
 import { guardarDescripcion, guardarFotoFinal, verConfiguracion } from "./configuracion_db.ts";
@@ -134,21 +134,18 @@ async function cotizar(rev: Revendedor, b: Json): Promise<Response> {
   const itemId = String(b.item_id ?? "") || filas.find((f) => f.tipo === "tradicional")?.ml_item_id || filas.find((f) => f.tipo === "catalogo")?.ml_item_id;
   if (!itemId || !filas.some((f) => f.ml_item_id === itemId)) return fallo("No encontré la publicación de Pret a Home de ese producto.");
   const item = await leerItemPret(await tokenPret(), itemId);
-  const dims = dimensiones(item.attributes) ?? dimensiones(await medidasGuardadas(skus[0]));
+  // Cada color con su costo y las medidas de su paquete.
+  const dimsItem = dimensiones(item.attributes);
+  const colores = await Promise.all(skus.map(async (sku) => ({ sku, costo: d.costo(sku) ?? 0, dims: dimsItem ?? dimensiones(await medidasGuardadas(sku)) })));
+  const masCaro = colores.reduce((a, c) => (c.costo > a.costo ? c : a));
+  const manualSku = b.precios_sku as Record<string, Record<string, unknown> | undefined> | undefined;
   const out: Record<string, unknown> = {};
   for (const t of tipos) {
-    const cargos = cargosML(tokRev, item.category_id, t);
-    const e = dims ? await envioConEstimado(tokRev, rev.ml_user_id, { dims, precio: ENVIO_GRATIS_DESDE, tipo: t }) : null;
-    const envio = e?.costo ?? null;
-    const datos = { costo, impuestosPct: imp, envio };
-    const sugerido = await precioParaGanancia(ganancia, datos, cargos);
-    const manual = Number((b.precios as Record<string, unknown> | undefined)?.[t]);
-    const precio = manual > 0 ? Math.round(manual) : sugerido;
-    out[t] = {
-      sugerido, envio_desconocido: envio == null, sin_medidas: !dims, envio_estimado: !!e?.estimado,
-      cuenta: precio ? await cuenta(precio, datos, cargos) : null,
-      bajar: precio ? await convieneBajar(precio, datos, cargos) : null,
-    };
+    const unico = Number((b.precios as Record<string, unknown> | undefined)?.[t]);
+    const q = await cotizarColores(colores, ganancia, imp, (s) => Number(manualSku?.[s]?.[t]) || unico || 0,
+      (dims) => envioConEstimado(tokRev, rev.ml_user_id, { dims, precio: ENVIO_GRATIS_DESDE, tipo: t }), cargosML(tokRev, item.category_id, t));
+    // Lo de arriba (el color más caro) es lo que lee una pantalla vieja todavía abierta.
+    out[t] = { ...q[masCaro.sku], colores: q };
   }
   return json({ costo, impuestos_pct: imp, tipos: out });
 }
@@ -163,7 +160,8 @@ async function publicarUno(rev: Revendedor, b: Json): Promise<Response> {
     if (!d.habilitado(s)) return fallo(`${s} no está en el catálogo para revendedores.`);
     if (d.stock(s) < 1) return fallo(`${s} no tiene stock para ofrecer ahora.`);
     const min = d.minimo(s);
-    if (min != null && Math.min(p.precio, ...Object.values(p.preciosTipo ?? {})) < min) return fallo(`El precio mínimo de ${s} es $ ${min.toLocaleString("es-AR")}: no se puede publicar más barato.`);
+    const suyos = p.preciosSku ? Object.values(p.preciosSku[s]) : [p.precio, ...Object.values(p.preciosTipo ?? {})];
+    if (min != null && Math.min(...suyos) < min) return fallo(`El precio mínimo de ${s} es $ ${min.toLocaleString("es-AR")}: no se puede publicar más barato.`);
   }
   const itemId = p.tradicional ? String(b.item_id ?? "") : null;
   const tokPret = await tokenPret();
@@ -181,7 +179,7 @@ async function publicarUno(rev: Revendedor, b: Json): Promise<Response> {
   const resultados = await publicarProducto(rev, tokRev, tokPret, {
     itemId, skus: p.skus, precios: new Map(p.skus.map((s) => [s, p.precio])), cantidades: new Map(p.skus.map((s) => [s, d.stock(s)])),
     tradicional: p.tradicional, catalogo: p.catalogo, marca: p.marca, tiposVenta: p.tiposVenta, pausada: p.pausada,
-    recargoCuotas: p.recargoCuotas, comision: await comisionMLEstimada(), preciosTipo: p.preciosTipo,
+    recargoCuotas: p.recargoCuotas, comision: await comisionMLEstimada(), preciosTipo: p.preciosTipo, preciosSku: p.preciosSku,
   });
   console.log(`rev-publicar ${rev.nickname ?? rev.id}: ${resultados.filter((r) => r.ok).length} creadas, ${resultados.filter((r) => !r.ok).length} con error`);
   return json({ resultados });

@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { type BuscarCargo, convieneBajar, cuenta, type Datos, dimensiones, leerCambios, medidasNumeros, motivoNoAplicar, opciones, estimarEnvio, pesoFacturableG, precioParaGanancia, sinPrecioDePret, vistaPermitida } from "./precios.ts";
+import { type BuscarCargo, convieneBajar, cuenta, type Datos, dimensiones, leerCambios, medidasNumeros, motivoNoAplicar, opciones, estimarEnvio, pesoFacturableG, precioParaGanancia, sinPrecioDePret, vistaPermitida, cotizarColores } from "./precios.ts";
 
 // Cargos como los medidos el 1/12/2026 en manteles: Clásica 14,5 % + fijo por escalón; sin fijo desde $33.000.
 const cargos: BuscarCargo = (p) => {
@@ -112,4 +112,24 @@ Deno.test("envío estimado: cuartil alto de paquetes de peso parecido; sin parec
   assertEquals(estimarEnvio(2050, m.slice(0, 4)), null);                          // muy pocos parecidos
   assertEquals(estimarEnvio(9000, m), null);
   assertEquals(estimarEnvio(null, m), null);
+});
+
+Deno.test("publicar: cada color se calcula con su costo; uno más caro no sube a los demás (2/12/2026)", async () => {
+  const cargos = (p: number) => Promise.resolve({ pct: 14.5, fijo: 0, total: Math.round(p * 14.5) / 100 });
+  let pedidosDeEnvio = 0;
+  const envio = () => { pedidosDeEnvio++; return Promise.resolve({ costo: 9790, estimado: false }); };
+  const dims = "40x40x10,1500";
+  const q = await cotizarColores([{ sku: "A", costo: 25445, dims }, { sku: "B", costo: 43974, dims }, { sku: "C", costo: 25445, dims }, { sku: "D", costo: 0, dims }, { sku: "E", costo: 25445, dims: null }],
+    10, 5, () => 0, envio, cargos);
+  assertEquals(q.A.sugerido, 49979);
+  assertEquals(q.C.sugerido, q.A.sugerido);
+  assert(q.B.sugerido! > 76000);
+  assertEquals(q.A.cuenta!.costo, 25445);
+  assertEquals(q.D.sugerido, null);
+  assertEquals(q.D.costo, null);
+  assert(q.E.sin_medidas);
+  assertEquals(pedidosDeEnvio, 1); // mismo paquete: se pregunta una sola vez
+  const aMano = await cotizarColores([{ sku: "A", costo: 25445, dims }, { sku: "B", costo: 43974, dims }], 10, 5, (s) => s === "B" ? 90000 : 0, envio, cargos);
+  assertEquals(aMano.A.cuenta!.precio, 49979);
+  assertEquals(aMano.B.cuenta!.precio, 90000);
 });

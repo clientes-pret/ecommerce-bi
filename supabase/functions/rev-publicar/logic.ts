@@ -221,7 +221,10 @@ export interface Pedido {
   pausada: boolean;
   recargoCuotas: number;   // % extra para Premium (cuotas sin interés), así la ganancia queda igual que en Clásica
   preciosTipo?: Partial<Record<TipoVenta, number>>; // precio ya calculado para cada tipo (con los cargos reales)
+  preciosSku?: PreciosSku;                          // precio propio de cada color y tipo (2/12/2026); manda sobre preciosTipo
 }
+
+export type PreciosSku = Record<string, Partial<Record<TipoVenta, number>>>;
 
 export const MAX_PUBLICACIONES_POR_PEDIDO = 12;
 
@@ -256,7 +259,20 @@ export function leerPedido(b: Record<string, unknown>): { ok: true; pedido: Pedi
       preciosTipo[t] = v;
     }
   }
-  return { ok: true, pedido: { skus, tradicional, catalogo, marca, precio, tiposVenta, pausada: b.pausada === true, recargoCuotas, ...(preciosTipo ? { preciosTipo } : {}) } };
+  let preciosSku: PreciosSku | undefined;
+  if (b.precios_sku != null) {
+    const x = b.precios_sku as Record<string, Record<string, unknown> | undefined>;
+    preciosSku = {};
+    for (const s of skus) {
+      preciosSku[s] = {};
+      for (const t of tiposVenta) {
+        const v = Math.round(Number(x?.[s]?.[t]));
+        if (!Number.isFinite(v) || v <= 0) return { ok: false, error: `Falta el precio de ${s} en ${TIPOS_VENTA[t]}.` };
+        preciosSku[s][t] = v;
+      }
+    }
+  }
+  return { ok: true, pedido: { skus, tradicional, catalogo, marca, precio, tiposVenta, pausada: b.pausada === true, recargoCuotas, ...(preciosTipo ? { preciosTipo } : {}), ...(preciosSku ? { preciosSku } : {}) } };
 }
 
 // ───────────────────────── Publicación masiva ─────────────────────────

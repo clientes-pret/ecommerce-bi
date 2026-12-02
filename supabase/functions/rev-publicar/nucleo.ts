@@ -181,6 +181,7 @@ export interface PedidoProducto {
   comision: number;                // % estimado que se quedan ML + impuestos (para el recargo)
   // Precios con los cargos reales (1/12/2026):
   preciosTipo?: Partial<Record<TipoVenta, number>>; // ya calculado por tipo (publicar de a uno)
+  preciosSku?: Record<string, Partial<Record<TipoVenta, number>>>; // precio propio de cada color (publicar de a uno)
   ganancia?: number;               // regla «ganancia %»: el precio se calcula acá con comisión, cargo fijo y envío reales
   bajar33?: boolean;               // otras reglas: bajar a $32.999 cuando así queda más plata
   costos?: Map<string, number>;    // mayorista por SKU (para ganancia y bajar33)
@@ -229,7 +230,8 @@ export async function publicarProducto(rev: Revendedor, tokRev: string, tokPret:
   /** Precio de una publicación. Con «ganancia %» sale de los cargos reales de ML (categoría y medidas del paquete);
    *  con las otras reglas, el precio elegido (Premium con su recargo) y, si conviene, bajado a $32.999. */
   async function precioDe(sku: string, tv: TipoVenta, payload: Json): Promise<{ precio?: number; error?: string; faltan_medidas?: boolean; envio_estimado?: boolean }> {
-    if (p.preciosTipo?.[tv]) return { precio: p.preciosTipo[tv] };
+    const propio = p.preciosSku?.[sku]?.[tv] ?? p.preciosTipo?.[tv];
+    if (propio) return { precio: propio };
     const costo = p.costos?.get(sku), minimo = p.minimos?.get(sku);
     const datos = async (precioRef: number): Promise<{ d: Datos; sinMedidas: boolean; estimado: boolean }> => {
       const dims = dimensiones(payload.attributes as Atributo[]);

@@ -225,7 +225,7 @@ async function abrirPanel(sku) {
   st.tra = !!d.item; st.cat = !d.item && d.colores.some((c) => c.catalogo);
   st.marcaPropia = false; st.marca = '';
   // Precio por ganancia neta (opción por defecto): se calcula en el servidor con la comisión, el cargo fijo y el envío reales.
-  st.ganancia = Number(d.ganancia_defecto ?? 10); st.modoPrecio = 'margen'; st.manual = {};
+  st.ganancia = Number(d.ganancia_defecto ?? 10); st.modoPrecio = 'margen'; st.manual = {};   // manual[sku][tipo]: cada color con su precio
   st.tipos = new Set(['gold_special']); st.pausada = false;
   st.cot = null; st.cotClave = ''; st.cotError = '';
   pintarPanel();
@@ -243,16 +243,20 @@ const bloqueRecargo = (id, valor, ejemplo) => `<div class="recargo"><label for="
   <p class="muted small" style="margin:4px 0 0">Lo que Mercado Libre cobra de más por las cuotas sin interés (hoy, en tus categorías, unos 13 puntos: 14 % en Clásica y 27 % en Premium). La publicación Premium sube su precio para que te quede la misma ganancia que en Clásica.${ejemplo ? ' ' + ejemplo : ''} Poné 0 para publicar Premium al mismo precio.</p></div>`;
 const elegidos = () => st.d.colores.filter((c) => st.sel.has(c.sku));
 const VENTA_CORTA = { gold_special: 'Clásica', gold_pro: 'Premium' };
-// Precio de cada tipo: el calculado por ganancia o el escrito a mano. Un tipo tildado después de pasar a «a mano», y
-// que todavía no se escribió, arranca con el calculado.
-const campoPrecio = (t) => (st.modoPrecio === 'manual' && st.manual[t] !== undefined ? st.manual[t] : st.cot?.tipos?.[t]?.sugerido || '');
-const precioTipo = (t) => Number(campoPrecio(t)) || 0;
+// Cada color tiene su precio por tipo: el calculado por ganancia con SU costo, o el escrito a mano. Un color o tipo tildado
+// después de pasar a «a mano», y que todavía no se escribió, arranca con el calculado.
+const cotDe = (sku, t) => st.cot?.tipos?.[t]?.colores?.[sku];
+const campoPrecio = (sku, t) => (st.modoPrecio === 'manual' && st.manual[sku]?.[t] !== undefined ? st.manual[sku][t] : cotDe(sku, t)?.sugerido || '');
+const precioColor = (sku, t) => Math.round(Number(campoPrecio(sku, t)) || 0);
+// El valor de «mismo precio para todos»: el común a los colores elegidos, o vacío si son distintos.
+const precioComun = (t) => { const v = [...new Set(elegidos().map((c) => String(campoPrecio(c.sku, t))))]; return v.length === 1 ? v[0] : ''; };
+const nombreColor = (sku) => porSku.get(sku)?.titulo || st.d.colores.find((c) => c.sku === sku)?.color || sku;
 // Lo que se le pregunta al servidor; cambia cuando cambian colores, tipos, ganancia o un precio escrito a mano.
 function pedidoCotizacion() {
   const cs = elegidos();
   if (!cs.length || !st.tipos.size) return null;
-  return { skus: cs.map((c) => c.sku), item_id: st.tra && st.d.item ? st.d.item.id : null, tipos_venta: [...st.tipos], ganancia: st.ganancia,
-    precios: st.modoPrecio === 'manual' ? Object.fromEntries([...st.tipos].filter((t) => Number(st.manual[t]) > 0).map((t) => [t, Number(st.manual[t])])) : undefined };
+  const aMano = st.modoPrecio === 'manual' ? Object.fromEntries(cs.map((c) => [c.sku, Object.fromEntries([...st.tipos].filter((t) => Number(st.manual[c.sku]?.[t]) > 0).map((t) => [t, Number(st.manual[c.sku][t])]))])) : undefined;
+  return { skus: cs.map((c) => c.sku), item_id: st.tra && st.d.item ? st.d.item.id : null, tipos_venta: [...st.tipos], ganancia: st.ganancia, precios_sku: aMano };
 }
 let esperaCot = null;
 function cotizar() {
@@ -277,19 +281,47 @@ function redibujar() {
   if (y != null && $('.dp-cuerpo', dp)) $('.dp-cuerpo', dp).scrollTop = y;
   if (id) volverAlCampo($('#' + id, dp), pos);
 }
-function cuentaHTML(t) {
-  const q = st.cot?.tipos?.[t], c = q?.cuenta;
-  const al = precioTipo(t);
-  if (st.cotizando) return `<div><b>${VENTA_CORTA[t]}</b><span class="muted">Calculando…</span></div>`;
-  if (!c || c.precio !== Math.round(al)) {
-    return `<div><b>${VENTA_CORTA[t]}</b><span class="muted">${!q ? 'Sin calcular' : q.sin_medidas ? 'Sin las medidas del paquete no se sabe cuánto sale el envío: probá con un precio a mano debajo de $ 33.000.' : q.envio_desconocido ? 'Mercado Libre no informó cuánto sale el envío.' : !al ? 'Poné un precio' : 'No se pudo calcular'}</span></div>`;
+// El desglose de un grupo de colores que dan la misma cuenta.
+function cuentaHTML(t, g, varios) {
+  const q = g.q, c = q?.cuenta;
+  const titulo = VENTA_CORTA[t] + (varios ? ' · ' + (g.skus.length === 1 ? esc(nombreColor(g.skus[0])) : `${g.skus.length} colores`) : '');
+  if (st.cotizando) return `<div><b>${titulo}</b><span class="muted">Calculando…</span></div>`;
+  if (!c || c.precio !== g.precio) {
+    return `<div><b>${titulo}</b><span class="muted">${motivoSin(q, g.precio)}</span></div>`;
   }
   const linea = (t2, v) => `<div class="row between small"><span>${t2}</span><span>${v}</span></div>`;
-  return `<div><div class="muted small">${VENTA_CORTA[t]}</div><b>${peso0(c.precio)}</b>
+  return `<div><div class="muted small">${titulo}</div><b>${peso0(c.precio)}</b>
     ${linea('Comisión y cargo de Mercado Libre', '− ' + peso0(c.cargo))}${c.envio ? linea(q.envio_estimado ? 'Envío a tu cargo (ESTIMADO)' : 'Envío a tu cargo', '− ' + peso0(c.envio)) : ''}${linea(`Impuestos (${num.format(st.cot.impuestos_pct)} %)`, '− ' + peso0(c.impuestos))}${linea('Tu costo mayorista', '− ' + peso0(c.costo))}
     <div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:${c.queda >= 0 ? 'var(--ok-bg, #e6f4ea)' : 'var(--bad-bg, #fde8e8)'}">${c.queda >= 0 ? 'Te queda' : 'Perdés'} <strong>${peso0(Math.abs(c.queda))}</strong> · ${Math.round(c.quedaPct)} %</div>
     ${q.envio_estimado && c.envio ? '<div class="small warn-t" style="margin-top:6px">Mercado Libre no informó el costo del envío de este producto: se calculó una <b>estimación</b> por el peso del paquete. El monto real puede variar.</div>' : ''}
-    ${q.bajar ? `<div class="small warn-t" style="margin-top:6px">Bajando a ${peso0(q.bajar.precio)} no pagás envío y te quedan <b>${peso0(q.bajar.queda)}</b> (${peso0(q.bajar.queda - c.queda)} más). <button type="button" class="btn sm" data-bajar="${t}">Usar ${peso0(q.bajar.precio)}</button></div>` : ''}</div>`;
+    ${!varios && q.bajar ? botonBajar(t, g.skus[0], q) : ''}</div>`;
+}
+const motivoSin = (q, precio) => (!q ? 'Sin calcular' : q.costo == null ? 'Falta tu costo mayorista: poné el precio a mano.' : q.sin_medidas ? 'Sin las medidas del paquete no se sabe cuánto sale el envío: probá con un precio a mano debajo de $ 33.000.' : q.envio_desconocido ? 'Mercado Libre no informó cuánto sale el envío.' : !precio ? 'Poné un precio' : 'No se pudo calcular');
+const botonBajar = (t, sku, q) => `<div class="small warn-t" style="margin-top:6px">Bajando a ${peso0(q.bajar.precio)} no pagás envío y te quedan <b>${peso0(q.bajar.queda)}</b> (${peso0(q.bajar.queda - q.cuenta.queda)} más). <button type="button" class="btn sm" data-bajar="${t}" data-bsku="${esc(sku)}">Usar ${peso0(q.bajar.precio)}</button></div>`;
+// Colores que dan exactamente la misma cuenta van juntos.
+function grupos(t, cs) {
+  const m = new Map();
+  for (const c of cs) {
+    const q = cotDe(c.sku, t), precio = precioColor(c.sku, t);
+    const k = JSON.stringify([precio, q?.cuenta, q?.costo, q?.sin_medidas, q?.envio_desconocido]);
+    if (!m.has(k)) m.set(k, { q, precio, skus: [] });
+    m.get(k).skus.push(c.sku);
+  }
+  return [...m.values()];
+}
+// Lo que queda con el precio de un color, en una línea.
+function quedaLinea(sku, t) {
+  const q = cotDe(sku, t), precio = precioColor(sku, t), c = q?.cuenta;
+  if (st.cotizando) return '<div class="small muted">Calculando…</div>';
+  if (!c || c.precio !== precio) return `<div class="small muted">${motivoSin(q, precio)}</div>`;
+  return `<div class="small ${c.queda >= 0 ? '' : 'bad-t'}">${c.queda >= 0 ? 'Te queda' : 'Perdés'} <b>${peso0(Math.abs(c.queda))}</b> · ${Math.round(c.quedaPct)} %${q.envio_estimado && c.envio ? ' <span class="warn-t">(envío estimado)</span>' : ''}</div>${q.bajar ? botonBajar(t, sku, q) : ''}`;
+}
+const campoColor = (sku, i, t) => `<div style="width:190px"><label for="dpP_${t}_${i}" style="margin-top:0">${VENTA_CORTA[t]}</label><input id="dpP_${t}_${i}" data-precio="${t}" data-psku="${esc(sku)}" type="number" inputmode="decimal" min="1" step="1" value="${esc(campoPrecio(sku, t))}" style="width:100%">${quedaLinea(sku, t)}</div>`;
+function preciosPorColor(cs, tipos) {
+  return `<div class="row wrapRow" style="gap:12px;align-items:flex-end;margin-top:12px">${tipos.map((t) => `<div style="width:190px"><label for="dpPT_${t}" style="margin-top:0">Mismo precio ${VENTA_CORTA[t]} para todos</label><input id="dpPT_${t}" data-ptodos="${t}" type="number" inputmode="decimal" min="1" step="1" value="${esc(precioComun(t))}" placeholder="${precioComun(t) === '' ? 'cada uno el suyo' : ''}" style="width:100%"></div>`).join('')}</div>
+    <div style="margin-top:10px">${cs.map((c) => `<div class="row wrapRow" data-fila="${esc(c.sku)}" style="gap:12px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line, #e5e3de)">
+      <div style="flex:1;min-width:200px"><b class="small">${esc(nombreColor(c.sku))}</b><div class="muted small">${esc(c.sku)} · tu costo ${c.costo_mayorista != null ? peso0(c.costo_mayorista) : 'a definir'}${Number(c.precio_minimo) ? ` · mínimo ${peso0(c.precio_minimo)}` : ''}</div></div>
+      ${tipos.map((t) => campoColor(c.sku, st.d.colores.indexOf(c), t)).join('')}</div>`).join('')}</div>`;
 }
 function cuantas() {
   const cs = elegidos(), t = st.tipos.size;
@@ -300,21 +332,24 @@ function pintarPanel() {
   const d = st.d, it = d.item, hayCat = d.colores.some((c) => c.catalogo);
   if (st.resultados) return pintarResultados();
   const cs = elegidos();
-  const costo = Math.max(0, ...cs.map((c) => Number(c.costo_mayorista ?? 0)));
+  const conCosto = cs.some((c) => Number(c.costo_mayorista) > 0), varios = cs.length > 1;
   const minimo = Math.max(0, ...cs.map((c) => Number(c.precio_minimo ?? 0)));
-  const costos = cs.map((c) => Number(c.costo_mayorista ?? 0)).filter((x) => x > 0);
   cotizar();
-  const n = cuantas(), tipos = [...st.tipos], precios = tipos.map(precioTipo);
+  const n = cuantas(), tipos = [...st.tipos];
+  const celdas = cs.flatMap((c) => tipos.map((t) => ({ c, t, precio: precioColor(c.sku, t) })));
   const sinCatSel = st.cat ? cs.filter((c) => !c.catalogo) : [];
   const problemas = [];
   if (!st.tra && !st.cat) problemas.push('Elegí tradicional, catálogo o las dos.');
   if (!cs.length) problemas.push('Elegí al menos un color.');
   if (!st.tipos.size) problemas.push('Elegí Clásica, Premium o las dos.');
-  if (st.modoPrecio === 'margen' && !costo && cs.length) problemas.push('Falta tu costo mayorista: poné el precio a mano.');
+  const sinCosto = cs.find((c) => !(Number(c.costo_mayorista) > 0));
+  if (st.modoPrecio === 'margen' && sinCosto) problemas.push(`Falta tu costo mayorista de ${nombreColor(sinCosto.sku)}: poné su precio a mano o destildalo.`);
   if (st.cotError) problemas.push(st.cotError);
   if (st.modoPrecio === 'margen' && st.cotizando) problemas.push('Calculando el precio…');
-  if (st.tipos.size && precios.some((p) => !(p > 0))) problemas.push(st.modoPrecio === 'margen' ? 'No se pudo calcular el precio: poné uno a mano.' : 'Poné tu precio de venta.');
-  if (minimo && precios.some((p) => p > 0 && p < minimo)) problemas.push(`El precio mínimo es ${peso0(minimo)}.`);
+  const sinPrecio = celdas.find((x) => !(x.precio > 0));
+  if (sinPrecio) problemas.push(`Falta el precio ${VENTA_CORTA[sinPrecio.t]}${varios ? ` de ${nombreColor(sinPrecio.c.sku)}` : ''}${st.modoPrecio === 'margen' ? ': no se pudo calcular, ponelo a mano.' : '.'}`);
+  const barato = celdas.find((x) => x.precio > 0 && x.precio < Number(x.c.precio_minimo ?? 0));
+  if (barato) problemas.push(`El precio mínimo${varios ? ` de ${nombreColor(barato.c.sku)}` : ''} es ${peso0(barato.c.precio_minimo)}.`);
   if (st.tra && st.marcaPropia && st.marca.trim().length < 2) problemas.push('Escribí el nombre de tu marca.');
   if (n > MAX_PUB) problemas.push(`Son ${n} publicaciones; el máximo por vez es ${MAX_PUB}.`);
   if (cs.length && n === 0) problemas.push('Ninguno de los colores elegidos tiene catálogo: tildá también tradicional.');
@@ -352,12 +387,13 @@ function pintarPanel() {
 
       <div class="paso"><h3>${it && st.tra ? '5' : '4'} · Precio de venta</h3>
         <div class="row wrapRow" style="gap:12px;align-items:flex-end">
-          <div><label for="dpGan" style="margin-top:0">Ganancia neta que querés</label><div class="row" style="gap:6px;align-items:center"><input id="dpGan" type="number" inputmode="decimal" min="0" max="50" step="1" value="${esc(st.ganancia)}" style="width:90px" ${costo ? '' : 'disabled'}> <span>%</span></div><div class="row" style="gap:4px;margin-top:6px">${[10, 20, 30].map((g) => `<button type="button" class="btn sm ${st.modoPrecio === 'margen' && Number(st.ganancia) === g ? 'primary' : ''}" data-gan="${g}" ${costo ? '' : 'disabled'}>${g} %</button>`).join('')}</div></div>
-          ${tipos.map((t) => `<div><label for="dpP_${t}" style="margin-top:0">Precio ${VENTA_CORTA[t]}</label><input id="dpP_${t}" data-precio="${t}" type="number" inputmode="decimal" min="1" step="1" value="${esc(campoPrecio(t))}" style="max-width:170px"></div>`).join('')}
+          <div><label for="dpGan" style="margin-top:0">Ganancia neta que querés</label><div class="row" style="gap:6px;align-items:center"><input id="dpGan" type="number" inputmode="decimal" min="0" max="50" step="1" value="${esc(st.ganancia)}" style="width:90px" ${conCosto ? '' : 'disabled'}> <span>%</span></div><div class="row" style="gap:4px;margin-top:6px">${[10, 20, 30].map((g) => `<button type="button" class="btn sm ${st.modoPrecio === 'margen' && Number(st.ganancia) === g ? 'primary' : ''}" data-gan="${g}" ${conCosto ? '' : 'disabled'}>${g} %</button>`).join('')}</div></div>
+          ${cs.length === 1 ? tipos.map((t) => `<div><label for="dpP_${t}" style="margin-top:0">Precio ${VENTA_CORTA[t]}</label><input id="dpP_${t}" data-precio="${t}" data-psku="${esc(cs[0].sku)}" type="number" inputmode="decimal" min="1" step="1" value="${esc(campoPrecio(cs[0].sku, t))}" style="max-width:170px"></div>`).join('') : ''}
         </div>
-        <p class="muted small" style="margin:6px 0 0">${st.modoPrecio === 'margen' ? 'El precio sale de la comisión, el cargo fijo y el envío que cobra Mercado Libre, los impuestos y tu costo mayorista. Si se puede ganar eso por debajo de $ 33.000, no se paga envío.' : 'Precio a mano: abajo ves cuánto te queda. Para volver a calcularlo por ganancia, elegí un porcentaje.'}${cs.length > 1 ? ' Se toma el costo más alto de los colores elegidos.' : ''}</p>
-        <div class="cuentas" style="grid-template-columns:repeat(auto-fit,minmax(250px,1fr))">${tipos.map(cuentaHTML).join('')}
-          <div>Precio mínimo<b>${minimo ? peso0(minimo) : 'sin mínimo'}</b></div>
+        <p class="muted small" style="margin:6px 0 0">${st.modoPrecio === 'margen' ? `${varios ? 'Cada color sale a su propio precio, calculado' : 'El precio sale'} de la comisión, el cargo fijo y el envío que cobra Mercado Libre, los impuestos y ${varios ? 'su' : 'tu'} costo mayorista. Si se puede ganar eso por debajo de $ 33.000, no se paga envío.` : 'Precio a mano: ves cuánto te queda. Para volver a calcularlo por ganancia, elegí un porcentaje.'}</p>
+        ${varios ? preciosPorColor(cs, tipos) : ''}
+        <div class="cuentas" style="grid-template-columns:repeat(auto-fit,minmax(250px,1fr))">${tipos.map((t) => { const g = grupos(t, cs); return g.length > 3 ? '' : g.map((x) => cuentaHTML(t, x, varios)).join(''); }).join('')}
+          ${varios ? '' : `<div>Precio mínimo<b>${minimo ? peso0(minimo) : 'sin mínimo'}</b></div>`}
           ${cs[0]?.precio_pret ? `<div>Pret a Home lo vende a<b>${peso0(cs[0].precio_pret)}</b></div>` : ''}
         </div></div>
 
@@ -400,7 +436,7 @@ dp.addEventListener('click', (e) => {
   const bg = e.target.closest('[data-gan]');
   if (bg) { st.ganancia = Number(bg.dataset.gan); st.modoPrecio = 'margen'; redibujar(); return; }
   const bj = e.target.closest('[data-bajar]');
-  if (bj) { aMano(); st.manual[bj.dataset.bajar] = st.cot.tipos[bj.dataset.bajar].bajar.precio; redibujar(); return; }
+  if (bj) { const t = bj.dataset.bajar, sku = bj.dataset.bsku, precio = cotDe(sku, t).bajar.precio; aMano(); ponerPrecio(sku, t, precio); redibujar(); return; }
   const t = e.target.closest('[data-todos]');
   if (t) { e.preventDefault(); st.sel = new Set(t.dataset.todos === '1' ? st.d.colores.filter(puedeColor).map((c) => c.sku) : []); pintarPanel(); }
 });
@@ -429,12 +465,14 @@ function volverAlCampo(el, pos) {
 // Al pasar a precio a mano se parte de lo que estaba calculado.
 function aMano() {
   if (st.modoPrecio === 'manual') return;
-  st.manual = Object.fromEntries([...st.tipos].filter((t) => precioTipo(t)).map((t) => [t, precioTipo(t)]));
+  st.manual = Object.fromEntries(elegidos().map((c) => [c.sku, Object.fromEntries([...st.tipos].filter((t) => precioColor(c.sku, t)).map((t) => [t, precioColor(c.sku, t)]))]));
   st.modoPrecio = 'manual';
 }
+const ponerPrecio = (sku, t, v) => { (st.manual[sku] ??= {})[t] = v; };
 // Precio, ganancia y marca: se redibuja el panel y se vuelve al campo.
 dp.addEventListener('input', (e) => {
-  if (e.target.dataset.precio) { aMano(); st.manual[e.target.dataset.precio] = e.target.value; }
+  if (e.target.dataset.precio) { aMano(); ponerPrecio(e.target.dataset.psku, e.target.dataset.precio, e.target.value); }
+  else if (e.target.dataset.ptodos) { aMano(); for (const c of elegidos()) ponerPrecio(c.sku, e.target.dataset.ptodos, e.target.value); }
   else if (e.target.id === 'dpGan') { st.ganancia = Number(e.target.value) || 0; st.modoPrecio = 'margen'; }
   else if (e.target.id === 'dpMarca') st.marca = e.target.value;
   else return;
@@ -456,7 +494,7 @@ dp.addEventListener('submit', async (e) => {
     const tra = fallidos.some((x) => x.tipo === 'tradicional'), cat = fallidos.some((x) => x.tipo === 'catalogo');
     const r = await apiPublicar('publicar', {
       item_id: tra ? st.d.item?.id ?? null : null, skus: [sku], tradicional: tra, catalogo: cat,
-      marca: tra && st.marcaPropia ? st.marca.trim() : null, ...preciosDe([...new Set(fallidos.map((x) => x.tipo_venta))]),
+      marca: tra && st.marcaPropia ? st.marca.trim() : null, ...preciosDe([...new Set(fallidos.map((x) => x.tipo_venta))], [sku]),
       pausada: st.pausada,
     });
     st.resultados = [...st.resultados.filter((x) => !(x.sku === sku && x.faltan_medidas)), ...(r.resultados || [])];
@@ -464,15 +502,20 @@ dp.addEventListener('submit', async (e) => {
   } catch (ex) { err.textContent = ex.message; b.disabled = false; b.textContent = 'Guardar medidas y publicar'; }
 });
 
-const preciosDe = (tipos) => ({ tipos_venta: tipos, precios: Object.fromEntries(tipos.map((t) => [t, st.enviados[t]])), precio: st.enviados[tipos[0]] });
+// Lo que se manda a publicar: el precio de cada color. `precios` y `precio` llevan el más alto, nunca uno por debajo.
+function preciosDe(tipos, skus) {
+  const max = Object.fromEntries(tipos.map((t) => [t, Math.max(...skus.map((s) => st.enviados[s][t]))]));
+  return { tipos_venta: tipos, precios_sku: Object.fromEntries(skus.map((s) => [s, Object.fromEntries(tipos.map((t) => [t, st.enviados[s][t]]))])), precios: max, precio: max[tipos[0]] };
+}
 async function publicarYa() {
   if (st.enviando) return;
-  st.enviados = Object.fromEntries([...st.tipos].map((t) => [t, Math.round(precioTipo(t))]));
+  const skus = [...st.sel];
+  st.enviados = Object.fromEntries(skus.map((s) => [s, Object.fromEntries([...st.tipos].map((t) => [t, precioColor(s, t)]))]));
   st.enviando = true; pintarPanel();
   try {
     const r = await apiPublicar('publicar', {
-      item_id: st.d.item?.id ?? null, skus: [...st.sel], tradicional: st.tra && !!st.d.item, catalogo: st.cat,
-      marca: st.tra && st.marcaPropia ? st.marca.trim() : null, ...preciosDe([...st.tipos]), pausada: st.pausada,
+      item_id: st.d.item?.id ?? null, skus, tradicional: st.tra && !!st.d.item, catalogo: st.cat,
+      marca: st.tra && st.marcaPropia ? st.marca.trim() : null, ...preciosDe([...st.tipos], skus), pausada: st.pausada,
     });
     st.resultados = r.resultados || [];
   } catch (e) {

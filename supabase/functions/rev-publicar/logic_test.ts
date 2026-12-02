@@ -1,3 +1,4 @@
+import { TIPOS_VENTA } from "./logic.ts";
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { usuariosPorRevendedor, leerRecargo, medidasPaquete, precioConCuotas, precioPorTipo } from "./logic.ts";
 import {
@@ -330,4 +331,15 @@ Deno.test("pedido con precio por tipo (calculado con los cargos reales) y bajar 
   assert(sin.ok && !("preciosTipo" in sin.pedido));
   const m = leerOpcionesMasivas({ tradicional: true, tipos_venta: ["gold_special"], regla: { tipo: "pret" }, bajar_33: true });
   assert(m.ok && m.op.bajar33 === true);
+});
+
+Deno.test("pedido de publicación con precio por color (2/12/2026)", () => {
+  const base = { skus: ["A", "B"], tradicional: true, tipos_venta: ["gold_special"], precio: 76261 };
+  const ok = leerPedido({ ...base, precios_sku: { A: { gold_special: 49979 }, B: { gold_special: 76261.4 }, X: { gold_special: 1 } } });
+  assert(ok.ok);
+  assertEquals(ok.pedido.preciosSku, { A: { gold_special: 49979 }, B: { gold_special: 76261 } });
+  const mal = leerPedido({ ...base, precios_sku: { A: { gold_special: 49979 } } });
+  assertEquals(mal, { ok: false, error: "Falta el precio de B en " + TIPOS_VENTA.gold_special + "." });
+  const sin = leerPedido(base);
+  assert(sin.ok && sin.pedido.preciosSku === undefined);
 });

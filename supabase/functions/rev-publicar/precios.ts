@@ -81,6 +81,44 @@ export async function convieneBajar(precio: number, d: Datos, cargos: BuscarCarg
   return hoy && abajo && abajo.queda > hoy.queda ? abajo : null;
 }
 
+// ── «Publicar en mi cuenta»: cada color con SU costo y SU precio (2/12/2026) ──
+// Antes se tomaba el costo más alto de los colores elegidos y se ponía un solo precio: un color con el costo mal cargado
+// (o de un diseño más caro) subía el precio de todos.
+export interface Color { sku: string; costo: number; dims: string | null }
+export type BuscarEnvio = (dims: string) => Promise<{ costo: number; estimado: boolean } | null>;
+export interface CotizacionColor {
+  costo: number | null; sugerido: number | null; envio_desconocido: boolean; sin_medidas: boolean; envio_estimado: boolean;
+  cuenta: Cuenta | null; bajar: Cuenta | null;
+}
+
+/** Para cada color: el precio que deja `ganancia` % con su costo y, para el precio elegido (el escrito a mano o ese), la cuenta. */
+export async function cotizarColores(colores: Color[], ganancia: number, impuestosPct: number, manual: (sku: string) => number,
+  envioDe: BuscarEnvio, cargos: BuscarCargo): Promise<Record<string, CotizacionColor>> {
+  const envios = new Map<string, Awaited<ReturnType<BuscarEnvio>>>();
+  const hechas = new Map<string, CotizacionColor>(); // los colores con mismo costo, paquete y precio dan lo mismo
+  const out: Record<string, CotizacionColor> = {};
+  for (const col of colores) {
+    const aMano = manual(col.sku) > 0 ? Math.round(manual(col.sku)) : 0;
+    const clave = `${col.costo}|${col.dims}|${aMano}`;
+    let q = hechas.get(clave);
+    if (!q) {
+      if (col.dims && !envios.has(col.dims)) envios.set(col.dims, await envioDe(col.dims));
+      const e = col.dims ? envios.get(col.dims) ?? null : null;
+      const datos = { costo: col.costo, impuestosPct, envio: e?.costo ?? null };
+      const sugerido = await precioParaGanancia(ganancia, datos, cargos);
+      const precio = aMano || sugerido;
+      q = {
+        costo: col.costo > 0 ? col.costo : null, sugerido, envio_desconocido: datos.envio == null, sin_medidas: !col.dims,
+        envio_estimado: !!e?.estimado, cuenta: precio ? await cuenta(precio, datos, cargos) : null,
+        bajar: precio && col.costo > 0 ? await convieneBajar(precio, datos, cargos) : null,
+      };
+      hechas.set(clave, q);
+    }
+    out[col.sku] = q;
+  }
+  return out;
+}
+
 export type Clave = "ganancia" | "bajo33" | "pret";
 export interface Opcion extends Cuenta { clave: Clave }
 
