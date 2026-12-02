@@ -61,3 +61,7 @@ verify_jwt = false
 # Publicación de kits desde la plataforma Kits Mercado Libre: la función valida ella la sesión y el rol (ver index.ts).
 [functions.kits-api]
 verify_jwt = false
+
+# Plataforma Usuarios y accesos (dar y quitar ingresos): la función valida ella la sesión y el rol (ver index.ts).
+[functions.usuarios-api]
+verify_jwt = false

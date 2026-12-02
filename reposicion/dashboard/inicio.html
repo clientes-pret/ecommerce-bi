@@ -44,6 +44,8 @@ const AREAS = [
     atajos: [['Propuestas', 'kits/index.html'], ['Publicados', 'kits/index.html?vista=publicada'], ['Descartados', 'kits/index.html?vista=descartada']] },
   { nombre: 'Revendedores', texto: 'Sus ventas, publicaciones vinculadas y cuentas.', roles: EQUIPO, ir: 'revendedores/dashboard.html',
     atajos: [['Publicaciones vinculadas', 'revendedores/vinculadas.html'], ['Ventas', 'revendedores/ventas.html'], ['Administración', 'revendedores/admin.html']] },
+  { nombre: 'Usuarios y accesos', texto: 'Quién puede entrar a la plataforma y a qué: autorizar y quitar emails.', roles: EQUIPO, ir: 'usuarios/index.html',
+    atajos: [['Usuarios', 'usuarios/index.html']] },
 ];
 
 const alIngreso = () => location.replace('proveedores/index.html?volver=inicio.html');
