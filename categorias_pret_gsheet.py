@@ -5,6 +5,7 @@ Período: 8 de mayo 2026 → hoy
 Genera un Google Sheet con análisis de exposición por categoría
 """
 
+from credenciales import tn_token
 import requests
 import time
 import json
@@ -14,7 +15,7 @@ from collections import defaultdict
 
 # ── Credenciales Tienda Nube ─────────────────────────────────────────────────
 STORE_ID    = "2625285"
-TOKEN       = "7bf4cde46764d96772079d8cb1d10cd644aa35a0"
+TOKEN       = tn_token("pret")
 BASE_URL    = f"https://api.tiendanube.com/v1/{STORE_ID}"
 HEADERS_TN  = {
     "Authentication": f"bearer {TOKEN}",

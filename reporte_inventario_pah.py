@@ -12,6 +12,7 @@ Uso:
 Genera: reporte_inventario_pah.csv (listo para importar a Google Sheets)
 """
 
+from credenciales import tn_token
 import requests
 import time
 import csv
@@ -19,7 +20,7 @@ from datetime import datetime
 
 # ── Credenciales ──────────────────────────────────────────────────────────────
 STORE_ID     = "2625285"
-ACCESS_TOKEN = "7bf4cde46764d96772079d8cb1d10cd644aa35a0"
+ACCESS_TOKEN = tn_token("pret")
 HEADERS = {
     "Authentication": f"bearer {ACCESS_TOKEN}",
     "User-Agent": "PretAHome Analytics (info@pretahome.com.ar)",

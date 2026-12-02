@@ -4,6 +4,7 @@ Ejecutar localmente: python3 ml_price_analysis_FINAL.py
 Genera: ml_reporte_pricing.html  (dashboard interactivo)
 """
 
+from credenciales import ml_secret
 import requests, time, json, sys
 from datetime import datetime, timedelta
 from collections import defaultdict
@@ -12,7 +13,7 @@ from collections import defaultdict
 USER_ID       = "1255615205"
 ACCESS_TOKEN  = "APP_USR-1637574709714032-050818-ad208ec2dcc16a2434827bb0d54b524d-1255615205"
 CLIENT_ID     = "1637574709714032"
-CLIENT_SECRET = "7YEH6ppegi1GbKGu6DhYJptNDeWBjq1s"
+CLIENT_SECRET = ml_secret("pret")
 REFRESH_TOKEN = "TG-69fe5ce3cbeed400017ab4fa-1255615205"
 DAYS_BACK     = 90
 OUTPUT_HTML   = "ml_reporte_pricing.html"

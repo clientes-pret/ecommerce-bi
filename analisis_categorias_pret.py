@@ -8,6 +8,7 @@ Uso:
     python3 analisis_categorias_pret.py
 """
 
+from credenciales import tn_token
 import requests
 import time
 import openpyxl
@@ -17,7 +18,7 @@ from datetime import datetime
 from collections import defaultdict
 
 STORE_ID = "2625285"
-TOKEN    = "7bf4cde46764d96772079d8cb1d10cd644aa35a0"
+TOKEN    = tn_token("pret")
 
 def api_headers():
     return {

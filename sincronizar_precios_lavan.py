@@ -8,6 +8,7 @@ Uso:
     python3 sincronizar_precios_lavan.py --reset     # Borra checkpoint y empieza de cero
 """
 
+from credenciales import tn_token
 import requests, time, sys, json, os
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
@@ -19,8 +20,8 @@ DO_RESET  = "--reset" in sys.argv
 CHECKPOINT_FILE = "sync_checkpoint.json"
 
 STORES = {
-    "pret":  {"store_id": "2625285", "token": "7bf4cde46764d96772079d8cb1d10cd644aa35a0", "name": "Pret a Home"},
-    "lavan": {"store_id": "6709240", "token": "e01b9ebab49d1e00973700eb3e6a1985b016e4e7", "name": "Casa Lavan"},
+    "pret":  {"store_id": "2625285", "token": tn_token("pret"), "name": "Pret a Home"},
+    "lavan": {"store_id": "6709240", "token": tn_token("lavan"), "name": "Casa Lavan"},
 }
 
 

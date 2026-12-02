@@ -8,21 +8,22 @@ Uso:
     python3 ventas_edredon_nara.py
 """
 
+from credenciales import ml_secret, tn_token
 import requests, time, sys
 from datetime import datetime, timedelta
 from collections import defaultdict
 
 # ─── CREDENCIALES ────────────────────────────────────────────────────────────
 STORES_TN = {
-    "Pret a Home (TN)": {"store_id": "2625285",  "token": "7bf4cde46764d96772079d8cb1d10cd644aa35a0"},
-    "Casa Lavan (TN)":  {"store_id": "6709240",   "token": "e01b9ebab49d1e00973700eb3e6a1985b016e4e7"},
+    "Pret a Home (TN)": {"store_id": "2625285",  "token": tn_token("pret")},
+    "Casa Lavan (TN)":  {"store_id": "6709240",   "token": tn_token("lavan")},
 }
 
 STORES_ML = {
     "Pret a Home (ML)": {
         "user_id":      "1255615205",
         "client_id":    "1637574709714032",
-        "client_secret":"7YEH6ppegi1GbKGu6DhYJptNDeWBjq1s",
+        "client_secret":ml_secret("pret"),
         "refresh_token":"TG-69fb975967a2e700015b5b7e-1255615205",
         # Si el access_token está vigente podés pegarlo acá para evitar el refresh:
         "access_token": "",
@@ -30,7 +31,7 @@ STORES_ML = {
     "Casa Lavan (ML)": {
         "user_id":      "189036603",
         "client_id":    "1637574709714032",
-        "client_secret":"7YEH6ppegi1GbKGu6DhYJptNDeWBjq1s",
+        "client_secret":ml_secret("pret"),
         "refresh_token":"TG-69fb97a421cc7f0001145244-189036603",
         "access_token": "",
     },

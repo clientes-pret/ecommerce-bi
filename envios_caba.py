@@ -8,6 +8,7 @@ Uso:
     python envios_caba.py --months 12  # últimos 12 meses
 """
 
+from credenciales import ml_secret, tn_token
 import requests, time, argparse
 from datetime import datetime, timedelta
 from openpyxl import Workbook
@@ -19,12 +20,12 @@ CHANNELS = {
     "tn_pret": {
         "type": "tiendanube", "label": "TN Pret a Home",
         "store_id": "2625285",
-        "access_token": "7bf4cde46764d96772079d8cb1d10cd644aa35a0",
+        "access_token": tn_token("pret"),
     },
     "tn_lavan": {
         "type": "tiendanube", "label": "TN Casa Lavan",
         "store_id": "6709240",
-        "access_token": "e01b9ebab49d1e00973700eb3e6a1985b016e4e7",
+        "access_token": tn_token("lavan"),
     },
     "ml_pret": {
         "type": "mercadolibre", "label": "ML Pret a Home (sin FULL)",
@@ -32,7 +33,7 @@ CHANNELS = {
         "access_token": "APP_USR-1637574709714032-050818-ad208ec2dcc16a2434827bb0d54b524d-1255615205",
         "refresh_token": "TG-69fe5ce3cbeed400017ab4fa-1255615205",
         "client_id": "1637574709714032",
-        "client_secret": "7YEH6ppegi1GbKGu6DhYJptNDeWBjq1s",
+        "client_secret": ml_secret("pret"),
     },
     "ml_lavan": {
         "type": "mercadolibre", "label": "ML Casa Lavan (sin FULL)",
@@ -40,7 +41,7 @@ CHANNELS = {
         "access_token": "APP_USR-1637574709714032-050818-c0d48ee817375be9e9c85873ed8d7cca-189036603",
         "refresh_token": "TG-69fe666782a6e000017b40b0-189036603",
         "client_id": "1637574709714032",
-        "client_secret": "7YEH6ppegi1GbKGu6DhYJptNDeWBjq1s",
+        "client_secret": ml_secret("pret"),
     },
 }
 

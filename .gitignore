@@ -14,3 +14,4 @@ data/
 *.log
 .claude/
 supabase/.temp/
+config.json.bak*

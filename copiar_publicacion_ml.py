@@ -5,11 +5,12 @@ Uso: python3 copiar_publicacion_ml.py [--publicar]
   Sin --publicar: solo muestra la info, no publica nada
   Con --publicar: crea la publicación en Casa Lavan
 """
+from credenciales import ml_secret
 import requests, json, sys, time
 
 # ── Credenciales ─────────────────────────────────────────────────────────────
 CLIENT_ID     = "1637574709714032"
-CLIENT_SECRET = "7YEH6ppegi1GbKGu6DhYJptNDeWBjq1s"
+CLIENT_SECRET = ml_secret("pret")
 
 PRET = {
     "user_id":       "1255615205",

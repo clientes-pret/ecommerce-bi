@@ -6,13 +6,14 @@ Genera un CSV listo para importar en Google Sheets con:
   Costo, Qty vendida ayer, Última compra anterior a ayer
 """
 
+from credenciales import tn_token
 import requests, json, time, csv, sys
 from datetime import datetime, timedelta, timezone
 from collections import defaultdict
 
 # ── Credenciales ──────────────────────────────────────────────────────────────
 STORE_ID    = "2625285"
-TOKEN       = "7bf4cde46764d96772079d8cb1d10cd644aa35a0"
+TOKEN       = tn_token("pret")
 HEADERS     = {
     "Authentication": f"bearer {TOKEN}",
     "User-Agent":     "PretAHome Analytics (admin@pretahome.com.ar)",

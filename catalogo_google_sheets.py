@@ -16,12 +16,13 @@ Credenciales Google:
     4. Guardar como credentials.json en la misma carpeta que este script
 """
 
+from credenciales import tn_token
 import json, os, sys, time, requests
 from datetime import datetime, timezone, timedelta
 
 # ── Credenciales TN ───────────────────────────────────────────────────────────
 STORE_ID = "2625285"
-TOKEN    = "7bf4cde46764d96772079d8cb1d10cd644aa35a0"
+TOKEN    = tn_token("pret")
 TN_HEADERS = {
     "Authentication": f"bearer {TOKEN}",
     "User-Agent":     "PretAHome Analytics (admin@pretahome.com.ar)",

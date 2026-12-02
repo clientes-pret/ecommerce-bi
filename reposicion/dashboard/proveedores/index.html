@@ -34,6 +34,9 @@
 </div>
 <script type="module">
 import { sb, $, qs, rutaPara, rutaVolver, SUPABASE_ANON_KEY, LINK_RECUPERO } from './app.js';
+import { ingresoGoogle } from './google.js';
+
+const volverGoogle = ingresoGoogle({ form: $('#f'), err: $('#err'), volver: qs('volver') });
 
 if (SUPABASE_ANON_KEY.startsWith('PEGAR')) $('#err').textContent = 'Falta configurar la anon key en config.js';
 
@@ -41,7 +44,7 @@ async function entrar(uid) {
   const { data: p } = await sb.from('cc_perfiles').select('rol').eq('id', uid).maybeSingle();
   if (!p) { await sb.auth.signOut(); $('#err').textContent = 'Tu usuario todavía no tiene un rol asignado. Avisale a Matías.'; $('#ok').disabled = false; return; }
   // Si vino de una pantalla, vuelve ahí; cada pantalla revisa por su cuenta si el usuario puede verla.
-  location.replace(rutaVolver(qs('volver')) || rutaPara(p.rol));
+  location.replace(rutaVolver(qs('volver') || volverGoogle) || rutaPara(p.rol));
 }
 
 // Vino del link del mail para cambiar la contraseña: en vez de entrar directo, pedir la nueva.
@@ -62,7 +65,7 @@ function pedirNueva(session) {
 }
 
 const { data } = await sb.auth.getSession();
-if (LINK_RECUPERO.get('error')) {
+if (LINK_RECUPERO.get('error') && !$('#err').textContent) {
   $('#err').textContent = LINK_RECUPERO.get('error_code') === 'otp_expired'
     ? 'El link para cambiar la contraseña venció o ya se usó. Pedí uno nuevo con "¿Olvidaste tu contraseña?".'
     : 'El link no funcionó. Pedí uno nuevo con "¿Olvidaste tu contraseña?".';

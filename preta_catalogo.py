@@ -13,6 +13,7 @@ Uso:
     python preta_catalogo.py
 """
 
+from credenciales import tn_token
 import requests
 import time
 import json
@@ -28,7 +29,7 @@ import sys
 
 # ── CREDENCIALES ──────────────────────────────────────────────────
 STORE_ID    = "2625285"
-ACCESS_TOKEN = "7bf4cde46764d96772079d8cb1d10cd644aa35a0"
+ACCESS_TOKEN = tn_token("pret")
 BASE_URL    = f"https://api.tiendanube.com/v1/{STORE_ID}"
 HEADERS     = {
     "Authentication": f"bearer {ACCESS_TOKEN}",

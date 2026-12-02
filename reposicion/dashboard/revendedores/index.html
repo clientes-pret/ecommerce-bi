@@ -33,6 +33,9 @@
 </div>
 <script type="module">
 import { sb, $, LINK_RECUPERO, qs, emailDeUsuario, esUsuarioSinEmail } from './app.js';
+import { ingresoGoogle } from '../proveedores/google.js';
+
+ingresoGoogle({ form: $('#f'), err: $('#err') });
 
 if (qs('sinacceso')) $('#err').textContent = 'Tu usuario todavía no está habilitado como revendedor. Avisale a Pret a Home.';
 if (qs('vencida')) $('#err').textContent = 'Tu sesión se cerró. Volvé a entrar con tu usuario y contraseña.';
@@ -65,7 +68,7 @@ function pedirNueva(session) {
 }
 
 const { data } = await sb.auth.getSession();
-if (LINK_RECUPERO.get('error')) {
+if (LINK_RECUPERO.get('error') && !$('#err').textContent) {
   $('#err').textContent = LINK_RECUPERO.get('error_code') === 'otp_expired'
     ? 'El link para cambiar la contraseña venció o ya se usó. Pedí uno nuevo con "¿Olvidaste tu contraseña?".'
     : 'El link no funcionó. Pedí uno nuevo con "¿Olvidaste tu contraseña?".';

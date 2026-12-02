@@ -9,6 +9,7 @@ Uso:
     python top20_pret_a_home.py --store-id TU_STORE_ID --token TU_ACCESS_TOKEN --output reporte.csv
 """
 
+from credenciales import tn_token
 import argparse
 import csv
 import json
@@ -218,7 +219,7 @@ def save_json(rows: list, path: str):
 # ──────────────────────────────────────────────
 
 PRET_STORE_ID = "2625285"
-PRET_TOKEN    = "7bf4cde46764d96772079d8cb1d10cd644aa35a0"
+PRET_TOKEN    = tn_token("pret")
 
 
 def main():
