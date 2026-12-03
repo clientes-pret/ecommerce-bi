@@ -8,7 +8,7 @@ Uso:
     python3 ventas_edredon_nara.py
 """
 
-from credenciales import ml_secret, tn_token
+from credenciales import ml_secret, tn_token, ml_permiso
 import requests, time, sys
 from datetime import datetime, timedelta
 from collections import defaultdict
@@ -24,7 +24,7 @@ STORES_ML = {
         "user_id":      "1255615205",
         "client_id":    "1637574709714032",
         "client_secret":ml_secret("pret"),
-        "refresh_token":"TG-69fb975967a2e700015b5b7e-1255615205",
+        "refresh_token":ml_permiso("pret"),
         # Si el access_token está vigente podés pegarlo acá para evitar el refresh:
         "access_token": "",
     },
@@ -32,7 +32,7 @@ STORES_ML = {
         "user_id":      "189036603",
         "client_id":    "1637574709714032",
         "client_secret":ml_secret("pret"),
-        "refresh_token":"TG-69fb97a421cc7f0001145244-189036603",
+        "refresh_token":ml_permiso("lavan"),
         "access_token": "",
     },
 }

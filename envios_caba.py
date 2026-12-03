@@ -8,7 +8,7 @@ Uso:
     python envios_caba.py --months 12  # últimos 12 meses
 """
 
-from credenciales import ml_secret, tn_token
+from credenciales import ml_secret, tn_token, ml_permiso
 import requests, time, argparse
 from datetime import datetime, timedelta
 from openpyxl import Workbook
@@ -30,16 +30,16 @@ CHANNELS = {
     "ml_pret": {
         "type": "mercadolibre", "label": "ML Pret a Home (sin FULL)",
         "user_id": "1255615205",
-        "access_token": "APP_USR-1637574709714032-050818-ad208ec2dcc16a2434827bb0d54b524d-1255615205",
-        "refresh_token": "TG-69fe5ce3cbeed400017ab4fa-1255615205",
+        "access_token": ml_permiso("pret", "access"),
+        "refresh_token": ml_permiso("pret"),
         "client_id": "1637574709714032",
         "client_secret": ml_secret("pret"),
     },
     "ml_lavan": {
         "type": "mercadolibre", "label": "ML Casa Lavan (sin FULL)",
         "user_id": "189036603",
-        "access_token": "APP_USR-1637574709714032-050818-c0d48ee817375be9e9c85873ed8d7cca-189036603",
-        "refresh_token": "TG-69fe666782a6e000017b40b0-189036603",
+        "access_token": ml_permiso("lavan", "access"),
+        "refresh_token": ml_permiso("lavan"),
         "client_id": "1637574709714032",
         "client_secret": ml_secret("pret"),
     },

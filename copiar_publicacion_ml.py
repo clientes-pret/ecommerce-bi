@@ -5,7 +5,7 @@ Uso: python3 copiar_publicacion_ml.py [--publicar]
   Sin --publicar: solo muestra la info, no publica nada
   Con --publicar: crea la publicación en Casa Lavan
 """
-from credenciales import ml_secret
+from credenciales import ml_secret, ml_permiso
 import requests, json, sys, time
 
 # ── Credenciales ─────────────────────────────────────────────────────────────
@@ -14,11 +14,11 @@ CLIENT_SECRET = ml_secret("pret")
 
 PRET = {
     "user_id":       "1255615205",
-    "refresh_token": "TG-69fb975967a2e700015b5b7e-1255615205",
+    "refresh_token": ml_permiso("pret"),
 }
 LAVAN = {
     "user_id":       "189036603",
-    "refresh_token": "TG-69fb97a421cc7f0001145244-189036603",
+    "refresh_token": ml_permiso("lavan"),
 }
 
 PUBLICAR = "--publicar" in sys.argv
