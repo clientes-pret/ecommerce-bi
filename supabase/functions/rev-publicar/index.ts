@@ -22,9 +22,10 @@ import { analizarPendientes, aplicarCambios, cargosML, envioConEstimado, impuest
 import { cotizarColores, dimensiones, leerCambios, sinPrecioDePret, vistaPermitida } from "./precios.ts";
 import { marcaDe } from "./logic.ts";
 import { etiquetas, listarVentas, type Quien } from "./ventas.ts";
+import { entregas, marcarEntrega } from "./entregas.ts";
 import { guardarDescripcion, guardarFotoFinal, verConfiguracion } from "./configuracion_db.ts";
 import {
-  cambiarColchon, cambiarCondiciones, cambiarDescuento, cambiarEstado, cambiarSincroniza, descontarVenta, guardarAcceso, guardarFicha, guardarLogo, linkConectar, publicaciones as publicacionesAdmin, resumen as resumenAdmin,
+  cambiarColchon, cambiarCondiciones, cambiarDescuento, cambiarEstado, cambiarMixto, cambiarSincroniza, descontarVenta, guardarAcceso, guardarFicha, guardarLogo, linkConectar, publicaciones as publicacionesAdmin, resumen as resumenAdmin,
 } from "./admin.ts";
 
 const CORS = {
@@ -303,6 +304,12 @@ Deno.serve(async (req) => {
         if (ruta.endsWith("/admin/revendedor/estado")) return json(await cambiarEstado(b));
         if (ruta.endsWith("/admin/revendedor/descuento")) return json(await cambiarDescuento(b));
         if (ruta.endsWith("/admin/revendedor/stock")) return json(await cambiarSincroniza(b));
+        if (ruta.endsWith("/admin/revendedor/mixto")) return json(await cambiarMixto(b));
+        if (ruta.endsWith("/admin/entregas")) return json(await entregas(b));
+        if (ruta.endsWith("/admin/entregas/marcar")) {
+          const jwt = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
+          return json(await marcarEntrega(b, (await supabase.auth.getUser(jwt)).data?.user?.email ?? "administrador"));
+        }
         if (ruta.endsWith("/admin/revendedor/condiciones")) return json(await cambiarCondiciones(b));
         if (ruta.endsWith("/admin/revendedor/ficha")) return json(await guardarFicha(b));
         if (ruta.endsWith("/admin/revendedor/logo")) return json(await guardarLogo(b));

@@ -85,6 +85,9 @@ function pintarRevendedores(revsRpc, cuenta) {
         <td data-label="Estado">${r.solo_publicaciones ? '<span class="chip info">Cuenta propia</span><div class="muted small">solo publicar</div>' : `<span class="chip ${ec}">${et}</span>`}${r.estado === 'inactivo' ? `<div class="muted small">${r.desactivado_modo === 'stock_cero' ? 'stock en 0' : 'sin actualizar'}</div>` : ''}
           <div style="margin-top:6px">${r.solo_publicaciones ? '' : r.estado === 'inactivo' ? '<button class="btn sm primary" data-a="activar">Activar</button>' : r.estado === 'activo' ? '<button class="btn sm danger" data-a="desactivar">Desactivar</button>' : ''}</div></td>
         <td data-label="Stock">${r.solo_publicaciones ? '<span class="muted small">No se toca: lo maneja Ecomm-App</span>' : `
+          <label class="small" style="margin:0">Tipo de revendedor</label>
+          <select data-a="mixto" aria-label="Tipo de revendedor de ${esc(r.nickname || '')}"><option value="no" ${r.sistema_mixto ? '' : 'selected'}>Normal</option><option value="si" ${r.sistema_mixto ? 'selected' : ''}>Sistema mixto</option></select>
+          <div class="muted small" style="margin-bottom:6px">${r.sistema_mixto ? 'solo cuentan sus publicaciones vinculadas · sin etiquetas · <a href="entregas.html">entregas del día</a>' : ''}</div>
           <label class="small" style="margin:0">Sincroniza stock</label>
           <select data-a="stock" aria-label="Sincroniza stock de ${esc(r.nickname || '')}"><option value="no" ${r.sincroniza_stock ? '' : 'selected'}>No (prueba)</option><option value="si" ${r.sincroniza_stock ? 'selected' : ''}>Sí, en vivo</option></select>
           <label class="small" style="margin:6px 0 0">Descuento de ventas</label>
@@ -114,6 +117,15 @@ function pintarRevendedores(revsRpc, cuenta) {
       const tr = st.closest('tr[data-id]'), si = st.value === 'si', r = porId.get(tr.dataset.id);
       if (si && !confirm(`Vas a sincronizar en vivo a ${r.nickname}: el sistema le va a poner el stock a sus ${r.publicaciones.vinculadas} publicaciones vinculadas (cada 5 minutos)${r.descuento_auto !== false ? ' y va a descontar sus ventas en Ecomm-App' : ''}. ¿Seguro?`)) { st.value = 'no'; return; }
       try { await apiPublicar('admin/revendedor/stock', { id: Number(tr.dataset.id), sincroniza: si }); cargar(); } catch (err) { $('[data-e]', tr).textContent = err.message; st.value = si ? 'no' : 'si'; }
+      return;
+    }
+    const mx = e.target.closest('[data-a="mixto"]');
+    if (mx) {
+      const tr = mx.closest('tr[data-id]'), si = mx.value === 'si', r = porId.get(tr.dataset.id);
+      const texto = si ? `Vas a poner a ${r.nickname} en Sistema mixto: desde ahora solo se registran las ventas de sus ${r.publicaciones.vinculadas} publicaciones vinculadas, no se le ofrecen etiquetas y aparece en «Entregas del día». ¿Seguro?`
+        : `Vas a volver a ${r.nickname} a revendedor normal. ¿Seguro?`;
+      if (!confirm(texto)) { mx.value = si ? 'no' : 'si'; return; }
+      try { await apiPublicar('admin/revendedor/mixto', { id: Number(tr.dataset.id), mixto: si }); cargar(); } catch (err) { $('[data-e]', tr).textContent = err.message; mx.value = si ? 'no' : 'si'; }
       return;
     }
     const sel = e.target.closest('[data-a="descuento"]'); if (!sel) return;

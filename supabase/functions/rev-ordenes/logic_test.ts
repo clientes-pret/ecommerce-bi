@@ -1,6 +1,6 @@
 // Pruebas del registro de ventas de revendedores. Correr con: deno test supabase/functions/rev-ordenes/logic_test.ts
 import { assertEquals } from "jsr:@std/assert@1";
-import { debeReavisar, esAnteriorALaConexion, estadoDeOrden, lineasDeOrden, nuevoEstadoParaExistente, type OrdenML } from "./logic.ts";
+import { clasificarCancelada, debeReavisar, esAnteriorALaConexion, estadoDeOrden, lineasDeOrden, lineasMixto, nuevoEstadoParaExistente, type OrdenML, type PublicacionRev, skuVinculado } from "./logic.ts";
 
 Deno.test("debeReavisar: venta paga en ML que no está en la base → sí", () => {
   assertEquals(debeReavisar("sombra", undefined), true);
@@ -182,4 +182,47 @@ Deno.test("debeReavisar: una venta descontada que ML canceló → sí (hay que d
   assertEquals(debeReavisar("cancelada", ["sin_stock"]), true);
   assertEquals(debeReavisar("cancelada", ["cancelada"]), false);
   assertEquals(debeReavisar("cancelada", ["error"]), false); // un error se revisa a mano
+});
+
+const PUBS: PublicacionRev[] = [
+  { ml_item_id: "MLA1", ml_variation_id: null, sku: "PRET-A" },
+  { ml_item_id: "MLA2", ml_variation_id: null, sku: null }, // publicación propia del revendedor
+  { ml_item_id: "MLA3", ml_variation_id: 31, sku: "PRET-B" },
+  { ml_item_id: "MLA3", ml_variation_id: 32, sku: null },
+  { ml_item_id: "MLA3", ml_variation_id: null, sku: "PRET-C" },
+];
+
+Deno.test("sistema mixto: a qué SKU está vinculada cada publicación y variación", () => {
+  assertEquals(skuVinculado(PUBS, "MLA1", null), "PRET-A");
+  assertEquals(skuVinculado(PUBS, "MLA1", 99), "PRET-A"); // vínculo sin variación: vale para todas
+  assertEquals(skuVinculado(PUBS, "MLA2", null), null);
+  assertEquals(skuVinculado(PUBS, "MLA3", 31), "PRET-B");
+  assertEquals(skuVinculado(PUBS, "MLA3", 32), null); // esa variación tiene fila propia sin vincular
+  assertEquals(skuVinculado(PUBS, "MLA9", null), null);
+});
+
+Deno.test("sistema mixto: solo cuentan las publicaciones vinculadas, aunque la orden traiga un SKU nuestro", () => {
+  const orden: OrdenML = { id: 1, order_items: [
+    { item: { id: "MLA1" }, quantity: 1, unit_price: 100 },
+    { item: { id: "MLA2", seller_sku: "PRET-A" }, quantity: 5, unit_price: 50 }, // sin vincular: no suma
+    { item: { id: "MLA9", seller_sku: "PRET-B" }, quantity: 2, unit_price: 50 }, // publicación desconocida
+  ] };
+  const l = lineasMixto(orden, (i, v) => skuVinculado(PUBS, i, v));
+  assertEquals(l, [{ sku: "PRET-A", ml_item_id: "MLA1", cantidad: 1, precio_unitario: 100, reconocida: true }]);
+  // El revendedor común sigue reconociendo por el SKU de la orden.
+  assertEquals(lineasDeOrden(orden, (i, v) => skuVinculado(PUBS, i, v), (s) => s).map((x) => [x.sku, x.cantidad]), [["PRET-A", 6], ["PRET-B", 2]]);
+});
+
+Deno.test("cancelada: sin entregar sigue igual que siempre", () => {
+  assertEquals(clasificarCancelada(null, false, true, true), { despachada: false, reposicion: "inmediata" });
+  assertEquals(clasificarCancelada(null, true, true, true), { despachada: true, reposicion: "al_recibir" });
+});
+
+Deno.test("cancelada ya entregada al revendedor mixto: vuelve sola a los 7 días solo si no se despachó", () => {
+  const ahora = new Date("2026-12-03T12:00:00Z"), en7 = "2026-12-10T12:00:00.000Z", e = "2026-12-02T12:00:00Z";
+  assertEquals(clasificarCancelada(e, false, true, true, ahora), { despachada: false, reposicion: "al_recibir", devolver_auto_at: en7 });
+  assertEquals(clasificarCancelada(e, null, false, false, ahora), { despachada: null, reposicion: "al_recibir", devolver_auto_at: en7 }); // sin envío de ML
+  assertEquals(clasificarCancelada(e, true, true, true, ahora), { despachada: true, reposicion: "al_recibir" });
+  assertEquals(clasificarCancelada(e, null, true, false, ahora), { despachada: null, reposicion: "al_recibir" }); // no se pudo leer
+  assertEquals(clasificarCancelada(e, null, true, true, ahora), { despachada: null, reposicion: "al_recibir" }); // estado desconocido
 });

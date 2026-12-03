@@ -52,7 +52,11 @@ export async function listarVentas(q: Quien, b: Record<string, unknown>) {
 
   const revs = await revendedores([...new Set(filas.map((f) => f.revendedor_id))]);
   // Para los botones de stock del admin: qué revendedores tienen descuento manual y si el sistema está en modo real.
-  const { data: dm } = await supabase.from("rev_revendedores").select("id,descuento_auto").in("id", [...revs.keys()]);
+  const idsRevs = [...new Set([...revs.keys(), ...(q.rev ? [q.rev.id] : [])])];
+  const { data: dm, error: eDm } = await supabase.from("rev_revendedores").select("id,descuento_auto,sistema_mixto").in("id", idsRevs);
+  if (eDm) throw new Error(eDm.message);
+  // Sistema mixto: no se les ofrece imprimir etiquetas (las imprimen ellos desde Mercado Libre).
+  const mixtos = new Set(((dm ?? []) as { id: number; sistema_mixto: boolean }[]).filter((r) => r.sistema_mixto).map((r) => r.id));
   const manual = new Set(((dm ?? []) as { id: number; descuento_auto: boolean }[]).filter((r) => r.descuento_auto === false).map((r) => r.id));
   const { data: cm } = await supabase.from("rev_config").select("valor").eq("clave", "modo").maybeSingle();
   const modoReal = cm?.valor === "real" || cm?.valor === "activo";
@@ -92,13 +96,15 @@ export async function listarVentas(q: Quien, b: Record<string, unknown>) {
         ...o,
         revendedor: revs.get(o.revendedor_id)?.nickname ?? null,
         descuento_manual: manual.has(o.revendedor_id),
+        sistema_mixto: mixtos.has(o.revendedor_id),
         en_vivo: !!v,
         orden_ml: v?.ord ? { status: v.ord.status, pack_id: v.ord.pack_id ?? null, comprador: v.ord.buyer?.nickname ?? null } : null,
         envio: v?.env ? { id: v.env.id, status: v.env.status, substatus: v.env.substatus ?? null, logistic_type: v.env.logistic_type ?? null, tracking: v.env.tracking_number ?? null } : null,
-        etiqueta: etiquetaDisponible(v?.env),
+        etiqueta: !mixtos.has(o.revendedor_id) && etiquetaDisponible(v?.env),
       };
     }),
     periodo: per,
+    sin_etiquetas: !!q.rev && !q.admin && mixtos.has(q.rev.id),
     modo_real: modoReal,
     en_vivo_max: MAX_ORDENES_EN_VIVO,
     revendedores: q.admin ? [...revs.values()].map((r) => ({ id: r.id, nickname: r.nickname })) : null,
@@ -118,6 +124,9 @@ export async function etiquetas(q: Quien, b: Record<string, unknown>): Promise<R
   if (ids.some((i) => !encontradas.has(i))) return { error: "Alguna de las ventas elegidas no es tuya o no está registrada.", status: 403 };
   if (delRev.size !== 1) return { error: "Elegí ventas de un solo revendedor por vez (cada cuenta de Mercado Libre imprime las suyas)." };
   const rev = (await revendedores([...delRev])).get([...delRev][0]) ?? null;
+  const { data: mx, error: eMx } = await supabase.from("rev_revendedores").select("sistema_mixto").eq("id", [...delRev][0]).maybeSingle();
+  if (eMx) throw new Error(eMx.message);
+  if (mx?.sistema_mixto) return { error: "Esta cuenta está en Sistema mixto: las etiquetas se imprimen desde Mercado Libre.", status: 409 };
   if (!rev || rev.estado !== "activo") return { error: "La cuenta de Mercado Libre de ese revendedor no está conectada.", status: 409 };
   const tok = await tokenValido(supabase, rev);
   if (!tok) return { error: "La cuenta de Mercado Libre de ese revendedor se desconectó.", status: 409 };

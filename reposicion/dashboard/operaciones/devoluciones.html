@@ -34,7 +34,7 @@ const RESOLUCION = { item_returned: 'producto devuelto', payment_refunded: 'dine
 const RECIBIDO = { bien: ['Llegó bien', 'ok'], danado: ['Llegó dañado', 'warn'], no_llego: ['No llegó', 'bad'] };
 
 $('#app').innerHTML = `<div class="cabecera"><div><h1>Devoluciones de revendedores</h1>
-  <p>Ventas de revendedores canceladas o devueltas después de que el paquete salió del depósito. El stock vuelve recién cuando el producto llega y lo marcás acá.</p></div></div>
+  <p>Ventas de revendedores canceladas o devueltas después de que el paquete salió del depósito. El stock vuelve recién cuando el producto llega y lo marcás acá. Las de Sistema mixto que se cancelaron sin despachar se dan por devueltas solas a los 7 días, salvo que las marques antes.</p></div></div>
 <div class="card" style="background:var(--warn-bg)"><b>Modo prueba:</b> por ahora marcar una devolución solo la registra; todavía no se suma stock en Ecomm-App. Quién paga el costo de una devolución está pendiente de definir.</div>
 <div class="centro-comando compacto" id="kpis"></div>
 <section class="card tabla"><div class="cab"><div><h2>Ventas</h2><span class="muted" id="cuenta"></span></div>
@@ -64,7 +64,8 @@ const ultimo = (f) => { const r = f.devolucion?.reclamos || []; return r[r.lengt
 
 function quePaso(f) {
   const out = [];
-  if (f.estado === 'cancelada') out.push(f.despachada === true ? '<b>Cancelada después de despachar</b>' : f.despachada === null ? '<b>Cancelada</b> <span class="muted">(no se sabe si había salido)</span>' : '<b>Cancelada</b>');
+  if (f.estado === 'cancelada' && f.entregado_at && f.despachada !== true) out.push('<b>Cancelada</b> <span class="muted">(ya se le había entregado al revendedor)</span>');
+  else if (f.estado === 'cancelada') out.push(f.despachada === true ? '<b>Cancelada después de despachar</b>' : f.despachada === null ? '<b>Cancelada</b> <span class="muted">(no se sabe si había salido)</span>' : '<b>Cancelada</b>');
   for (const r of f.devolucion?.reclamos || []) {
     const partes = [TIPO[r.tipo] || r.tipo || 'Reclamo', r.estado === 'opened' ? 'abierto' : r.estado === 'closed' ? 'cerrado' : r.estado];
     if (r.resolucion) partes.push(RESOLUCION[r.resolucion] || r.resolucion);
@@ -86,7 +87,7 @@ function pintar() {
     <td data-label="Qué pasó">${quePaso(f)}</td>
     <td data-label="En el depósito">${f.recibido_at
       ? `<span class="chip ${RECIBIDO[f.recibido_estado][1]}">${RECIBIDO[f.recibido_estado][0]}</span><div class="muted small">${fh(f.recibido_at)}${f.recibido_por ? ' · ' + esc(f.recibido_por) : ''}</div><button class="btn sm" data-deshacer style="margin-top:6px">Deshacer</button>`
-      : `<div class="acc"><button class="btn sm primary" data-r="bien" title="Vuelve al stock">Llegó bien</button><button class="btn sm" data-r="danado" title="No vuelve al stock">Llegó dañado</button><button class="btn sm danger" data-r="no_llego">No llegó</button></div><span class="small err" data-e></span>`}</td></tr>`).join('')
+      : `${f.devolver_auto_at ? `<div class="small muted" style="margin-bottom:6px">Se da por devuelta sola el ${fh(f.devolver_auto_at)}</div>` : ''}<div class="acc"><button class="btn sm primary" data-r="bien" title="Vuelve al stock">Llegó bien</button><button class="btn sm" data-r="danado" title="No vuelve al stock">Llegó dañado</button><button class="btn sm danger" data-r="no_llego">No llegó</button></div><span class="small err" data-e></span>`}</td></tr>`).join('')
     || `<tr><td colspan="5" class="muted">${filtro === 'pend' ? 'No hay devoluciones por recibir.' : 'Nada para mostrar.'}</td></tr>`;
 }
 

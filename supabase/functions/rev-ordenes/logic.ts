@@ -146,3 +146,45 @@ export function reclamoCambio(c: ReclamoML, guardado: { reclamos?: ReclamoGuarda
   const g = guardado?.reclamos?.find((r) => r.reclamo_id === c.id);
   return !g || (g.actualizado ?? "") !== (c.last_updated ?? "") || g.estado !== (c.status ?? null);
 }
+
+// ───────────────────────── Revendedores en «Sistema mixto» (3/12/2026) ─────────────────────────
+// Venden también productos propios: solo es venta del sistema la línea de una publicación suya vinculada a un SKU.
+
+export interface PublicacionRev { ml_item_id: string; ml_variation_id: number | null; sku: string | null }
+
+/** SKU al que está vinculada la publicación (ítem + variación). Un vínculo cargado sin variación (a mano) vale para
+ *  todas las variaciones que no tengan fila propia. null = sin vincular. */
+export function skuVinculado(pubs: PublicacionRev[], itemId: string, variationId: number | null): string | null {
+  const delItem = pubs.filter((p) => p.ml_item_id === itemId);
+  const exacta = delItem.find((p) => (p.ml_variation_id ?? 0) === (variationId ?? 0));
+  return (exacta ?? delItem.find((p) => !p.ml_variation_id))?.sku ?? null;
+}
+
+/** Como `lineasDeOrden`, pero solo con las publicaciones vinculadas: el SKU escrito en la orden no alcanza. */
+export function lineasMixto(o: OrdenML, vinculado: (itemId: string, variationId: number | null) => string | null): LineaOrden[] {
+  const items = (o.order_items ?? []).filter((l) => vinculado(l.item.id, l.item.variation_id ?? null));
+  return lineasDeOrden({ ...o, order_items: items }, vinculado, () => null);
+}
+
+export const DIAS_DEVOLUCION_AUTOMATICA = 7;
+export const MARCA_DEVOLUCION_AUTOMATICA = "automático (7 días)";
+
+/** Qué hacer con el stock de una línea cancelada.
+ *  - Sin entregar al revendedor mixto (o revendedor común): las reglas de siempre.
+ *  - Ya entregada: el producto no está en el depósito. Queda 'al_recibir'; si no llegó a despacharse (o la venta no tiene
+ *    envío de ML), se da por devuelta sola a los 7 días. Si salió al comprador, o no se pudo leer el envío, nunca sola. */
+export function clasificarCancelada(
+  entregadoAt: string | null | undefined,
+  despachada: boolean | null,
+  tieneEnvio: boolean,
+  envioLeido: boolean,
+  ahora = new Date(),
+): { despachada: boolean | null; reposicion: "inmediata" | "al_recibir"; devolver_auto_at?: string } {
+  if (!entregadoAt) return { despachada, reposicion: reposicionPara(despachada) };
+  const sola = tieneEnvio ? envioLeido && despachada === false : true;
+  return {
+    despachada,
+    reposicion: "al_recibir",
+    ...(sola ? { devolver_auto_at: new Date(ahora.getTime() + DIAS_DEVOLUCION_AUTOMATICA * 86400_000).toISOString() } : {}),
+  };
+}

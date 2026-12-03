@@ -30,7 +30,7 @@ const CUENTAS_PROPIAS = async (): Promise<number[]> => {
 /** Revendedores (sin las cuentas propias de Pret/Lavan, que están conectadas solo para leer). */
 async function revendedores() {
   const propias = await CUENTAS_PROPIAS();
-  const { data, error } = await supabase.from("rev_revendedores").select("id,ml_user_id,nickname,estado,conectado_at,desactivado_modo,desactivado_at,descuento_auto,sincroniza_stock,solo_publicaciones,colchon,margen_mayorista,contacto_nombre,empresa,cuit,email,telefono,whatsapp,direccion,notas,logo_url").order("nickname");
+  const { data, error } = await supabase.from("rev_revendedores").select("id,ml_user_id,nickname,estado,conectado_at,desactivado_modo,desactivado_at,descuento_auto,sincroniza_stock,sistema_mixto,solo_publicaciones,colchon,margen_mayorista,contacto_nombre,empresa,cuit,email,telefono,whatsapp,direccion,notas,logo_url").order("nickname");
   if (error) throw new Error(error.message);
   // Las cuentas propias (Pret, Lavan) no son revendedores, salvo las de "solo publicar", que se muestran para darles acceso.
   return ((data ?? []) as ({ id: number; ml_user_id: number; nickname: string | null; estado: string; conectado_at: string | null; solo_publicaciones?: boolean } & Record<string, unknown>)[])
@@ -262,6 +262,16 @@ export async function cambiarSincroniza(b: Json) {
   if (b.sincroniza === true && r.estado !== "activo") throw new Error("Solo se puede sincronizar a un revendedor activo.");
   await supabase.from("rev_revendedores").update({ sincroniza_stock: b.sincroniza === true, actualizado_at: new Date().toISOString() }).eq("id", r.id);
   return { ok: true, sincroniza_stock: b.sincroniza === true };
+}
+
+/** «Sistema mixto» (3/12/2026): el revendedor también vende cosas propias. Desde ahí solo se registran las ventas de sus
+ *  publicaciones vinculadas, no se le ofrecen etiquetas y aparece en «Entregas del día». Lo ya registrado no cambia. */
+export async function cambiarMixto(b: Json) {
+  const r = await revendedorEditable(Number(b.id));
+  if (r.solo_publicaciones) throw new Error("Es una cuenta propia de solo publicar: no registra ventas.");
+  const { error } = await supabase.from("rev_revendedores").update({ sistema_mixto: b.mixto === true, actualizado_at: new Date().toISOString() }).eq("id", r.id);
+  if (error) throw new Error(error.message);
+  return { ok: true, sistema_mixto: b.mixto === true };
 }
 
 /** Condiciones propias de un revendedor (19/11/2026, pedido del usuario): colchón de stock y margen mayorista.

@@ -26,8 +26,8 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 import { COLUMNAS_REVENDEDOR, mlGet, type Revendedor, tokenValido } from "../_shared/rev_ml.ts";
 import { procesarDescuentos } from "../_shared/descuento.ts";
 import {
-  type DevolucionML, type EnvioML, esAnteriorALaConexion, estadoDeOrden, fueDespachada, lineasDeOrden, nuevoEstadoParaExistente,
-  type OrdenML, type ReclamoML, reposicionPara, resumenReclamo,
+  clasificarCancelada, type DevolucionML, type EnvioML, esAnteriorALaConexion, estadoDeOrden, fueDespachada, lineasDeOrden, lineasMixto,
+  MARCA_DEVOLUCION_AUTOMATICA, nuevoEstadoParaExistente, type OrdenML, type PublicacionRev, type ReclamoML, resumenReclamo, skuVinculado,
 } from "./logic.ts";
 
 const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -35,6 +35,7 @@ const MAX_AVISOS_POR_CORRIDA = 200;
 const MAX_INTENTOS_POR_ORDEN = 5; // una orden que falla 5 veces seguidas se descarta del cursor (la reconciliación la recupera)
 
 type Json = Record<string, unknown>;
+type RevendedorOrdenes = Revendedor & { sistema_mixto: boolean };
 const norm = (s: string) => s.trim().toLowerCase();
 
 interface Estado {
@@ -54,9 +55,9 @@ async function guardarEstado(e: Estado) {
 
 async function procesar(): Promise<Json> {
   const t0 = Date.now();
-  const { data: revsData, error: revsError } = await supabase.from("rev_revendedores").select(COLUMNAS_REVENDEDOR).in("estado", ["activo", "inactivo"]); // los desactivados por el admin siguen registrando sus ventas
+  const { data: revsData, error: revsError } = await supabase.from("rev_revendedores").select(COLUMNAS_REVENDEDOR + ",sistema_mixto").in("estado", ["activo", "inactivo"]); // los desactivados por el admin siguen registrando sus ventas
   if (revsError) throw new Error(`rev_revendedores: ${revsError.message}`);
-  const revs = new Map(((revsData ?? []) as Revendedor[]).map((r) => [r.ml_user_id, r]));
+  const revs = new Map(((revsData ?? []) as unknown as RevendedorOrdenes[]).map((r) => [r.ml_user_id, r]));
   if (!revs.size) return { ok: true, aviso: "sin revendedores activos" };
 
   const estado = await leerEstado();
@@ -127,11 +128,20 @@ async function procesar(): Promise<Json> {
         continue;
       }
 
-      const lineas = lineasDeOrden(
-        orden,
-        (item, variacion) => pubs.get(`${rev.id}|${item}|${variacion ?? 0}`) ?? null,
-        (skuMl) => catalogo.get(norm(skuMl)) ?? null,
-      );
+      // Sistema mixto: solo cuentan las publicaciones vinculadas. Se leen las de los ítems de esta orden.
+      let lineas;
+      if (rev.sistema_mixto) {
+        const { data: propias, error: pubError } = await supabase.from("rev_publicaciones").select("ml_item_id,ml_variation_id,sku")
+          .eq("revendedor_id", rev.id).in("ml_item_id", (orden.order_items ?? []).map((i) => i.item.id));
+        if (pubError) throw new Error(`rev_publicaciones: ${pubError.message}`);
+        lineas = lineasMixto(orden, (item, variacion) => skuVinculado((propias ?? []) as PublicacionRev[], item, variacion));
+      } else {
+        lineas = lineasDeOrden(
+          orden,
+          (item, variacion) => pubs.get(`${rev.id}|${item}|${variacion ?? 0}`) ?? null,
+          (skuMl) => catalogo.get(norm(skuMl)) ?? null,
+        );
+      }
       const { data: existentesData, error: exError } = await supabase.from("rev_ordenes").select("id,sku,estado").eq("ml_order_id", orden.id);
       if (exError) throw new Error(`rev_ordenes: ${exError.message}`);
       const existentes = new Map(((existentesData ?? []) as Array<{ id: number; sku: string; estado: string }>).map((e) => [norm(e.sku), e]));
@@ -164,16 +174,29 @@ async function procesar(): Promise<Json> {
           }
         }
       }
+      // Sistema mixto: si la publicación se desvinculó después de vender, la cancelación igual se tiene que anotar.
+      if (rev.sistema_mixto && nuevo === "cancelada") {
+        for (const [sku, ex] of existentes) {
+          const cambio = lineas.some((l) => norm(l.sku) === sku) ? null : nuevoEstadoParaExistente(ex.estado, nuevo);
+          if (!cambio) continue;
+          const { error } = await supabase.from("rev_ordenes").update({ estado: cambio, actualizado_at: new Date().toISOString() }).eq("id", ex.id);
+          if (error) throw new Error(`rev_ordenes update: ${error.message}`);
+          cuenta.canceladas++;
+        }
+      }
       // Cancelada: ¿el paquete había salido del depósito? Define cuándo vuelve el stock (una sola vez por fila).
       if (nuevo === "cancelada") {
-        const { data: canc } = await supabase.from("rev_ordenes").select("id").eq("ml_order_id", orden.id).eq("estado", "cancelada").is("reposicion", null);
+        const { data: canc, error: cancError } = await supabase.from("rev_ordenes").select("id,entregado_at").eq("ml_order_id", orden.id).eq("estado", "cancelada").is("reposicion", null);
+        if (cancError) throw new Error(`rev_ordenes: ${cancError.message}`);
         if (canc?.length) {
           const envio = orden.shipping?.id ? (await mlGet<EnvioML>(token, `/shipments/${orden.shipping.id}`)).body : null;
           const despachada = fueDespachada(envio);
-          const { error } = await supabase.from("rev_ordenes")
-            .update({ despachada, reposicion: reposicionPara(despachada), actualizado_at: new Date().toISOString() })
-            .in("id", canc.map((c) => c.id));
-          if (error) throw new Error(`rev_ordenes reposicion: ${error.message}`);
+          for (const c of canc as Array<{ id: number; entregado_at: string | null }>) {
+            const { error } = await supabase.from("rev_ordenes")
+              .update({ ...clasificarCancelada(c.entregado_at, despachada, !!orden.shipping?.id, !!envio), actualizado_at: new Date().toISOString() })
+              .eq("id", c.id);
+            if (error) throw new Error(`rev_ordenes reposicion: ${error.message}`);
+          }
           cuenta.cancelaciones_clasificadas += canc.length;
         }
       }
@@ -212,12 +235,25 @@ async function procesar(): Promise<Json> {
   return { ok: true, avisos_nuevos: avisos.length, ordenes_distintas: ultimoPorOrden.size, ...cuenta, reintentos_pendientes: primerFallo !== null, segundos: Math.round((Date.now() - t0) / 100) / 10 };
 }
 
+/** Sistema mixto: ventas canceladas ya entregadas y sin despachar que cumplieron 7 días se marcan como devueltas en buen
+ *  estado; el stock vuelve con el mismo proceso que las devoluciones. Si el depósito la marcó antes, manda esa marca.
+ *  Se borra la fecha al marcar: si alguien deshace la marca en Devoluciones, no se vuelve a marcar sola. */
+async function darPorDevueltas(): Promise<number> {
+  const ahora = new Date().toISOString();
+  const { data, error } = await supabase.from("rev_ordenes")
+    .update({ recibido_at: ahora, recibido_estado: "bien", recibido_por: MARCA_DEVOLUCION_AUTOMATICA, devolver_auto_at: null, actualizado_at: ahora })
+    .lte("devolver_auto_at", ahora).eq("estado", "cancelada").is("recibido_at", null).select("id");
+  if (error) throw new Error(`rev_ordenes devolucion automática: ${error.message}`);
+  return data?.length ?? 0;
+}
+
 Deno.serve(async (req) => {
   const url = new URL(req.url);
   const { data: tokenOk, error: tokenError } = await supabase.rpc("rev_sync_token_valido", { p: url.searchParams.get("t") ?? "" });
   if (tokenError || tokenOk !== true) return new Response("No autorizado", { status: 401 });
   try {
     const resumen: Json = await procesar();
+    resumen.devueltas_solas = await darPorDevueltas();
     // Descuento real en Ecomm-App (y devolución del stock de cancelaciones/devoluciones).
     // procesarDescuentos decide a quién: todos en modo real, o solo los revendedores con "Sincroniza stock".
     {

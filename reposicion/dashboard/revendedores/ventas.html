@@ -13,6 +13,7 @@
     .linea + .linea { margin-top: 6px; }
     .barra { position: sticky; bottom: 0; z-index: 10; background: var(--ink); color: #fff; border-radius: 12px; padding: 12px 16px; margin-top: 16px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; box-shadow: 0 -4px 14px rgba(0,0,0,.12); }
     .barra[hidden] { display: none; }
+    .sin-etiquetas .col-et, .sin-etiquetas td.ck, .sin-etiquetas td[data-label="Etiqueta"] { display: none !important; }
     .barra .grow { font-weight: 600; flex: 1; }
     .barra .btn.primary { background: #fff; color: var(--ink); border-color: #fff; }
     .barra .btn:not(.primary) { background: transparent; color: #fff; border-color: rgba(255,255,255,.35); }
@@ -37,7 +38,7 @@ const ENVIO = {
 };
 const LOGISTICA = { xd_drop_off: 'Despacho en agencia', drop_off: 'Correo', self_service: 'Flex', cross_docking: 'Colecta', fulfillment: 'Full' };
 
-$('#app').innerHTML = `<div class="cabecera"><div><h1>Ventas</h1><p>${admin ? 'Ventas de todos los revendedores' : 'Tus ventas de Mercado Libre'}: qué se vendió, en qué estado está el pedido y la etiqueta de envío.</p></div></div>
+$('#app').innerHTML = `<div class="cabecera"><div><h1>Ventas</h1><p>${admin ? 'Ventas de todos los revendedores' : 'Tus ventas de Mercado Libre'}: <span id="queMuestra">qué se vendió, en qué estado está el pedido y la etiqueta de envío.</span></p></div></div>
 <div class="centro-comando compacto" id="kpis"></div>
 <section class="card tabla"><div class="cab"><div><h2>Pedidos</h2><span class="muted" id="cuenta">Cargando…</span></div>
   <div class="row wrapRow filtros">
@@ -47,7 +48,7 @@ $('#app').innerHTML = `<div class="cabecera"><div><h1>Ventas</h1><p>${admin ? 'V
     ${admin ? '<select id="rev" aria-label="Revendedor"><option value="">Todos los revendedores</option></select>' : ''}
     <div class="seg gris full" role="group" aria-label="Estado">${[['todas', 'Todas'], ['despachar', 'Por despachar'], ['camino', 'En camino'], ['entregadas', 'Entregadas'], ['canceladas', 'Canceladas']].map(([k, t]) => `<button type="button" data-f="${k}" aria-pressed="${k === 'todas'}">${t}</button>`).join('')}</div>
   </div></div>
-  <div class="scroll"><table class="apilar" style="min-width:${admin ? 1020 : 900}px"><thead><tr><th scope="col" style="width:36px"><input type="checkbox" class="sel" id="todas" aria-label="Elegir todas las que tienen la etiqueta lista" title="Elegir todas las que tienen la etiqueta lista"></th><th scope="col">Venta</th>${admin ? '<th scope="col">Revendedor</th>' : ''}<th scope="col">Productos</th><th scope="col">Estado del pedido</th><th scope="col">Etiqueta</th></tr></thead><tbody id="tb"></tbody></table></div>
+  <div class="scroll"><table class="apilar" style="min-width:${admin ? 1020 : 900}px"><thead><tr><th scope="col" class="col-et" style="width:36px"><input type="checkbox" class="sel" id="todas" aria-label="Elegir todas las que tienen la etiqueta lista" title="Elegir todas las que tienen la etiqueta lista"></th><th scope="col">Venta</th>${admin ? '<th scope="col">Revendedor</th>' : ''}<th scope="col">Productos</th><th scope="col">Estado del pedido</th><th scope="col" class="col-et">Etiqueta</th></tr></thead><tbody id="tb"></tbody></table></div>
   <div class="row between pager" style="padding:12px 24px;flex-wrap:wrap"><span class="muted small" id="pagInfo"></span><div class="row"><button class="btn sm" id="ant">← Anterior</button><button class="btn sm" id="sig">Siguiente →</button></div></div>
 </section>
 <div class="barra" id="barra" hidden><span class="grow" id="selTxt"></span><button class="btn" id="limpiar">Vaciar</button><button class="btn primary" id="imprimir">Imprimir etiquetas</button></div>
@@ -111,6 +112,8 @@ async function cargar() {
     const per = periodoElegido();
     const r = await apiPublicar('ventas', { ...per, ...(admin && $('#rev')?.value ? { revendedor_id: Number($('#rev').value) } : {}) });
     info = r;
+    $('#app').classList.toggle('sin-etiquetas', !!r.sin_etiquetas);
+    if (r.sin_etiquetas) $('#queMuestra').textContent = 'qué se vendió de tus publicaciones vinculadas a productos de Pret a Home y en qué estado está el pedido.';
     ventas = r.ventas || [];
     if (admin && r.revendedores && $('#rev').options.length === 1) {
       $('#rev').insertAdjacentHTML('beforeend', r.revendedores.map((x) => `<option value="${x.id}">${esc(x.nickname || x.id)}</option>`).join(''));
@@ -124,7 +127,7 @@ async function cargar() {
   const unidades = ventas.filter((v) => v.e.grupo !== 'canceladas').reduce((s, v) => s + v.lineas.reduce((a, l) => a + l.cantidad, 0), 0);
   $('#kpis').innerHTML = [
     ['Ventas', num.format(ventas.length), `${num.format(unidades)} unidades vendidas`],
-    ['Por despachar', num.format(c('despachar')), `${num.format(ventas.filter((v) => v.etiqueta).length)} con etiqueta lista`],
+    ['Por despachar', num.format(c('despachar')), info.sin_etiquetas ? '' : `${num.format(ventas.filter((v) => v.etiqueta).length)} con etiqueta lista`],
     ['En camino', num.format(c('camino')), ''],
     ['Entregadas', num.format(c('entregadas')), ''],
     ['Canceladas', num.format(c('canceladas')), ''],
@@ -157,7 +160,7 @@ function pintar() {
     <td data-label="Estado"><span class="chip ${x.e.chip}">${esc(x.e.txt)}</span>${x.e.extra ? `<div class="small warn-t">${esc(x.e.extra)}</div>` : ''}
       ${stockHTML(x)}
       ${x.envio?.logistic_type ? `<div class="muted small">${esc(LOGISTICA[x.envio.logistic_type] || x.envio.logistic_type)}${x.envio.tracking ? ' · seguimiento ' + esc(x.envio.tracking) : ''}</div>` : ''}</td>
-    <td data-label="Etiqueta">${x.etiqueta ? `<button class="btn sm primary" data-imp="${x.ml_order_id}">Imprimir</button>` : '<span class="muted small">—</span>'}</td></tr>`).join('')
+    <td data-label="Etiqueta">${x.etiqueta ? `<button class="btn sm primary" data-imp="${x.ml_order_id}">Imprimir</button>` : x.sistema_mixto ? '<span class="muted small">La imprime el revendedor</span>' : '<span class="muted small">—</span>'}</td></tr>`).join('')
     || `<tr><td colspan="${admin ? 6 : 5}" class="muted">${ventas.length ? 'No hay ventas con ese filtro.' : 'No hay ventas en este período.'}</td></tr>`;
   const imprimibles = v.filter((x) => x.etiqueta).map((x) => String(x.ml_order_id));
   $('#todas').checked = imprimibles.length > 0 && imprimibles.every((k) => sel.has(k));

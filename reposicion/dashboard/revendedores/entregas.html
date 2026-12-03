@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Entregas del día · Revendedores</title>
+  <link rel="icon" href="../proveedores/icon-192.png">
+  <meta name="theme-color" content="#F5F4F0">
+  <link rel="stylesheet" href="../proveedores/estilo.css?v=12">
+  <style>
+    .linea { font-size: 13px; line-height: 1.4; }
+    .linea + .linea { margin-top: 6px; }
+    section.card + section.card { margin-top: 16px; }
+    @media print { nav.side, .noimp, .centro-comando { display: none !important; } body.panel { display: block; } section.card { box-shadow: none; } }
+  </style>
+</head>
+<body>
+<div class="wrap" id="app"><p class="muted"><span class="spin"></span> Cargando…</p></div>
+<script type="module">
+// Entregas del día (3/12/2026): los paquetes de los revendedores en «Sistema mixto». Ellos despachan con su etiqueta;
+// acá se ve qué hay que entregarles y se marca lo entregado. Datos de rev-publicar /admin/entregas.
+import { $, $$, esc, num, guardRev, navRev, apiPublicar } from './app.js';
+
+const sesion = await guardRev(['admin']);
+navRev(sesion, 'entregas');
+
+const LOGISTICA = { xd_drop_off: 'Despacho en agencia', drop_off: 'Correo', self_service: 'Flex', cross_docking: 'Colecta', fulfillment: 'Full' };
+const fh = (iso) => new Date(iso).toLocaleString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+const dm = (d) => d.split('-').reverse().join('/');
+let d = null, revSel = '', dia = '';
+
+async function cargar() {
+  try { d = await apiPublicar('admin/entregas', dia ? { dia } : {}); }
+  catch (e) { $('#app').innerHTML = `<p class="err">No pude cargar las entregas: ${esc(e.message)}</p>`; return; }
+  pintar();
+}
+
+const nick = (id) => d.revendedores.find((r) => r.id === id)?.nickname || 'ID ' + id;
+const titulo = (sku) => d.titulos[sku] || sku;
+const productos = (p) => p.lineas.map((l) => `<div class="linea"><b>${num.format(l.cantidad)} × ${esc(titulo(l.sku))}</b><br><span class="muted">${esc(l.sku)}</span></div>`).join('');
+const venta = (p) => `<th scope="row" style="font-weight:500"><b>${esc(p.numero)}</b><div class="muted small">${fh(p.fecha)}${p.comprador ? ' · ' + esc(p.comprador) : ''}</div></th>`;
+const envio = (p) => {
+  if (!p.en_vivo) return '<span class="chip warn">No pude leerlo en Mercado Libre</span>';
+  if (!p.envio) return '<span class="chip">Sin envío de Mercado Envíos</span>';
+  const sin = p.envio.status === 'pending' ? '<div class="small warn-t">todavía sin etiqueta</div>' : '';
+  return `${esc(LOGISTICA[p.envio.logistic_type] || p.envio.logistic_type || '—')}${p.envio.tracking ? `<div class="muted small">seguimiento ${esc(p.envio.tracking)}</div>` : ''}${sin}`;
+};
+const trasEntrega = (p) => {
+  if (!p.cancelada) return '';
+  if (p.recibido_estado) return `<div style="margin-top:4px"><span class="chip bad">Cancelada</span> <span class="chip ${p.recibido_estado === 'bien' ? 'ok' : 'warn'}">${{ bien: 'Devuelta', danado: 'Llegó dañada', no_llego: 'No llegó' }[p.recibido_estado]}</span><div class="muted small">${esc(p.recibido_por || '')}</div></div>`;
+  return `<div style="margin-top:4px"><span class="chip bad">Cancelada</span><div class="small warn-t">pedile que te la devuelva${p.devolver_auto_at ? ` · el stock vuelve solo el ${fh(p.devolver_auto_at)}` : ' · marcala en Devoluciones cuando llegue'}</div></div>`;
+};
+
+function pintar() {
+  if (!d.revendedores.length) {
+    $('#app').innerHTML = '<div class="cabecera"><div><h1>Entregas del día</h1></div></div><section class="card"><p style="margin:0">Todavía no hay ningún revendedor en Sistema mixto. Se activa en <a href="admin.html">Administración</a>, columna «Stock» → «Tipo de revendedor».</p></section>';
+    return;
+  }
+  const mio = (p) => !revSel || String(p.revendedor_id) === revSel;
+  const paq = d.paquetes.filter(mio), pend = paq.filter((p) => p.clase === 'pendiente'), salio = paq.filter((p) => p.clase === 'salio'), full = paq.filter((p) => p.clase === 'full');
+  const entregados = d.entregados.filter(mio), recuperar = d.por_recuperar.filter(mio);
+  const juntar = new Map();
+  for (const p of pend) for (const l of p.lineas) juntar.set(l.sku, (juntar.get(l.sku) || 0) + l.cantidad);
+  const filasJ = [...juntar].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const unidades = filasJ.reduce((s, x) => s + x[1], 0);
+  const tabla = (lista, ultima, boton) => `<div class="scroll"><table class="apilar" style="min-width:820px"><thead><tr><th scope="col">Venta</th><th scope="col">Revendedor</th><th scope="col">Productos</th><th scope="col">${ultima}</th><th scope="col" class="noimp"></th></tr></thead><tbody>${
+    lista.map((p) => `<tr>${venta(p)}<td data-label="Revendedor"><b>${esc(nick(p.revendedor_id))}</b></td><td data-label="Productos">${productos(p)}</td>
+      <td data-label="${ultima}">${p.clase === 'entregado' ? `${fh(p.entregado_at)}${trasEntrega(p)}` : `${envio(p)}${p.sin_stock ? '<div style="margin-top:4px"><span class="chip bad">Sin stock para descontar</span></div>' : ''}`}</td>
+      <td class="noimp">${boton(p)}</td></tr>`).join('')}</tbody></table></div>`;
+  const marcar = (p) => `<button class="btn sm primary" data-m="${p.clave}">Entregado</button>`;
+
+  $('#app').innerHTML = `<div class="cabecera"><div><h1>Entregas del día</h1><p>Lo que hay que entregarles a los revendedores en Sistema mixto. Solo ventas de sus publicaciones vinculadas.</p></div>
+    <div class="row wrapRow noimp" style="gap:8px">${d.revendedores.length > 1 ? `<select id="rev" aria-label="Revendedor"><option value="">Todos</option>${d.revendedores.map((r) => `<option value="${r.id}" ${String(r.id) === revSel ? 'selected' : ''}>${esc(r.nickname || r.id)}</option>`).join('')}</select>` : ''}
+    <button class="btn" id="act">Actualizar</button><button class="btn" id="imp">Imprimir</button></div></div>
+  <div class="centro-comando compacto">
+    <div class="cc-card ${pend.length ? 'alerta' : ''}"><div class="cc-label">Paquetes para entregar</div><div class="cc-valor num">${num.format(pend.length)}</div><div class="cc-sub">${num.format(unidades)} unidades</div></div>
+    <div class="cc-card"><div class="cc-label">Entregados ${d.dia === d.hoy ? 'hoy' : 'el ' + dm(d.dia)}</div><div class="cc-valor num">${num.format(entregados.length)}</div><div class="cc-sub">${entregados.some((p) => p.cancelada) ? 'hay cancelados: revisalos' : ''}</div></div>
+  </div>
+  <p class="small" id="msg"></p>
+  <section class="card tabla"><div class="cab"><div><h2>Para entregar</h2><span class="muted">ventas de los últimos ${d.dias} días sin marcar, las más viejas primero</span></div>${pend.length ? '<button class="btn primary noimp" id="todos">Marcar todos como entregados</button>' : ''}</div>
+    ${pend.length ? tabla(pend, 'Envío', marcar) : '<p class="muted" style="padding:0 24px 20px">No hay nada para entregar.</p>'}</section>
+  ${filasJ.length ? `<section class="card tabla"><div class="cab"><div><h2>Para juntar del depósito</h2></div></div><div class="scroll"><table><thead><tr><th scope="col">Producto</th><th scope="col" class="r">Unidades</th></tr></thead><tbody>${
+    filasJ.map(([sku, n]) => `<tr><th scope="row" style="font-weight:500">${esc(titulo(sku))}<div class="muted small">${esc(sku)}</div></th><td class="r num" style="font-weight:600">${num.format(n)}</td></tr>`).join('')}</tbody></table></div></section>` : ''}
+  ${recuperar.length ? `<section class="card tabla noimp"><div class="cab"><div><h2>Cancelados que ya les entregaste</h2><span class="muted">Pediles que te los devuelvan. Si llegan antes (o dañados, o no vuelven), marcalo en <a href="../operaciones/devoluciones.html">Devoluciones</a></span></div></div>${tabla(recuperar, 'Entregado', () => '')}</section>` : ''}
+  ${salio.length ? `<section class="card tabla noimp"><div class="cab"><div><h2>Ya despachados sin marcar</h2><span class="muted">Mercado Libre dice que ya salieron: si se los entregaste, marcalos</span></div></div>${tabla(salio, 'Envío', marcar)}</section>` : ''}
+  ${full.length ? `<p class="muted small noimp">${full.length} ${full.length === 1 ? 'venta la despacha' : 'ventas las despacha'} Mercado Libre desde Full: no hay que entregar nada.</p>` : ''}
+  <section class="card tabla noimp"><div class="cab"><div><h2>Entregados</h2><span class="muted">por día de entrega</span></div><input type="date" id="dia" aria-label="Día de entrega" value="${d.dia}" max="${d.hoy}"></div>
+    ${entregados.length ? tabla(entregados, 'Entregado', (p) => p.cancelada ? '' : `<button class="btn sm" data-d="${p.clave}">Deshacer</button>`) : '<p class="muted" style="padding:0 24px 20px">Nada marcado ese día.</p>'}</section>`;
+
+  const buscar = (lista, k) => lista.find((p) => p.clave === k);
+  async function guardar(paquetes, entregado) {
+    const porRev = new Map();
+    for (const p of paquetes) porRev.set(p.revendedor_id, [...(porRev.get(p.revendedor_id) || []), ...p.ml_order_ids]);
+    $$('#app button').forEach((b) => (b.disabled = true));
+    try {
+      for (const [revendedor_id, ordenes] of porRev) await apiPublicar('admin/entregas/marcar', { revendedor_id, ordenes, entregado });
+      await cargar();
+    } catch (e) { await cargar(); $('#msg').className = 'small err'; $('#msg').textContent = e.message; }
+  }
+  $$('[data-m]').forEach((b) => (b.onclick = () => guardar([buscar(d.paquetes, b.dataset.m)], true)));
+  $$('[data-d]').forEach((b) => (b.onclick = () => guardar([buscar(d.entregados, b.dataset.d)], false)));
+  if ($('#todos')) $('#todos').onclick = () => { if (confirm(`¿Marcar como entregados los ${pend.length} paquetes de la lista?`)) guardar(pend, true); };
+  if ($('#rev')) $('#rev').onchange = () => { revSel = $('#rev').value; pintar(); };
+  $('#act').onclick = () => cargar();
+  $('#imp').onclick = () => print();
+  $('#dia').onchange = () => { dia = $('#dia').value; cargar(); };
+}
+await cargar();
+</script>
+</body>
+</html>
