@@ -32,6 +32,10 @@ verify_jwt = false
 [functions.rev-ordenes]
 verify_jwt = false
 
+# Lo recibido de Mercado Libre por cada venta de revendedor: mismo esquema de disparo y token.
+[functions.rev-recibido]
+verify_jwt = false
+
 # Conciliación de ventas de revendedores (red de seguridad de rev-ordenes): mismo esquema de disparo y token.
 [functions.rev-conciliar]
 verify_jwt = false

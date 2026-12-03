@@ -22,37 +22,41 @@ if (admin && !rid) { location.replace('admin.html'); throw new Error('falta el r
 const arg = admin ? { p_revendedor: rid } : {};
 
 $('#app').innerHTML = '<p class="muted"><span class="spin"></span> Cargando tu cuenta…</p>';
-const [rs, vs, ps] = await Promise.all([sb.rpc('rev_cuenta_resumen', arg),
-  leerRpc('rev_ventas', arg).then((data) => ({ data }), (error) => ({ error })), sb.rpc('rev_pagos_listar', arg)]);
+const [rs, vs, ps, ml] = await Promise.all([sb.rpc('rev_cuenta_resumen', arg),
+  leerRpc('rev_ventas', arg).then((data) => ({ data }), (error) => ({ error })), sb.rpc('rev_pagos_listar', arg),
+  leerRpc('rev_recibido_ml', arg).catch(() => [])]); // si no se puede leer, esa columna queda sin dato
 const error = rs.error || vs.error || ps.error;
 if (error) { $('#app').innerHTML = `<p class="err">No pude cargar la cuenta: ${esc(error.message)}</p>`; throw error; }
 const r = rs.data[0];
 if (!r) { $('#app').innerHTML = '<p class="muted">No hay datos de cuenta.</p>'; throw new Error('sin cuenta'); }
 const pagos = ps.data;
 // Las ventas simuladas (modo prueba) no se muestran ni suman: pedido del usuario (2/12/2026).
-const ventas = vs.data.filter((v) => v.estado !== 'sombra');
+const recibidoDe = new Map(ml.map((x) => [x.id, x.recibido_ml]));
+const ventas = vs.data.filter((v) => v.estado !== 'sombra').map((v) => ({ ...v, recibido_ml: recibidoDe.get(v.id) ?? null }));
 
 // Totales y semanas (lunes a domingo, hora de Argentina) de las órdenes confirmadas: cuentas en cuenta-lib.js.
 const { total: t, semanas: filasSem } = resumirCuenta(ventas, pagos, (ts) => lunesDe(diaAR(ts)), lunesDe);
 
 const saldo = Number(r.saldo);
-const dif = (x) => peso0(x.diferencia);
-$('#app').innerHTML = `<div class="cabecera"><div><h1>${admin ? 'Cuenta de ' + esc(r.nickname) : 'Mi cuenta'}</h1><p>Lo vendido, lo que costaron los productos y lo que queda por pagar a Pret a Home</p></div>${admin ? '<a class="btn" href="admin.html">← Volver</a>' : ''}</div>
+// Lo recibido de ML llega un rato después de la venta: nunca se muestra un total incompleto sin decirlo.
+const recibido = (x) => (x.ordenes && x.sinRecibido && !x.recibido ? '—' : peso0(x.recibido));
+const faltan = (x) => (x.sinRecibido ? `falta el dato de ${x.sinRecibido} ${x.sinRecibido === 1 ? 'venta' : 'ventas'}` : '');
+$('#app').innerHTML = `<div class="cabecera"><div><h1>${admin ? 'Cuenta de ' + esc(r.nickname) : 'Mi cuenta'}</h1><p>Lo vendido, lo que te entró de Mercado Libre, lo que costaron los productos y lo que queda por pagar a Pret a Home</p></div>${admin ? '<a class="btn" href="admin.html">← Volver</a>' : ''}</div>
 <div class="centro-comando compacto">
   <div class="cc-card"><div class="cc-label">Total vendido</div><div class="cc-valor num">${peso0(t.vendido)}</div><div class="cc-sub">${num.format(t.ordenes)} ${t.ordenes === 1 ? 'orden confirmada' : 'órdenes confirmadas'} · ${num.format(t.unidades)} unidades</div></div>
+  <div class="cc-card"><div class="cc-label">Recibido de Mercado Libre</div><div class="cc-valor num">${recibido(t)}</div><div class="cc-sub">${faltan(t) || 'lo que te acreditó, ya sin sus cargos'}</div></div>
   <div class="cc-card"><div class="cc-label">Costo de productos</div><div class="cc-valor num">${peso0(t.costo)}</div><div class="cc-sub">a precio mayorista</div></div>
-  <div class="cc-card"><div class="cc-label">Vendido − costo</div><div class="cc-valor num">${dif(t)}</div><div class="cc-sub">antes de comisión y envío de Mercado Libre${t.sinCosto ? ` · sin contar ${t.sinCosto} sin costo` : ''}</div></div>
   <div class="cc-card ${saldo > 0 ? 'destacada' : ''}"><div class="cc-label">${saldo < 0 ? 'Saldo a favor' : 'Adeudado'}</div><div class="cc-valor num">${peso0(Math.abs(saldo))}</div><div class="cc-sub">costo ${peso0(r.ventas_mayorista)} − pagado ${peso0(r.pagado)}</div></div>
 </div>
 ${t.sinCosto ? `<div class="card" style="background:var(--warn-bg)"><b>${t.sinCosto} ${t.sinCosto === 1 ? 'venta' : 'ventas'} sin precio mayorista</b> (el producto no tiene costo cargado o el margen no está definido). No suman a lo adeudado hasta que Pret a Home lo complete.</div>` : ''}
 <section class="card tabla"><div class="cab"><div><h2>Liquidación semanal</h2><span class="muted">De lunes a domingo · solo órdenes confirmadas</span></div></div>
-  <div class="scroll"><table class="apilar c3" style="min-width:760px"><thead><tr><th scope="col">Semana</th><th scope="col" class="r">Órdenes</th><th scope="col" class="r">Unidades</th><th scope="col" class="r">Total vendido</th><th scope="col" class="r">Costo de productos</th><th scope="col" class="r">Vendido − costo</th><th scope="col" class="r">Pagado esa semana</th></tr></thead><tbody>${
+  <div class="scroll"><table class="apilar c3" style="min-width:760px"><thead><tr><th scope="col">Semana</th><th scope="col" class="r">Órdenes</th><th scope="col" class="r">Unidades</th><th scope="col" class="r">Total vendido</th><th scope="col" class="r">Recibido de ML</th><th scope="col" class="r">Costo de productos</th><th scope="col" class="r">Pagado esa semana</th></tr></thead><tbody>${
     filasSem.map((w) => `<tr><th scope="row" class="tit">${fecha(w.k)} al ${fecha(sumarDias(w.k, 6))}</th><td class="r num" data-label="Órdenes">${w.ordenes}</td><td class="r num" data-label="Unidades">${w.unidades}</td>
-    <td class="r num" data-label="Total vendido">${peso0(w.vendido)}</td><td class="r num" data-label="Costo" style="font-weight:600">${peso0(w.costo)}</td><td class="r num" data-label="Vendido − costo">${dif(w)}</td><td class="r num" data-label="Pagado">${w.pagado ? peso0(w.pagado) : '—'}</td></tr>`).join('')
+    <td class="r num" data-label="Total vendido">${peso0(w.vendido)}</td><td class="r num" data-label="Recibido de ML">${recibido(w)}${w.sinRecibido ? `<div class="muted small">${faltan(w)}</div>` : ''}</td><td class="r num" data-label="Costo" style="font-weight:600">${peso0(w.costo)}</td><td class="r num" data-label="Pagado">${w.pagado ? peso0(w.pagado) : '—'}</td></tr>`).join('')
     || '<tr><td colspan="7" class="muted">Todavía no hay ventas.</td></tr>'}${filasSem.length ? `<tr style="font-weight:700;border-top:2px solid var(--line-strong)"><th scope="row" class="tit">Total</th><td class="r num" data-label="Órdenes">${t.ordenes}</td><td class="r num" data-label="Unidades">${t.unidades}</td>
-    <td class="r num" data-label="Total vendido">${peso0(t.vendido)}</td><td class="r num" data-label="Costo">${peso0(t.costo)}</td><td class="r num" data-label="Vendido − costo">${dif(t)}</td><td class="r num" data-label="Pagado">${t.pagado ? peso0(t.pagado) : '—'}</td></tr>` : ''}</tbody></table></div></section>
+    <td class="r num" data-label="Total vendido">${peso0(t.vendido)}</td><td class="r num" data-label="Recibido de ML">${recibido(t)}</td><td class="r num" data-label="Costo">${peso0(t.costo)}</td><td class="r num" data-label="Pagado">${t.pagado ? peso0(t.pagado) : '—'}</td></tr>` : ''}</tbody></table></div></section>
 <section class="card tabla"><div class="cab"><div><h2>Ventas</h2><span class="muted" id="vCuenta"></span></div></div>
-  <div class="scroll"><table class="apilar" style="min-width:860px"><thead><tr><th scope="col">Fecha</th><th scope="col">Venta ML</th><th scope="col">Producto</th><th scope="col" class="r">Cant.</th><th scope="col" class="r">Vendiste a</th><th scope="col" class="r">Costo mayorista</th><th scope="col" class="r">Costo total</th><th scope="col">Estado</th></tr></thead><tbody id="tv"></tbody></table></div></section>
+  <div class="scroll"><table class="apilar" style="min-width:960px"><thead><tr><th scope="col">Fecha</th><th scope="col">Venta ML</th><th scope="col">Producto</th><th scope="col" class="r">Cant.</th><th scope="col" class="r">Vendiste a</th><th scope="col" class="r">Recibido de ML</th><th scope="col" class="r">Costo mayorista</th><th scope="col" class="r">Costo total</th><th scope="col">Estado</th></tr></thead><tbody id="tv"></tbody></table></div></section>
 <section class="card tabla"><div class="cab"><div><h2>Pagos registrados</h2></div></div>
   <div class="scroll"><table class="apilar" style="min-width:520px"><thead><tr><th scope="col">Fecha</th><th scope="col" class="r">Monto</th><th scope="col">Nota</th>${admin ? '<th scope="col"></th>' : ''}</tr></thead><tbody id="tp"></tbody></table></div></section>`;
 
@@ -61,9 +65,10 @@ $('#vCuenta').textContent = ventas.length > MAX ? `Últimas ${MAX} de ${num.form
 $('#tv').innerHTML = ventas.slice(0, MAX).map((v) => `<tr><td data-label="Fecha">${fechaHora(v.creado_at)}</td><td data-label="Venta ML">${v.ml_order_id}</td>
   <th scope="row" class="tit" style="font-weight:500">${esc(v.titulo || v.sku)}<div class="muted small">${esc(v.sku)}</div></th><td class="r num" data-label="Cant.">${v.cantidad}</td>
   <td class="r num" data-label="Vendiste a">${v.precio_unitario != null ? peso0(v.precio_unitario) : '—'}</td>
+  <td class="r num" data-label="Recibido de ML">${v.estado === 'descontada' && v.recibido_ml != null ? peso0(v.recibido_ml) : '—'}</td>
   <td class="r num" data-label="Costo mayorista">${v.precio_mayorista != null ? peso0(v.precio_mayorista) : '<span class="muted">a definir</span>'}</td>
   <td class="r num" data-label="Costo total" style="font-weight:600">${v.estado === 'cancelada' ? '<span class="muted">no se cobra</span>' : v.precio_mayorista != null ? peso0(v.cantidad * v.precio_mayorista) : '—'}</td><td data-label="Estado">${chipOrden(v.estado)}</td></tr>`).join('')
-  || '<tr><td colspan="8" class="muted">Todavía no hay ventas.</td></tr>';
+  || '<tr><td colspan="9" class="muted">Todavía no hay ventas.</td></tr>';
 $('#tp').innerHTML = pagos.map((g) => `<tr><td data-label="Fecha">${fecha(g.fecha)}</td><td class="r num" data-label="Monto" style="font-weight:600">${peso0(g.monto)}</td><td data-label="Nota">${esc(g.nota || '')}</td>${admin ? `<td class="full"><button class="btn sm danger" data-del="${g.id}">Borrar</button></td>` : ''}</tr>`).join('')
   || `<tr><td colspan="4" class="muted">Todavía no hay pagos registrados.</td></tr>`;
 $('#tp').onclick = async (e) => {
