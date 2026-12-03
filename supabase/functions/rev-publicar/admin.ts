@@ -108,6 +108,7 @@ export async function publicaciones() {
 
 // ───────────────────────── Gestión de revendedores (19/11/2026) ─────────────────────────
 import { URL_SB } from "./nucleo.ts";
+import { datosAlActivar, huella, nuevoCodigo, venceEl } from "../_shared/rev_invitacion.ts";
 import { procesarDescuentos } from "../_shared/descuento.ts";
 
 type Json = Record<string, unknown>;
@@ -118,9 +119,9 @@ const texto = (v: unknown, max: number) => {
 
 async function revendedorEditable(id: number) {
   const propias = await CUENTAS_PROPIAS();
-  const { data } = await supabase.from("rev_revendedores").select("id,ml_user_id,estado,solo_publicaciones").eq("id", id).maybeSingle();
+  const { data } = await supabase.from("rev_revendedores").select("id,ml_user_id,estado,solo_publicaciones,aprobado_at").eq("id", id).maybeSingle();
   if (!data || (propias.includes(Number(data.ml_user_id)) && !data.solo_publicaciones)) throw new Error("No encontré ese revendedor.");
-  return data as { id: number; ml_user_id: number; estado: string; solo_publicaciones: boolean };
+  return data as { id: number; ml_user_id: number; estado: string; solo_publicaciones: boolean; aprobado_at: string | null };
 }
 
 /** Activar / desactivar. Al desactivar se elige: 'stock_cero' (sus publicaciones quedan en 0) o 'congelar' (quedan como
@@ -130,9 +131,11 @@ export async function cambiarEstado(b: Json) {
   if (r.solo_publicaciones) throw new Error("Es una cuenta propia de solo publicar: no se activa ni desactiva como revendedor.");
   if (b.activo === true) {
     if (r.estado === "desconectado") throw new Error("La cuenta de Mercado Libre está desconectada: el revendedor tiene que volver a conectarla con el link.");
-    await supabase.from("rev_revendedores").update({ estado: "activo", desactivado_modo: null, desactivado_at: null, actualizado_at: new Date().toISOString() }).eq("id", r.id);
+    const { error } = await supabase.from("rev_revendedores").update(datosAlActivar(r.aprobado_at)).eq("id", r.id);
+    if (error) throw new Error(error.message);
     return { ok: true, estado: "activo" };
   }
+  if (r.estado === "pendiente") throw new Error("Esa cuenta todavía no está aprobada: aprobala o rechazala.");
   const modo = b.modo === "congelar" ? "congelar" : b.modo === "stock_cero" ? "stock_cero" : null;
   if (!modo) throw new Error("Elegí qué hacer con sus publicaciones.");
   await supabase.from("rev_revendedores").update({ estado: "inactivo", desactivado_modo: modo, desactivado_at: new Date().toISOString(), actualizado_at: new Date().toISOString() }).eq("id", r.id);
@@ -189,8 +192,23 @@ export async function descontarVenta(b: Json) {
   return await procesarDescuentos(supabase, token, { soloOrden: orden });
 }
 
-/** Link que se le pasa a un revendedor nuevo para conectar su cuenta de Mercado Libre. */
-export const linkConectar = () => ({ link: `${URL_SB}/functions/v1/rev-prueba/conectar` });
+/** Invitación para que un revendedor conecte (o vuelva a conectar) su cuenta de Mercado Libre: sirve una sola vez y
+ *  vence. El link se muestra solo acá: en la base queda la huella. */
+export async function crearInvitacion(b: Json, por: string) {
+  const codigo = nuevoCodigo(), vence_at = venceEl();
+  const { error } = await supabase.from("rev_invitaciones").insert({ huella: await huella(codigo), nota: texto(b.nota, 80), creada_por: por, vence_at });
+  if (error) throw new Error(error.message);
+  return { link: `${URL_SB}/functions/v1/rev-prueba/conectar?i=${codigo}`, vence_at };
+}
+
+/** Descarta una cuenta que conectó y nunca se aprobó: se borra junto con sus credenciales de Mercado Libre. */
+export async function rechazarPendiente(b: Json) {
+  const r = await revendedorEditable(Number(b.id));
+  const { data, error } = await supabase.from("rev_revendedores").delete().eq("id", r.id).eq("estado", "pendiente").is("aprobado_at", null).select("id");
+  if (error) throw new Error(error.message);
+  if (!data?.length) throw new Error("Esa cuenta ya no está esperando aprobación. Recargá la página.");
+  return { ok: true };
+}
 
 // ───────────────────────── Colchón de stock y acceso al portal (19/11/2026) ─────────────────────────
 

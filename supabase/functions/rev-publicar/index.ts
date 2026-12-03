@@ -25,7 +25,7 @@ import { etiquetas, listarVentas, type Quien } from "./ventas.ts";
 import { entregas, marcarEntrega } from "./entregas.ts";
 import { guardarDescripcion, guardarFotoFinal, verConfiguracion } from "./configuracion_db.ts";
 import {
-  cambiarColchon, cambiarCondiciones, cambiarDescuento, cambiarEstado, cambiarMixto, cambiarSincroniza, descontarVenta, guardarAcceso, guardarFicha, guardarLogo, linkConectar, publicaciones as publicacionesAdmin, resumen as resumenAdmin,
+  cambiarColchon, cambiarCondiciones, cambiarDescuento, cambiarEstado, cambiarMixto, cambiarSincroniza, descontarVenta, guardarAcceso, guardarFicha, guardarLogo, crearInvitacion, rechazarPendiente, publicaciones as publicacionesAdmin, resumen as resumenAdmin,
 } from "./admin.ts";
 
 const CORS = {
@@ -47,6 +47,7 @@ async function revendedorDe(req: Request): Promise<{ rev: Revendedor; jwt: strin
   if (!rev) return fallo("No encontré tu cuenta.", 403);
   if ((rev as Revendedor).estado === "inactivo") return fallo("Tu cuenta está desactivada: hablá con Pret a Home.", 403);
   // También pueden las cuentas propias de "solo publicar", aunque estén 'pausadas' (19/11/2026).
+  if ((rev as Revendedor).estado === "pendiente") return fallo("Tu cuenta está esperando la aprobación de Pret a Home.", 403);
   if (!(await cuentaPuedePublicar(rev as Revendedor))) return fallo("Tu cuenta de Mercado Libre no está conectada: pedile a Pret a Home el link para reconectarla.", 409);
   return { rev: rev as Revendedor, jwt };
 }
@@ -314,7 +315,8 @@ Deno.serve(async (req) => {
         if (ruta.endsWith("/admin/revendedor/ficha")) return json(await guardarFicha(b));
         if (ruta.endsWith("/admin/revendedor/logo")) return json(await guardarLogo(b));
         if (ruta.endsWith("/admin/descontar")) return json(await descontarVenta(b));
-        if (ruta.endsWith("/admin/conectar")) return json(linkConectar());
+        if (ruta.endsWith("/admin/invitar")) return json(await crearInvitacion(b, "administrador"));
+        if (ruta.endsWith("/admin/revendedor/rechazar")) return json(await rechazarPendiente(b));
         if (ruta.endsWith("/admin/config/colchon")) return json(await cambiarColchon(b));
         if (ruta.endsWith("/admin/revendedor/acceso")) return json(await guardarAcceso(b));
       } catch (e) { return fallo((e as Error).message, 400); }

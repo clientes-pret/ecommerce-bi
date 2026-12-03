@@ -22,7 +22,7 @@ $('#app').innerHTML = '<p class="muted"><span class="spin"></span> Cargando…</
 // Pedido del usuario (19/11/2026). Datos de rev-publicar /admin/resumen; los cambios van por /admin/revendedor/*.
 document.body.insertAdjacentHTML('beforeend', `<dialog id="dlg" style="width:min(640px,calc(100vw - 24px));border:0;border-radius:16px;padding:0;box-shadow:0 20px 60px rgba(0,0,0,.25)"></dialog>`);
 const dlg = $('#dlg');
-const ESTADO_REV = { activo: ['Activo', 'ok'], inactivo: ['Desactivado', 'bad'], desconectado: ['Sin conexión con ML', 'warn'], pausado: ['Pausado', ''] };
+const ESTADO_REV = { pendiente: ['Esperando tu aprobación', 'warn'], activo: ['Activo', 'ok'], inactivo: ['Desactivado', 'bad'], desconectado: ['Sin conexión con ML', 'warn'], pausado: ['Pausado', ''] };
 
 // ───────── Condiciones por revendedor: colchón de stock y margen mayorista (19/11/2026, pedido del usuario) ─────────
 // Cada revendedor puede tener los suyos; vacío = usa el general (la sección "Valores generales").
@@ -83,8 +83,8 @@ function pintarRevendedores(revsRpc, cuenta) {
           ${r.logo_url ? `<img src="${esc(r.logo_url)}" alt="" style="width:40px;height:40px;object-fit:contain;border-radius:8px;border:1px solid var(--line);background:#fff">` : '<div style="width:40px;height:40px;border-radius:8px;background:var(--line-soft)"></div>'}
           <div><b>${esc(r.nickname || 'Sin nombre')}</b><div class="muted small">${contacto || 'sin datos de contacto'}</div></div></div></th>
         <td data-label="Estado">${r.solo_publicaciones ? '<span class="chip info">Cuenta propia</span><div class="muted small">solo publicar</div>' : `<span class="chip ${ec}">${et}</span>`}${r.estado === 'inactivo' ? `<div class="muted small">${r.desactivado_modo === 'stock_cero' ? 'stock en 0' : 'sin actualizar'}</div>` : ''}
-          <div style="margin-top:6px">${r.solo_publicaciones ? '' : r.estado === 'inactivo' ? '<button class="btn sm primary" data-a="activar">Activar</button>' : r.estado === 'activo' ? '<button class="btn sm danger" data-a="desactivar">Desactivar</button>' : ''}</div></td>
-        <td data-label="Stock">${r.solo_publicaciones ? '<span class="muted small">No se toca: lo maneja Ecomm-App</span>' : `
+          <div style="margin-top:6px">${r.solo_publicaciones ? '' : r.estado === 'inactivo' ? '<button class="btn sm primary" data-a="activar">Activar</button>' : r.estado === 'activo' ? '<button class="btn sm danger" data-a="desactivar">Desactivar</button>' : r.estado === 'pendiente' ? '<button class="btn sm primary" data-a="aprobar">Aprobar</button> <button class="btn sm danger" data-a="rechazar">Rechazar</button>' : ''}</div></td>
+        <td data-label="Stock">${r.solo_publicaciones ? '<span class="muted small">No se toca: lo maneja Ecomm-App</span>' : r.estado === 'pendiente' ? '<span class="muted small">Primero aprobala: hasta entonces no se le manda stock ni se registran sus ventas</span>' : `
           <label class="small" style="margin:0">Tipo de revendedor</label>
           <select data-a="mixto" aria-label="Tipo de revendedor de ${esc(r.nickname || '')}"><option value="no" ${r.sistema_mixto ? '' : 'selected'}>Normal</option><option value="si" ${r.sistema_mixto ? 'selected' : ''}>Sistema mixto</option></select>
           <div class="muted small" style="margin-bottom:6px">${r.sistema_mixto ? 'solo cuentan sus publicaciones vinculadas · sin etiquetas · <a href="entregas.html">entregas del día</a>' : ''}</div>
@@ -98,12 +98,18 @@ function pintarRevendedores(revsRpc, cuenta) {
         <td class="full" data-label="Usuarios del portal">${usuariosHTML(r)}<button class="btn sm" data-a="acceso">＋ Agregar usuario</button></td>
         <td class="r num" data-label="Te debe" style="font-weight:600">${peso0(cuenta.get(r.id)?.saldo || 0)}</td>
         <td class="full"><div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn sm" data-a="ficha">Ficha</button><a class="btn sm" href="cuenta.html?r=${r.id}">Ver cuenta</a><a class="btn sm" href="configuracion.html?r=${r.id}">Configuración</a></div><span class="small err" data-e></span></td></tr>`;
-    }).join('') || '<tr><td colspan="8" class="muted">Todavía no hay revendedores conectados. Pasales el link de abajo.</td></tr>'}</tbody></table></div>`;
+    }).join('') || '<tr><td colspan="8" class="muted">Todavía no hay revendedores conectados. Creales una invitación abajo.</td></tr>'}</tbody></table></div>`;
   const porId = new Map(lista.map((r) => [String(r.id), r]));
   $('#revSec').onclick = async (e) => {
     const b = e.target.closest('[data-a]'); const tr = e.target.closest('tr[data-id]'); if (!b || !tr || b.tagName === 'SELECT') return;
     const r = porId.get(tr.dataset.id), msg = $('[data-e]', tr);
-    if (b.dataset.a === 'activar') {
+    if (b.dataset.a === 'aprobar') {
+      if (!confirm(`Vas a aprobar a ${r.nickname || 'esta cuenta'} (Mercado Libre ${r.ml_user_id}). Hacelo solo si sabés quién es. ¿Aprobar?`)) return;
+      try { await apiPublicar('admin/revendedor/estado', { id: r.id, activo: true }); cargar(); } catch (err) { msg.textContent = err.message; }
+    } else if (b.dataset.a === 'rechazar') {
+      if (!confirm(`Vas a rechazar a ${r.nickname || 'esta cuenta'} (Mercado Libre ${r.ml_user_id}): se borra de la lista junto con su conexión. No se puede deshacer. ¿Rechazar?`)) return;
+      try { await apiPublicar('admin/revendedor/rechazar', { id: r.id }); cargar(); } catch (err) { msg.textContent = err.message; }
+    } else if (b.dataset.a === 'activar') {
       try { await apiPublicar('admin/revendedor/estado', { id: r.id, activo: true }); cargar(); } catch (err) { msg.textContent = err.message; }
     } else if (b.dataset.a === 'desactivar') abrirDesactivar(r);
     else if (b.dataset.a === 'ficha') abrirFicha(r);
@@ -214,13 +220,20 @@ function abrirFicha(r) {
   };
 }
 
-async function pintarLink() {
-  try {
-    const { link } = await apiPublicar('admin/conectar', {});
-    $('#lnk').value = link;
-    $('#lnkWa').href = 'https://wa.me/?text=' + encodeURIComponent('Hola! Para empezar a vender productos de Pret a Home, conectá tu cuenta de Mercado Libre acá: ' + link);
-    $('#lnkCopiar').onclick = async () => { try { await navigator.clipboard.writeText(link); } catch { $('#lnk').select(); document.execCommand('copy'); } $('#lnkMsg').textContent = 'Copiado.'; setTimeout(() => ($('#lnkMsg').textContent = ''), 2500); };
-  } catch (e) { $('#lnk').value = 'No pude traer el link: ' + e.message; }
+function prepararInvitacion() {
+  $('#fi').onsubmit = async (e) => {
+    e.preventDefault();
+    const boton = $('#invCrear'), msg = $('#lnkMsg');
+    boton.disabled = true; msg.className = 'small'; msg.textContent = 'Creando…';
+    try {
+      const { link, vence_at } = await apiPublicar('admin/invitar', { nota: $('#invNota').value });
+      $('#lnk').value = link; $('#invListo').hidden = false;
+      $('#lnkWa').href = 'https://wa.me/?text=' + encodeURIComponent('Hola! Para empezar a vender productos de Pret a Home, conectá tu cuenta de Mercado Libre acá (el link sirve una sola vez): ' + link);
+      msg.className = 'small muted'; msg.textContent = `Sirve una sola vez y vence el ${new Date(vence_at).toLocaleDateString('es-AR')}.`;
+    } catch (err) { msg.className = 'small err'; msg.textContent = 'No pude crear la invitación: ' + err.message; }
+    boton.disabled = false;
+  };
+  $('#lnkCopiar').onclick = async () => { try { await navigator.clipboard.writeText($('#lnk').value); } catch { $('#lnk').select(); document.execCommand('copy'); } $('#lnkMsg').className = 'small ok-t'; $('#lnkMsg').textContent = 'Copiado.'; };
 }
 
 let resumen = null;
@@ -251,11 +264,13 @@ async function cargar() {
     <button class="btn primary" style="align-self:flex-end">Guardar colchón</button><span id="clMsg" class="small" style="align-self:flex-end;padding-bottom:12px"></span></form>
   </section>
   <section class="card tabla" id="revSec"></section>
-  <section class="card"><h2 style="margin-top:0">Conectar un revendedor nuevo</h2>
-    <p class="muted small" style="margin-top:0">Pasale este link. Lo abre con su cuenta de Mercado Libre, autoriza la conexión y aparece solo en la lista de arriba, activo y con descuento automático.</p>
-    <div class="row wrapRow" style="gap:8px"><input id="lnk" readonly style="flex:1;min-width:260px" aria-label="Link para conectar">
-      <button class="btn primary" id="lnkCopiar" type="button">Copiar link</button><a class="btn" id="lnkWa" target="_blank" rel="noopener">Mandar por WhatsApp</a></div>
-    <span id="lnkMsg" class="small ok-t"></span></section>
+  <section class="card"><h2 style="margin-top:0">Conectar un revendedor</h2>
+    <p class="muted small" style="margin-top:0">Creá una invitación para una persona y pasale el link: lo abre con su cuenta de Mercado Libre y autoriza la conexión. Si es nueva, aparece arriba como «Esperando tu aprobación» y no se le manda stock ni se registran sus ventas hasta que la apruebes. También sirve para que uno que se desconectó vuelva a conectarse.</p>
+    <form id="fi" class="row wrapRow" style="gap:8px"><input id="invNota" maxlength="80" placeholder="¿Para quién es? (opcional)" aria-label="Para quién es la invitación" style="flex:1;min-width:220px">
+      <button class="btn primary" id="invCrear">Crear invitación</button></form>
+    <div id="invListo" hidden><div class="row wrapRow" style="gap:8px;margin-top:10px"><input id="lnk" readonly style="flex:1;min-width:260px" aria-label="Link de invitación">
+      <button class="btn primary" id="lnkCopiar" type="button">Copiar link</button><a class="btn" id="lnkWa" target="_blank" rel="noopener">Mandar por WhatsApp</a></div></div>
+    <span id="lnkMsg" class="small"></span></section>
   <div>
     <section class="card"><h2 style="margin-top:0">Registrar un pago recibido</h2>
       <form id="fp"><label for="pRev">Revendedor</label><select id="pRev" required>${revs.map((r) => `<option value="${r.id}">${esc(r.nickname || 'ID ' + r.id)}</option>`).join('')}</select>
@@ -274,7 +289,7 @@ async function cargar() {
   };
   verVentas();
   pintarRevendedores(revs, cuenta);
-  pintarLink();
+  prepararInvitacion();
   $('#fc').onsubmit = async (e) => {
     e.preventDefault();
     try { await apiPublicar('admin/config/colchon', { colchon: Number($('#cl').value) }); $('#clMsg').className = 'small ok-t'; $('#clMsg').textContent = 'Guardado: se aplica en el próximo cálculo de stock.'; }

@@ -1,7 +1,7 @@
 // supabase/functions/rev-prueba/index.ts
 //
 // Prueba de Fase 0 del dropshipping con revendedores en Mercado Libre. Hace solo tres cosas:
-//   GET  /conectar        → manda al revendedor a la pantalla de autorización de ML.
+//   GET  /conectar?i=…    → con una invitación vigente, manda al revendedor a la pantalla de autorización de ML.
 //   GET  /callback        → ML devuelve acá al revendedor con un código; lo canjeamos por las credenciales de su
 //                           cuenta y las guardamos en rev_revendedores. La página que ve el revendedor no muestra nada sensible.
 //   POST /notificaciones  → ML avisa acá de cada venta (topic orders_v2) de TODAS las cuentas que autorizaron la
@@ -10,12 +10,14 @@
 // Credenciales de la aplicación de ML (una app NUEVA, aparte de las de Pret y Lavan): secrets
 // ML_REV_CLIENT_ID y ML_REV_CLIENT_SECRET. Sin ellas la función no hace nada.
 //
-// Seguridad: el parámetro `state` va firmado (HMAC con el client_secret) y vence a los 30 minutos, así nadie puede
-// conectar una cuenta sin pasar por /conectar. Los avisos de ML no llevan firma: por eso este código no confía en su
+// Seguridad: para conectar hace falta una invitación creada por el administrador (de un solo uso, vence a los 7 días)
+// y la cuenta nueva queda 'pendiente' hasta que él la apruebe. El parámetro `state` lleva la invitación, va firmado
+// (HMAC con el client_secret) y vence a los 30 minutos, así nadie puede saltearse /conectar. Los avisos de ML no llevan firma: por eso este código no confía en su
 // contenido para nada importante (en la versión real cada aviso se vuelve a leer desde ML con el token del
 // revendedor antes de actuar).
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { esCodigo, estadoAlConectar, huella } from "../_shared/rev_invitacion.ts";
 
 const supabase = createClient(
   Deno.env.get("SUPABASE_URL")!,
@@ -41,18 +43,19 @@ async function firmar(texto: string): Promise<string> {
   return Array.from(new Uint8Array(sig)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-async function crearState(): Promise<string> {
-  const base = `${crypto.randomUUID()}.${Date.now()}`;
+async function crearState(invitacion: number): Promise<string> {
+  const base = `${crypto.randomUUID()}.${Date.now()}.${invitacion}`;
   return `${base}.${await firmar(base)}`;
 }
 
-async function stateValido(state: string): Promise<boolean> {
+/** Número de invitación que viaja en el `state`, o null si el state no es nuestro o venció. */
+async function invitacionDelState(state: string): Promise<number | null> {
   const partes = state.split(".");
-  if (partes.length !== 3) return false;
-  const [nonce, ts, firma] = partes;
-  if (firma !== await firmar(`${nonce}.${ts}`)) return false;
-  const edad = Date.now() - Number(ts);
-  return Number.isFinite(edad) && edad >= 0 && edad < STATE_VIDA_MS;
+  if (partes.length !== 4) return null;
+  const [nonce, ts, inv, firma] = partes;
+  if (firma !== await firmar(`${nonce}.${ts}.${inv}`)) return null;
+  const edad = Date.now() - Number(ts), id = Number(inv);
+  return Number.isFinite(edad) && edad >= 0 && edad < STATE_VIDA_MS && Number.isInteger(id) && id > 0 ? id : null;
 }
 
 function escapar(s: string): string {
@@ -66,14 +69,25 @@ h1{font-size:22px}p{color:#555;line-height:1.5}</style></head><body><h1>${escapa
   return new Response(html, { status, headers: { "Content-Type": "text/html; charset=utf-8" } });
 }
 
-async function conectar(): Promise<Response> {
+const sinInvitacion = () => pagina("Este link ya no sirve", "Las invitaciones se usan una sola vez y vencen a los 7 días. Pedile una nueva a quien te invitó.", 403);
+
+async function conectar(url: URL): Promise<Response> {
   if (!CLIENT_ID || !CLIENT_SECRET) return pagina("Todavía no está listo", "Falta configurar la aplicación. Avisale a quien te invitó.", 503);
-  const url = new URL(ML_AUTH);
-  url.searchParams.set("response_type", "code");
-  url.searchParams.set("client_id", CLIENT_ID);
-  url.searchParams.set("redirect_uri", REDIRECT_URI);
-  url.searchParams.set("state", await crearState());
-  return Response.redirect(url.toString(), 302);
+  const codigo = url.searchParams.get("i") ?? "";
+  if (!esCodigo(codigo)) return sinInvitacion();
+  const { data: inv, error } = await supabase.from("rev_invitaciones").select("id")
+    .eq("huella", await huella(codigo)).is("usada_at", null).gt("vence_at", new Date().toISOString()).maybeSingle();
+  if (error) {
+    console.error("rev_invitaciones:", error.message);
+    return pagina("No pudimos revisar la invitación", "Probá de nuevo en unos minutos.", 500);
+  }
+  if (!inv) return sinInvitacion();
+  const destino = new URL(ML_AUTH);
+  destino.searchParams.set("response_type", "code");
+  destino.searchParams.set("client_id", CLIENT_ID);
+  destino.searchParams.set("redirect_uri", REDIRECT_URI);
+  destino.searchParams.set("state", await crearState(Number(inv.id)));
+  return Response.redirect(destino.toString(), 302);
 }
 
 async function callback(url: URL): Promise<Response> {
@@ -81,9 +95,8 @@ async function callback(url: URL): Promise<Response> {
   if (url.searchParams.get("error")) return pagina("No se conectó la cuenta", "Cancelaste la autorización o Mercado Libre la rechazó. Podés volver a intentarlo desde el link que te pasaron.", 400);
   const code = url.searchParams.get("code") ?? "";
   const state = url.searchParams.get("state") ?? "";
-  if (!code || !state || !(await stateValido(state))) {
-    return pagina("El link venció", "Volvé a abrir el link que te pasaron para conectar tu cuenta.", 400);
-  }
+  const invitacion = code && state ? await invitacionDelState(state) : null;
+  if (!invitacion) return pagina("El link venció", "Volvé a abrir el link que te pasaron para conectar tu cuenta.", 400);
 
   const r = await fetch(`${ML_API}/oauth/token`, {
     method: "POST",
@@ -119,7 +132,27 @@ async function callback(url: URL): Promise<Response> {
   // registran sus ventas como ventas de revendedor).
   const { data: cfgPropias } = await supabase.from("rev_config").select("valor").eq("clave", "cuentas_propias").maybeSingle();
   const propias = Array.isArray(cfgPropias?.valor) ? (cfgPropias!.valor as number[]).map(Number) : [];
-  const estado = propias.includes(Number(t.user_id)) ? "pausado" : "activo";
+
+  // La invitación se gasta acá, de una sola vez: si dos personas abrieron el mismo link, entra solo la primera.
+  const ahora = new Date().toISOString();
+  const { data: gastada, error: eInv } = await supabase.from("rev_invitaciones").update({ usada_at: ahora, ml_user_id: t.user_id })
+    .eq("id", invitacion).is("usada_at", null).gt("vence_at", ahora).select("id");
+  if (eInv) {
+    console.error("rev_invitaciones usar:", eInv.message);
+    return pagina("No se pudo guardar", "Probá de nuevo en unos minutos.", 500);
+  }
+  if (!gastada?.length) return sinInvitacion();
+  // Si algo falla de acá en adelante, la invitación vuelve a quedar disponible.
+  const noGuardado = async (donde: string, motivo: string) => {
+    console.error(donde, motivo);
+    await supabase.from("rev_invitaciones").update({ usada_at: null, ml_user_id: null }).eq("id", invitacion);
+    return pagina("No se pudo guardar", "La conexión con Mercado Libre funcionó pero no pudimos guardarla. Avisá a quien te invitó.", 500);
+  };
+
+  const { data: anterior, error: eAnt } = await supabase.from("rev_revendedores").select("estado,aprobado_at,desactivado_at")
+    .eq("ml_user_id", t.user_id).maybeSingle();
+  if (eAnt) return await noGuardado("rev_revendedores leer:", eAnt.message);
+  const estado = estadoAlConectar(anterior, propias.includes(Number(t.user_id)));
 
   const { error } = await supabase.from("rev_revendedores").upsert({
     ml_user_id: t.user_id,
@@ -131,10 +164,9 @@ async function callback(url: URL): Promise<Response> {
     estado,
     actualizado_at: new Date().toISOString(),
   }, { onConflict: "ml_user_id" });
-  if (error) {
-    console.error("rev_revendedores upsert:", error.message);
-    return pagina("No se pudo guardar", "La conexión con Mercado Libre funcionó pero no pudimos guardarla. Avisá a quien te invitó.", 500);
-  }
+  if (error) return await noGuardado("rev_revendedores upsert:", error.message);
+  if (estado === "pendiente") return pagina("¡Listo! Tu cuenta quedó conectada", "Falta que Pret a Home la apruebe. Ya podés cerrar esta ventana.");
+  if (estado === "inactivo") return pagina("Tu cuenta quedó conectada", "Sigue desactivada: hablá con Pret a Home.");
   return pagina("¡Listo! Tu cuenta quedó conectada", "Ya podés cerrar esta ventana.");
 }
 
@@ -163,7 +195,7 @@ async function notificacion(req: Request): Promise<Response> {
 Deno.serve(async (req) => {
   const url = new URL(req.url);
   const ruta = url.pathname.replace(/\/+$/, "");
-  if (req.method === "GET" && ruta.endsWith("/conectar")) return await conectar();
+  if (req.method === "GET" && ruta.endsWith("/conectar")) return await conectar(url);
   if (req.method === "GET" && ruta.endsWith("/callback")) return await callback(url);
   if (ruta.endsWith("/notificaciones")) {
     if (req.method === "POST") return await notificacion(req);
