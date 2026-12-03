@@ -223,7 +223,7 @@ async function abrirPanel(sku) {
   // Por defecto se publica el producto completo, como lo tiene Pret: todos los colores con stock (pedido del usuario).
   st.sel = new Set(d.colores.filter(puedeColor).map((c) => c.sku));
   st.tra = !!d.item; st.cat = !d.item && d.colores.some((c) => c.catalogo);
-  st.marcaPropia = false; st.marca = '';
+  st.marcaPropia = false; st.marca = ''; st.masDatos = false; st.titulo = ''; st.modelo = '';
   // Precio por ganancia neta (opción por defecto): se calcula en el servidor con la comisión, el cargo fijo y el envío reales.
   st.ganancia = Number(d.ganancia_defecto ?? 10); st.modoPrecio = 'margen'; st.manual = {};   // manual[sku][tipo]: cada color con su precio
   st.tipos = new Set(['gold_special']); st.pausada = false;
@@ -330,6 +330,22 @@ function preciosPorColor(cs, tipos) {
       <div style="flex:1;min-width:200px"><b class="small">${esc(nombreColor(c.sku))}</b><div class="muted small">${esc(c.sku)} · tu costo ${c.costo_mayorista != null ? peso0(c.costo_mayorista) : 'a definir'}${Number(c.precio_minimo) ? ` · mínimo ${peso0(c.precio_minimo)}` : ''}</div></div>
       ${tipos.map((t) => campoColor(c.sku, st.d.colores.indexOf(c), t)).join('')}</div>`).join('')}</div>`;
 }
+// Título y modelo propios (opcionales, solo con mi marca). Vacíos = como hoy. El servidor los vuelve a controlar.
+const nombraPret = (s) => /\bpret\b|pret\s*[aà]\s*home|pretahome/i.test(s);
+const limpio = (s) => s.replace(/\s+/g, ' ').trim();
+const propios = () => (st.tra && st.marcaPropia ? { marca: st.marca.trim(), titulo: limpio(st.titulo) || null, modelo: limpio(st.modelo) || null } : { marca: null });
+function ejemploTitulo() {
+  const color = elegidos()[0]?.color || '';
+  let t = limpio(st.titulo);
+  if (color && t.toLowerCase().endsWith(' ' + color.toLowerCase())) t = t.slice(0, -color.length).trim();
+  return [t, color].filter(Boolean).join(' ');
+}
+function datosPropios(it) {
+  if (!st.masDatos) return '<p class="small" style="margin:8px 0 0"><a href="#" data-mas>+ Cambiar también el título y el modelo (opcional)</a></p>';
+  return `<label for="dpTitulo" style="margin-top:10px">Título <span class="muted">(opcional · ${st.titulo.length}/60)</span></label><input id="dpTitulo" maxlength="60" value="${esc(st.titulo)}" placeholder="Vacío: el de Pret a Home, con tu marca" autocomplete="off" style="width:100%">
+    <p class="muted small" style="margin:4px 0 0">${limpio(st.titulo) ? `Va a quedar parecido a <b>${esc(ejemploTitulo())}</b>. ` : ''}El título final lo arma Mercado Libre: le agrega al final el color de cada publicación. Si querés que se lea tu marca, escribila.</p>
+    <label for="dpModelo" style="margin-top:10px">Modelo <span class="muted">(opcional)</span></label><input id="dpModelo" maxlength="60" value="${esc(st.modelo)}" placeholder="Vacío: ${esc(it.modelo ? 'queda «' + it.modelo + '»' : 'como el de Pret a Home')}" autocomplete="off" style="width:100%">`;
+}
 function cuantas() {
   const cs = elegidos(), t = st.tipos.size;
   return (st.tra && st.d.item ? cs.length * t : 0) + (st.cat ? cs.filter((c) => c.catalogo).length * t : 0);
@@ -358,6 +374,10 @@ function pintarPanel() {
   const barato = celdas.find((x) => x.precio > 0 && x.precio < Number(x.c.precio_minimo ?? 0));
   if (barato) problemas.push(`El precio mínimo${varios ? ` de ${nombreColor(barato.c.sku)}` : ''} es ${peso0(barato.c.precio_minimo)}.`);
   if (st.tra && st.marcaPropia && st.marca.trim().length < 2) problemas.push('Escribí el nombre de tu marca.');
+  if (st.tra && st.marcaPropia) for (const [que, v] of [['El título', limpio(st.titulo)], ['El modelo', limpio(st.modelo)]]) {
+    if (v.length === 1) problemas.push(`${que} es demasiado corto.`);
+    else if (nombraPret(v)) problemas.push(`${que} no puede nombrar a Pret.`);
+  }
   if (n > MAX_PUB) problemas.push(`Son ${n} publicaciones; el máximo por vez es ${MAX_PUB}.`);
   if (cs.length && n === 0) problemas.push('Ninguno de los colores elegidos tiene catálogo: tildá también tradicional.');
 
@@ -383,8 +403,8 @@ function pintarPanel() {
       ${it?.marca_propia && st.tra ? `<div class="paso"><h3>3 · Marca</h3><div class="opciones">
         <label class="op"><input type="radio" name="marca" data-k="marcaPret" ${st.marcaPropia ? '' : 'checked'}><span>Tal cual, marca ${esc(it.marca)}<span class="muted">Con el código de barras de Pret</span></span></label>
         <label class="op"><input type="radio" name="marca" data-k="marcaMia" ${st.marcaPropia ? 'checked' : ''}><span>Con mi marca<span class="muted">Sin código de barras; "Pret" se reemplaza en título y descripción</span></span></label>
-      </div>${st.marcaPropia ? `<label for="dpMarca" style="margin-top:8px">Nombre de tu marca</label><input id="dpMarca" maxlength="60" value="${esc(st.marca)}" placeholder="Ej.: Casa Nube" autocomplete="off">` : ''}
-      ${st.cat ? '<p class="muted small" style="margin:6px 0 0">En catálogo la marca no se cambia: va con la marca original.</p>' : ''}</div>`
+      </div>${st.marcaPropia ? `<label for="dpMarca" style="margin-top:8px">Nombre de tu marca</label><input id="dpMarca" maxlength="60" value="${esc(st.marca)}" placeholder="Ej.: Casa Nube" autocomplete="off">${datosPropios(it)}` : ''}
+      ${st.cat ? `<p class="muted small" style="margin:6px 0 0">En catálogo no se puede cambiar la marca${st.marcaPropia ? ', el título ni el modelo' : ''}: va como la ficha original.</p>` : ''}</div>`
       : it && st.tra ? `<div class="paso"><h3>3 · Marca</h3><p class="muted small" style="margin:0">Va con la marca original (${esc(it.marca || 'del proveedor')}). Solo los productos marca Pret se pueden publicar con tu marca.</p></div>` : ''}
 
       <div class="paso"><h3>${it && st.tra ? '4' : '3'} · Cuotas</h3><div class="opciones">
@@ -432,7 +452,7 @@ function pintarResultados() {
       <div class="muted small">${ok} de ${r.length} ${r.length === 1 ? 'publicación creada' : 'publicaciones creadas'}. Ya quedan vinculadas: las ves en Mis publicaciones.</div></div><button class="btn sm" data-cerrar>Cerrar</button></div>
     <div class="dp-cuerpo"><div class="res">${r.map((x) => `<div class="${x.ok ? 'ok' : 'no'}">
       <b>${esc(color(x.sku))}</b> · ${TIPO[x.tipo]} · ${VENTA[x.tipo_venta] || x.tipo_venta} <span class="muted small">${esc(x.sku)}</span>
-      <div class="small">${x.ok ? `<a href="${esc(x.permalink || 'https://articulo.mercadolibre.com.ar/' + x.ml_item_id)}" target="_blank" rel="noopener">${esc(x.ml_item_id)} ↗</a> · ${x.estado === 'paused' ? 'pausada' : 'activa'}` : `<span class="err">${esc(x.error)}</span>`}${x.aviso ? `<div class="warn-t">${esc(x.aviso)}</div>` : ''}</div></div>`).join('')}</div>
+      <div class="small">${x.ok && x.titulo ? `<div>${esc(x.titulo)}</div>` : ''}${x.ok ? `<a href="${esc(x.permalink || 'https://articulo.mercadolibre.com.ar/' + x.ml_item_id)}" target="_blank" rel="noopener">${esc(x.ml_item_id)} ↗</a> · ${x.estado === 'paused' ? 'pausada' : 'activa'}` : `<span class="err">${esc(x.error)}</span>`}${x.aviso ? `<div class="warn-t">${esc(x.aviso)}</div>` : ''}</div></div>`).join('')}</div>
       ${[...new Set(r.filter((x) => x.faltan_medidas).map((x) => x.sku))].map((s) => formMedidas(s, color(s), 'data-uno')).join('')}</div>
     <div class="dp-pie"><div class="grow"></div><a class="btn" href="publicaciones.html">Ir a Mis publicaciones</a><button class="btn primary" data-cerrar>Cerrar</button></div>`;
 }
@@ -444,6 +464,7 @@ dp.addEventListener('click', (e) => {
   if (bg) { st.ganancia = Number(bg.dataset.gan); st.modoPrecio = 'margen'; redibujar(); return; }
   const bj = e.target.closest('[data-bajar]');
   if (bj) { const t = bj.dataset.bajar, sku = bj.dataset.bsku, precio = cotDe(sku, t).bajar.precio; aMano(); ponerPrecio(sku, t, precio); redibujar(); return; }
+  if (e.target.closest('[data-mas]')) { e.preventDefault(); st.masDatos = true; redibujar(); $('#dpTitulo', dp)?.focus(); return; }
   const t = e.target.closest('[data-todos]');
   if (t) { e.preventDefault(); st.sel = new Set(t.dataset.todos === '1' ? st.d.colores.filter(puedeColor).map((c) => c.sku) : []); pintarPanel(); }
 });
@@ -482,6 +503,8 @@ dp.addEventListener('input', (e) => {
   else if (e.target.dataset.ptodos) { aMano(); for (const c of elegidos()) ponerPrecio(c.sku, e.target.dataset.ptodos, e.target.value); }
   else if (e.target.id === 'dpGan') { st.ganancia = Number(e.target.value) || 0; st.modoPrecio = 'margen'; }
   else if (e.target.id === 'dpMarca') st.marca = e.target.value;
+  else if (e.target.id === 'dpTitulo') st.titulo = e.target.value;
+  else if (e.target.id === 'dpModelo') st.modelo = e.target.value;
   else return;
   const foco = e.target.id, pos = e.target.selectionStart;
   pintarPanel();
@@ -501,7 +524,7 @@ dp.addEventListener('submit', async (e) => {
     const tra = fallidos.some((x) => x.tipo === 'tradicional'), cat = fallidos.some((x) => x.tipo === 'catalogo');
     const r = await apiPublicar('publicar', {
       item_id: tra ? st.d.item?.id ?? null : null, skus: [sku], tradicional: tra, catalogo: cat,
-      marca: tra && st.marcaPropia ? st.marca.trim() : null, ...preciosDe([...new Set(fallidos.map((x) => x.tipo_venta))], [sku]),
+      ...(tra ? propios() : { marca: null }), ...preciosDe([...new Set(fallidos.map((x) => x.tipo_venta))], [sku]),
       pausada: st.pausada,
     });
     st.resultados = [...st.resultados.filter((x) => !(x.sku === sku && x.faltan_medidas)), ...(r.resultados || [])];
@@ -522,7 +545,7 @@ async function publicarYa() {
   try {
     const r = await apiPublicar('publicar', {
       item_id: st.d.item?.id ?? null, skus, tradicional: st.tra && !!st.d.item, catalogo: st.cat,
-      marca: st.tra && st.marcaPropia ? st.marca.trim() : null, ...preciosDe([...st.tipos], skus), pausada: st.pausada,
+      ...propios(), ...preciosDe([...st.tipos], skus), pausada: st.pausada,
     });
     st.resultados = r.resultados || [];
   } catch (e) {

@@ -343,3 +343,64 @@ Deno.test("pedido de publicación con precio por color (2/12/2026)", () => {
   const sin = leerPedido(base);
   assert(sin.ok && sin.pedido.preciosSku === undefined);
 });
+
+// ── Título y modelo propios al publicar con marca propia (3/12/2026) ──
+const itPropio: ItemML = {
+  id: "MLA9", title: "Cortina Black Out Pret 140x220 Cm Blanco", category_id: "MLA1", sale_terms: [],
+  attributes: [{ id: "BRAND", value_name: "Pret." }, { id: "MODEL", value_name: "Black Out", value_id: "123" }],
+  variations: [
+    { id: 1, attribute_combinations: [{ id: "COLOR", value_name: "Blanco" }] },
+    { id: 2, attribute_combinations: [{ id: "COLOR", value_name: "Gris Claro" }] },
+  ],
+};
+const armarPropio = (n: number, extra: Record<string, unknown>) =>
+  payloadTradicional(itPropio, { variacion: itPropio.variations![n], fotos: ["x"], precio: 100, cantidad: 1, tipoVenta: "gold_special", marca: "Casa Nube", ...extra }) as { family_name: string; attributes: { id: string; value_name?: string; value_id?: string }[]; title?: string };
+const modeloDe = (p: ReturnType<typeof armarPropio>) => p.attributes.filter((a) => a.id === "MODEL");
+
+Deno.test("sin título ni modelo propios, la publicación queda como siempre", () => {
+  const p = armarPropio(0, { titulo: null, modelo: null });
+  assertEquals(p, armarPropio(0, {}));
+  assertEquals(p.family_name, "Cortina Black Out Casa Nube 140x220 Cm");
+  assertEquals(modeloDe(p), [{ id: "MODEL", value_name: "Black Out", value_id: "123" }]);
+});
+
+Deno.test("título y modelo propios van como family_name y MODEL (sin el código del modelo viejo)", () => {
+  const p = armarPropio(0, { titulo: "Cortina Opaca Living 140x220", modelo: "Nórdica" });
+  assertEquals(p.family_name, "Cortina Opaca Living 140x220");
+  assertEquals(modeloDe(p), [{ id: "MODEL", value_name: "Nórdica" }]);
+  assertEquals(p.title, undefined); // ML no deja mandar el título: lo arma desde family_name
+});
+
+Deno.test("si la publicación de Pret no tiene modelo, se agrega el propio", () => {
+  const it = { ...itPropio, attributes: [{ id: "BRAND", value_name: "Pret." }] };
+  const p = payloadTradicional(it, { variacion: it.variations![0], fotos: ["x"], precio: 1, cantidad: 1, tipoVenta: "gold_pro", marca: "Casa Nube", modelo: "Nórdica" }) as ReturnType<typeof armarPropio>;
+  assertEquals(modeloDe(p), [{ id: "MODEL", value_name: "Nórdica" }]);
+});
+
+Deno.test("un título propio que termina en un color queda igual para todos los colores", () => {
+  const titulo = "Cortina Opaca Living Gris Claro";
+  assertEquals(armarPropio(0, { titulo }).family_name, "Cortina Opaca Living");
+  assertEquals(armarPropio(1, { titulo }).family_name, "Cortina Opaca Living");
+});
+
+Deno.test("con la marca original no se cambia ni el título ni el modelo", () => {
+  const p = armarPropio(0, { marca: null, titulo: "Otro Título", modelo: "Otro" });
+  assertEquals(p.family_name, "Cortina Black Out Pret 140x220 Cm");
+  assertEquals(modeloDe(p)[0].value_name, "Black Out");
+});
+
+Deno.test("el pedido del portal: título y modelo opcionales, controlados y solo con marca propia en tradicional", () => {
+  const base = { skus: ["A"], tradicional: true, tipos_venta: ["gold_special"], precio: 100, marca: "Casa Nube" };
+  const leer = (x: Record<string, unknown>) => leerPedido({ ...base, ...x });
+  const ok = leer({ titulo: "  Cortina   Opaca ", modelo: " Nórdica " });
+  assert(ok.ok);
+  assertEquals([ok.pedido.titulo, ok.pedido.modelo], ["Cortina Opaca", "Nórdica"]);
+  const vacio = leer({ titulo: "  ", modelo: null });
+  assert(vacio.ok && !("titulo" in vacio.pedido) && !("modelo" in vacio.pedido));
+  for (const x of [{ titulo: "a".repeat(61) }, { modelo: "x" }, { titulo: "Cortina Pret Blanca" }, { modelo: "PretaHome" }]) assert(!leer(x).ok, JSON.stringify(x));
+  assert(leer({ titulo: "Cortina para interpretar" }).ok);
+  for (const x of [{ marca: null }, { tradicional: false, catalogo: true }]) {
+    const r = leer({ ...x, titulo: "Cortina Opaca", modelo: "Nórdica" });
+    assert(r.ok && !("titulo" in r.pedido) && !("modelo" in r.pedido));
+  }
+});

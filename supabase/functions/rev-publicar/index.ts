@@ -92,7 +92,7 @@ async function preparar(rev: Revendedor, jwt: string, b: Json): Promise<Response
   const pics = new Map((item?.pictures ?? []).map((p) => [p.id, p.secure_url || p.url || ""]));
   const marca = item ? marcaDe(item) : null;
   return json({
-    item: item ? { id: item.id, titulo: item.title, permalink: tra?.permalink, marca, marca_propia: esMarcaPropia(marca, propias) } : null,
+    item: item ? { id: item.id, titulo: item.title, permalink: tra?.permalink, marca, modelo: item.attributes?.find((a) => a.id === "MODEL")?.value_name ?? null, marca_propia: esMarcaPropia(marca, propias) } : null,
     seleccionado: sku,
     tipos_venta: TIPOS_VENTA,
     comision_ml: comision,
@@ -178,7 +178,7 @@ async function publicarUno(rev: Revendedor, b: Json): Promise<Response> {
   if (!tokRev) return fallo("Tu cuenta de Mercado Libre se desconectó: pedile a Pret a Home el link para reconectarla.", 409);
   const resultados = await publicarProducto(rev, tokRev, tokPret, {
     itemId, skus: p.skus, precios: new Map(p.skus.map((s) => [s, p.precio])), cantidades: new Map(p.skus.map((s) => [s, d.stock(s)])),
-    tradicional: p.tradicional, catalogo: p.catalogo, marca: p.marca, tiposVenta: p.tiposVenta, pausada: p.pausada,
+    tradicional: p.tradicional, catalogo: p.catalogo, marca: p.marca, titulo: p.titulo, modelo: p.modelo, tiposVenta: p.tiposVenta, pausada: p.pausada,
     recargoCuotas: p.recargoCuotas, comision: await comisionMLEstimada(), preciosTipo: p.preciosTipo, preciosSku: p.preciosSku,
   });
   console.log(`rev-publicar ${rev.nickname ?? rev.id}: ${resultados.filter((r) => r.ok).length} creadas, ${resultados.filter((r) => !r.ok).length} con error`);

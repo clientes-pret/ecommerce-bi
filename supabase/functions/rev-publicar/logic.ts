@@ -115,6 +115,19 @@ export function marcaValida(m: unknown): string | null {
   return s;
 }
 
+/** Largo máximo del título y del modelo propios (el título es el `family_name`, que ML limita a 60 en estas categorías). */
+export const MAX_TITULO = 60;
+export const MAX_MODELO = 60;
+
+/** Título o modelo que escribe el revendedor al publicar con su marca. Opcional: vacío = null (queda el de Pret a Home). */
+export function textoPropio(v: unknown, que: "El título" | "El modelo", max: number): { ok: true; valor: string | null } | { ok: false; error: string } {
+  const s = String(v ?? "").replace(/\s+/g, " ").trim();
+  if (!s) return { ok: true, valor: null };
+  if (s.length < 2 || s.length > max) return { ok: false, error: `${que} tiene que tener entre 2 y ${max} letras.` };
+  if (/\bpret\b|pret\s*[aà]\s*home|pretahome/i.test(s)) return { ok: false, error: `${que} no puede nombrar a Pret: es tu publicación con tu marca.` };
+  return { ok: true, valor: s };
+}
+
 const sinAcentos = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
 /** Nombre del producto para ML (family_name, máx. 60). ML le agrega el color al final, así que si el título de Pret ya
@@ -140,6 +153,8 @@ export interface OpcionesTradicional {
   cantidad: number;
   tipoVenta: TipoVenta;
   marca: string | null;          // null = tal cual (marca original)
+  titulo?: string | null;        // título propio (solo con marca propia); vacío = el de Pret con la marca reemplazada
+  modelo?: string | null;        // modelo propio (solo con marca propia); vacío = el de Pret
 }
 
 /** Publicación tradicional de UN color (modelo nuevo de ML: family_name + atributos del color). */
@@ -157,7 +172,8 @@ export function payloadTradicional(it: ItemML, o: OpcionesTradicional): Record<s
       : /pret/i.test(String(a.value_name)) ? { id: a.id, value_name: reemplazarMarca(String(a.value_name), o.marca!) } : a);
     if (!attrs.some((a) => a.id === "BRAND")) attrs.push({ id: "BRAND", value_name: o.marca });
     attrs.push({ id: "EMPTY_GTIN_REASON", value_name: SIN_GTIN });
-    familia = reemplazarMarca(familia, o.marca);
+    familia = o.titulo || reemplazarMarca(familia, o.marca);
+    if (o.modelo) attrs = [...attrs.filter((a) => a.id !== "MODEL"), { id: "MODEL", value_name: o.modelo }];
   } else if (va.get("GTIN")?.value_name) {
     attrs.push({ id: "GTIN", value_name: va.get("GTIN")!.value_name });
   }
@@ -165,6 +181,9 @@ export function payloadTradicional(it: ItemML, o: OpcionesTradicional): Record<s
     ...(o.variacion.attribute_combinations ?? []).filter((a) => a.id === "COLOR").map((a) => a.value_name),
     ...(it.variations?.length ? [] : (it.attributes ?? []).filter((a) => a.id === "COLOR" || a.id === "MAIN_COLOR").map((a) => a.value_name)),
   ];
+  // Un título propio es el mismo para todos los colores: si termina en el nombre de CUALQUIERA de ellos se le saca, para
+  // que ML no los separe en productos distintos (ni quede "… Bordó Azul").
+  if (o.marca && o.titulo) colores.push(...(it.variations ?? []).flatMap((v) => (v.attribute_combinations ?? []).map((a) => a.value_name)));
   return {
     family_name: nombreFamilia(familia, colores),
     category_id: it.category_id,
@@ -216,6 +235,8 @@ export interface Pedido {
   tradicional: boolean;
   catalogo: boolean;
   marca: string | null;
+  titulo?: string;                 // título y modelo propios: solo en la tradicional con marca propia
+  modelo?: string;
   precio: number;
   tiposVenta: TipoVenta[];
   pausada: boolean;
@@ -242,6 +263,15 @@ export function leerPedido(b: Record<string, unknown>): { ok: true; pedido: Pedi
   if (b.marca != null && String(b.marca).trim() !== "") {
     marca = marcaValida(b.marca);
     if (!marca) return { ok: false, error: "La marca tiene que tener entre 2 y 60 letras y no puede ser Pret." };
+  }
+  // Sin marca propia (o solo catálogo, que no deja cambiar nada) el título y el modelo se ignoran.
+  const propios: { titulo?: string; modelo?: string } = {};
+  if (marca && tradicional) {
+    const t = textoPropio(b.titulo, "El título", MAX_TITULO), m = textoPropio(b.modelo, "El modelo", MAX_MODELO);
+    if (!t.ok) return t;
+    if (!m.ok) return m;
+    if (t.valor) propios.titulo = t.valor;
+    if (m.valor) propios.modelo = m.valor;
   }
   const total = skus.length * tiposVenta.length * ((tradicional ? 1 : 0) + (catalogo ? 1 : 0));
   if (total > MAX_PUBLICACIONES_POR_PEDIDO) {
@@ -272,7 +302,7 @@ export function leerPedido(b: Record<string, unknown>): { ok: true; pedido: Pedi
       }
     }
   }
-  return { ok: true, pedido: { skus, tradicional, catalogo, marca, precio, tiposVenta, pausada: b.pausada === true, recargoCuotas, ...(preciosTipo ? { preciosTipo } : {}), ...(preciosSku ? { preciosSku } : {}) } };
+  return { ok: true, pedido: { skus, tradicional, catalogo, marca, ...propios, precio, tiposVenta, pausada: b.pausada === true, recargoCuotas, ...(preciosTipo ? { preciosTipo } : {}), ...(preciosSku ? { preciosSku } : {}) } };
 }
 
 // ───────────────────────── Publicación masiva ─────────────────────────

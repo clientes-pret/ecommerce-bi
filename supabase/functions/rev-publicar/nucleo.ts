@@ -157,6 +157,7 @@ export function coloresDe(it: ItemML): { sku: string; color: string | null; vari
 export interface Resultado {
   sku: string; tipo: "tradicional" | "catalogo"; tipo_venta: TipoVenta; ok: boolean; ml_item_id?: string; permalink?: string; estado?: string;
   error?: string; aviso?: string; precio?: number;
+  titulo?: string;          // cómo quedó el título en ML (lo arma ML a partir del nombre que se manda)
   faltan_medidas?: boolean; // ML pide las medidas del paquete y no hay: el portal se las pide al revendedor
 }
 
@@ -175,6 +176,8 @@ export interface PedidoProducto {
   tradicional: boolean;
   catalogo: boolean;
   marca: string | null;            // ya controlado: solo si el producto es marca Pret
+  titulo?: string;                 // título y modelo propios (publicar de a uno, con marca propia)
+  modelo?: string;
   tiposVenta: TipoVenta[];
   pausada: boolean;
   recargoCuotas: number;           // % extra en Premium para que la ganancia quede igual que en Clásica
@@ -278,10 +281,10 @@ export async function publicarProducto(rev: Revendedor, tokRev: string, tokPret:
     if (errV.length) return anotar({ ...base, error: "Mercado Libre no lo acepta: " + errV.join(" · ") });
     const c = await mlEnviar(tokRev, "POST", "/items", payload);
     const errC = erroresML(c.status, c.body);
-    const it = c.body as { id?: string; permalink?: string; status?: string } | null;
+    const it = c.body as { id?: string; permalink?: string; status?: string; title?: string } | null;
     if (faltanMedidas(errC)) return anotar({ ...base, error: MSJ_MEDIDAS, faltan_medidas: true });
     if (errC.length || !it?.id) return anotar({ ...base, error: "No se pudo crear: " + (errC.join(" · ") || `HTTP ${c.status}`) });
-    const r: Resultado = { ...base, ok: true, ml_item_id: it.id, permalink: it.permalink, estado: it.status };
+    const r: Resultado = { ...base, ok: true, ml_item_id: it.id, permalink: it.permalink, estado: it.status, ...(it.title ? { titulo: it.title } : {}) };
     if (calculado.envio_estimado) r.aviso = "El precio se calculó con un envío ESTIMADO por peso (Mercado Libre no informó el costo): revisá el precio.";
     if (descripcion) {
       const d = await mlEnviar(tokRev, "POST", `/items/${it.id}/description`, { plain_text: descripcion });
@@ -321,7 +324,7 @@ export async function publicarProducto(rev: Revendedor, tokRev: string, tokPret:
       for (const tv of pendientes) {
         await crear(col.sku, "tradicional", tv, conMedidas(payloadTradicional(item, {
           variacion: col.variacion, fotos: combinarFotos(quedan.map((i) => pics.get(i)!), cfg.fotos.filter((f): f is string => !!f)), precio: 0,   // el precio lo pone crear()
-          cantidad: p.cantidades.get(col.sku)!, tipoVenta: tv, marca: p.marca,
+          cantidad: p.cantidades.get(col.sku)!, tipoVenta: tv, marca: p.marca, titulo: p.titulo, modelo: p.modelo,
         }), guardadas), descripcion);
       }
     }
