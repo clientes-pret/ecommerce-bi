@@ -401,7 +401,7 @@ function pintarPanel() {
         ${varios ? preciosPorColor(cs, tipos) : ''}
         <div class="cuentas" style="grid-template-columns:repeat(auto-fit,minmax(250px,1fr))">${tipos.map((t) => { const g = grupos(t, cs); return g.length > 3 ? '' : g.map((x) => cuentaHTML(t, x, varios)).join(''); }).join('')}
           ${varios ? '' : `<div>Precio mínimo<b>${minimo ? peso0(minimo) : 'sin mínimo'}</b></div>`}
-          ${cs[0]?.precio_pret ? `<div>Pret a Home lo vende a<b>${peso0(cs[0].precio_pret)}</b></div>` : ''}
+          ${cs[0]?.precio_pret ? `<div>Precio de lista de Pret a Home<b>${peso0(cs[0].precio_pret)}</b><div class="muted small">Con promociones lo vende más bajo.</div></div>` : ''}
         </div></div>
 
       <div class="paso"><h3>${it && st.tra ? '6' : '5'} · Cómo queda en Mercado Libre</h3><div class="opciones">
