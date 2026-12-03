@@ -7,10 +7,11 @@ import { sb, $, $$, esc, qs, peso, peso0, fecha, fechaHora, hoy, parseMonto, LIN
 export { sb, $, $$, esc, qs, peso, peso0, fecha, fechaHora, hoy, parseMonto, LINK_RECUPERO, SUPABASE_ANON_KEY };
 import { SUPABASE_URL } from '../proveedores/app.js';
 import { veVentasRevendedores } from './permiso.js';
+import { apiUrl } from './api-url.js';
 
 // Función "Publicar en mi cuenta" (Edge Function rev-publicar). Para probar con la función corriendo en la compu:
-// agregar ?api=http://localhost:8000 a la dirección de la página.
-const API_PUBLICAR = (new URLSearchParams(location.search).get('api') || `${SUPABASE_URL}/functions/v1/rev-publicar`).replace(/\/+$/, '');
+// abrir la página en localhost y agregar ?api=http://localhost:8000 (publicada, ese parámetro se ignora).
+const API_PUBLICAR = apiUrl(location, `${SUPABASE_URL}/functions/v1/rev-publicar`);
 // Sesión cerrada en el servidor (por ejemplo, alguien tocó "Salir" en otro dispositivo con la versión vieja, que
 // cerraba todas): se borra la copia local y se manda a ingresar de nuevo, en vez de quedar trabado en "sesión venció".
 async function sesionCerrada() {

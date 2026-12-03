@@ -485,8 +485,21 @@
 // ─── API ────────────────────────────────────────────────────────────────────
 // Login propio del depósito (nombre + contraseña del depósito, distinta de la del tablero).
 // Queda guardado en el celular hasta tocar "Salir". La función es armado-api (al lado de reposicion-api).
-const ARMADO_API = new URLSearchParams(location.search).get("api")
-  || window.REPOSICION_API_URL.replace("reposicion-api", "armado-api");
+// `?api=` es solo para probar en la compu: vale únicamente si la página y el servidor pedido son locales. Publicada se
+// ignora, porque un link armado por otra persona se llevaría la contraseña. Misma regla que revendedores/api-url.js.
+function apiArmado(pagina, porDefecto) {
+  const locales = ["localhost", "127.0.0.1", "[::1]"];
+  const pedida = new URLSearchParams(pagina.search).get("api");
+  if (!pedida || !locales.includes(pagina.hostname)) return porDefecto;
+  try {
+    const u = new URL(pedida);
+    if (!["http:", "https:"].includes(u.protocol) || !locales.includes(u.hostname)) return porDefecto;
+    return u.href.replace(/\/+$/, "");
+  } catch {
+    return porDefecto;
+  }
+}
+const ARMADO_API = apiArmado(location, window.REPOSICION_API_URL.replace("reposicion-api", "armado-api"));
 
 const QUIEN_KEY = "armado_quien", CLAVE_KEY = "armado_clave";
 let quien = "", clave = "";
