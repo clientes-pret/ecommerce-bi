@@ -27,8 +27,9 @@ import { COLUMNAS_REVENDEDOR, mlGet, type Revendedor, tokenValido } from "../_sh
 import { procesarDescuentos } from "../_shared/descuento.ts";
 import {
   clasificarCancelada, type DevolucionML, type EnvioML, esAnteriorALaConexion, estadoDeOrden, fueDespachada, lineasDeOrden, lineasMixto,
-  MARCA_DEVOLUCION_AUTOMATICA, nuevoEstadoParaExistente, type OrdenML, type PublicacionRev, type ReclamoML, resumenReclamo, skuVinculado,
+  MARCA_DEVOLUCION_AUTOMATICA, nuevoEstadoParaExistente, type OrdenML, type ReclamoML, resumenReclamo, skuExacto, skuVinculado,
 } from "./logic.ts";
+import { publicacionesDeOrden } from "./publicaciones.ts";
 
 const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const MAX_AVISOS_POR_CORRIDA = 200;
@@ -76,12 +77,7 @@ async function procesar(): Promise<Json> {
   const ultimoPorOrden = new Map<string, { id: number; ml_user_id: number; resource: string }>();
   for (const a of avisos) ultimoPorOrden.set(`${a.ml_user_id}|${a.resource}`, a as { id: number; ml_user_id: number; resource: string });
 
-  // Mapas para reconocer SKU: publicaciones vinculadas por revendedor y catálogo habilitado.
-  const { data: pubsData } = await supabase.from("rev_publicaciones").select("revendedor_id,ml_item_id,ml_variation_id,sku").not("sku", "is", null).limit(20000);
-  const pubs = new Map<string, string>();
-  for (const p of (pubsData ?? []) as Array<{ revendedor_id: number; ml_item_id: string; ml_variation_id: number | null; sku: string }>) {
-    pubs.set(`${p.revendedor_id}|${p.ml_item_id}|${p.ml_variation_id ?? 0}`, p.sku);
-  }
+  // Catálogo habilitado, para reconocer el SKU escrito en la orden. Las publicaciones vinculadas se leen orden por orden.
   const catalogo = new Map<string, string>();
   for (let desde = 0;; desde += 1000) {
     const { data } = await supabase.from("rev_catalogo").select("sku").eq("habilitado", true).order("sku").range(desde, desde + 999);
@@ -128,20 +124,15 @@ async function procesar(): Promise<Json> {
         continue;
       }
 
-      // Sistema mixto: solo cuentan las publicaciones vinculadas. Se leen las de los ítems de esta orden.
-      let lineas;
-      if (rev.sistema_mixto) {
-        const { data: propias, error: pubError } = await supabase.from("rev_publicaciones").select("ml_item_id,ml_variation_id,sku")
-          .eq("revendedor_id", rev.id).in("ml_item_id", (orden.order_items ?? []).map((i) => i.item.id));
-        if (pubError) throw new Error(`rev_publicaciones: ${pubError.message}`);
-        lineas = lineasMixto(orden, (item, variacion) => skuVinculado((propias ?? []) as PublicacionRev[], item, variacion));
-      } else {
-        lineas = lineasDeOrden(
+      // Publicaciones vinculadas de los ítems de esta orden. En Sistema mixto solo cuentan esas.
+      const propias = await publicacionesDeOrden(supabase, rev.id, orden);
+      const lineas = rev.sistema_mixto
+        ? lineasMixto(orden, (item, variacion) => skuVinculado(propias, item, variacion))
+        : lineasDeOrden(
           orden,
-          (item, variacion) => pubs.get(`${rev.id}|${item}|${variacion ?? 0}`) ?? null,
+          (item, variacion) => skuExacto(propias, item, variacion),
           (skuMl) => catalogo.get(norm(skuMl)) ?? null,
         );
-      }
       const { data: existentesData, error: exError } = await supabase.from("rev_ordenes").select("id,sku,estado").eq("ml_order_id", orden.id);
       if (exError) throw new Error(`rev_ordenes: ${exError.message}`);
       const existentes = new Map(((existentesData ?? []) as Array<{ id: number; sku: string; estado: string }>).map((e) => [norm(e.sku), e]));

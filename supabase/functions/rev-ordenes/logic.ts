@@ -188,3 +188,8 @@ export function clasificarCancelada(
     ...(sola ? { devolver_auto_at: new Date(ahora.getTime() + DIAS_DEVOLUCION_AUTOMATICA * 86400_000).toISOString() } : {}),
   };
 }
+
+/** SKU de la publicación vinculada exactamente a ese ítem y variación (sin variación = 0). null = sin vincular. */
+export function skuExacto(pubs: PublicacionRev[], itemId: string, variationId: number | null): string | null {
+  return pubs.find((p) => p.ml_item_id === itemId && (p.ml_variation_id ?? 0) === (variationId ?? 0))?.sku ?? null;
+}
