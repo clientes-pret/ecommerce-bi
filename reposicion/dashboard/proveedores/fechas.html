@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fechas de entrega · Reposición</title>
+  <link rel="icon" href="icon-192.png">
+  <meta name="theme-color" content="#F5F4F0">
+  <link rel="stylesheet" href="estilo.css?v=13">
+  <style>
+    .btn[hidden] { display: none; }
+    .filtros { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .filtros select, .filtros input { width: auto; max-width: 230px; }
+    tr.cat th { background: var(--ink); color: #fff; text-align: left; font-size: 13px; letter-spacing: .02em; }
+    tr.cat th.r { text-align: right; }
+    tr.grupo th { background: var(--line-soft); cursor: pointer; text-align: left; font-weight: 600; }
+    tr.grupo th.r { text-align: right; }
+    tr.grupo th button { all: unset; cursor: pointer; display: block; width: 100%; }
+    tr.grupo th button:focus-visible { outline: 2px solid var(--brand); }
+    tr.medida th { text-align: left; color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; padding-top: 12px; }
+    td.n, th.r { text-align: right; font-variant-numeric: tabular-nums; }
+    .cant { width: 86px; text-align: right; }
+    input[type=checkbox].sel { width: 20px; height: 20px; min-height: 0; }
+    .barra-acciones { position: sticky; bottom: 0; z-index: 5; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 16px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; box-shadow: 0 -4px 16px rgba(0,0,0,.08); }
+    .barra-acciones[hidden] { display: none; }
+    .aviso { background: var(--warn-bg); border: 1px solid #F3C9A6; border-radius: var(--radius); padding: 12px 16px; margin: 0 0 16px; }
+    .aviso.ok { background: var(--ok-bg); border-color: #BFE3CD; }
+    dialog { border: 1px solid var(--line); border-radius: var(--radius); padding: 0; width: min(720px, 94vw); max-height: 88vh; color: var(--ink); }
+    dialog::backdrop { background: rgba(0,0,0,.4); }
+    dialog .cuerpo { padding: 18px 20px; overflow: auto; max-height: 60vh; }
+    dialog h2 { margin: 0; padding: 18px 20px 0; }
+    dialog .pie-d { display: flex; gap: 10px; justify-content: flex-end; padding: 12px 20px 18px; border-top: 1px solid var(--line); }
+    dialog label { display: block; margin: 10px 0 4px; font-weight: 600; }
+    .nota-fila { font-size: 12px; color: var(--muted); }
+    button.enlace { all: unset; cursor: pointer; color: var(--brand); text-decoration: underline; }
+    button.enlace:focus-visible { outline: 2px solid var(--brand); }
+    #dlg input[readonly] { width: 100%; font-size: 13px; }
+      tr.dia th { background: var(--ink); color: #fff; text-align: left; }
+    tr.dia.vencida th { background: #8A1C13; }
+    tr.dia th a { color: #fff; }
+    .fechas td { vertical-align: top; }
+  </style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<dialog id="dlg"></dialog>
+<script type="module">
+import { sb, $, $$, esc, guard, navReposicion, qs, fecha, hoy } from './app.js?v=20261204n';
+import { dialogoMover } from './mover.js?v=20261204n';
+import { compromisos } from './compromisos.js?v=20261204n';
+const perfil = await guard(['admin', 'dueno']);
+navReposicion(perfil, 'fechas');
+
+const num = (n) => Number(n || 0).toLocaleString('es-AR');
+const nombreDe = (f) => [f.nombre, f.color].filter(Boolean).join(' · ');
+let saldo = [], proveedores = [], lista = null, ultima = '';
+const vista = { tab: qs('ver') === 'notiene' ? 'notiene' : 'fechas', prov: qs('p') || '', q: '' };
+const marcadas = new Set();   // "proveedor|sku"
+const clave = (f) => `${f.proveedor}|${f.sku}`;
+
+async function cargar() {
+  const [{ data, error }, { data: provs }, { data: lotes, error: errLotes }] = await Promise.all([sb.rpc('prov_saldo'), sb.rpc('rec_proveedores'), sb.rpc('repo_lotes')]);
+  if (error) throw error;
+  if (errLotes) console.warn('No pude leer los ingresos detectados', errLotes);
+  saldo = data || [];
+  lista = compromisos(saldo, lotes || [], hoy());
+  proveedores = [...new Set([...(provs || []).map((x) => x.proveedor), ...saldo.map((d) => d.proveedor)])].filter(Boolean).sort((a, b) => a.localeCompare(b, 'es'));
+}
+
+const filtrar = (fs) => {
+  const q = vista.q.trim().toLowerCase();
+  return fs.filter((f) => (!vista.prov || f.proveedor === vista.prov) && (!q || `${f.proveedor} ${f.sku} ${f.nombre} ${f.color || ''}`.toLowerCase().includes(q)));
+};
+const actuales = () => filtrar(lista[vista.tab]);
+
+const comprometido = (f) => (f.respuesta.cantidad ? `<b>${num(f.respuesta.cantidad)} ${f.respuesta.unidad === 'bultos' ? 'bultos' : 'u.'}</b>` : '<span class="muted">no dijo cuánto</span>');
+const debe = (f) => [f.pend_u ? `${num(f.pend_u)} u.` : '', f.pend_b ? `${num(f.pend_b)} bultos` : ''].filter(Boolean).join(' · ') || '<span class="muted">sin pedido</span>';
+const falta30 = (f) => f.nec_dep + f.nec_full;
+
+function fila(f) {
+  const llego = f.llego ? '<div class="nota-fila ok-t">Parece que ya llegó</div>' : f.entro ? `<div class="nota-fila ok-t">Entraron ${num(f.entro)} u. desde que contestó</div>` : '';
+  return `<tr><td><input type="checkbox" class="sel" data-sel="${esc(clave(f))}" ${marcadas.has(clave(f)) ? 'checked' : ''} aria-label="Elegir ${esc(f.sku)}"></td>
+    <td><b>${esc(nombreDe(f))}</b><div class="nota-fila">${esc(f.sku)} · <button type="button" class="enlace" data-mover="${esc(clave(f))}">cambiar proveedor</button></div>${llego}</td>
+    <td><a href="pendientes.html?p=${encodeURIComponent(f.proveedor)}">${esc(f.proveedor)}</a></td>
+    ${vista.tab === 'notiene' ? '' : `<td class="n">${comprometido(f)}</td>`}
+    <td class="n">${debe(f)}</td><td class="n">${falta30(f) ? num(falta30(f)) : ''}</td><td>${fecha(f.respuesta.creado_at)}</td></tr>`;
+}
+
+const CAB = () => `<tr><th scope="col" style="width:40px"><input type="checkbox" class="sel" id="todas" aria-label="Elegir todo lo que se ve"></th><th scope="col">Producto</th><th scope="col">Proveedor</th>${vista.tab === 'notiene' ? '' : '<th scope="col" class="r">Compromete</th>'}<th scope="col" class="r">Pedido sin entregar</th><th scope="col" class="r">Falta 30 días</th><th scope="col">Contestó</th></tr>`;
+
+const diaLargo = (d) => new Date(d + 'T12:00:00').toLocaleDateString('es-AR', { weekday: 'long', day: '2-digit', month: '2-digit' });
+const cuantoSuma = (fs) => {
+  const u = fs.reduce((s, f) => s + (f.respuesta.unidad === 'bultos' ? 0 : f.respuesta.cantidad || 0), 0), b = fs.reduce((s, f) => s + (f.respuesta.unidad === 'bultos' ? f.respuesta.cantidad || 0 : 0), 0);
+  return [u ? `${num(u)} u.` : '', b ? `${num(b)} bultos` : ''].filter(Boolean).join(' · ');
+};
+
+function tabla() {
+  const filas = actuales(), cols = vista.tab === 'notiene' ? 6 : 7;
+  let html = '';
+  if (vista.tab === 'fechas') {
+    // Un renglón de título por día y proveedor, en orden de fecha.
+    const grupos = new Map();
+    for (const f of filas) { const k = `${f.respuesta.fecha}|${f.proveedor}`; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(f); }
+    html = [...grupos.entries()].sort((a, b) => a[0].localeCompare(b[0], 'es')).map(([, fs]) => {
+      const d = fs[0].respuesta.fecha, atraso = fs.some((f) => f.estado === 'vencida');
+      const cuando = d < hoy() ? (atraso ? 'vencida' : 'ya llegó') : d === hoy() ? 'es hoy' : `en ${Math.round((Date.parse(d) - Date.parse(hoy())) / 86400000)} días`;
+      return `<tr class="dia ${atraso ? 'vencida' : ''}"><th colspan="${cols}" scope="colgroup">${esc(diaLargo(d))} · ${esc(cuando)} — ${esc(fs[0].proveedor)} · ${num(fs.length)} ${fs.length === 1 ? 'producto' : 'productos'}${cuantoSuma(fs) ? ` · ${cuantoSuma(fs)}` : ''}</th></tr>` + fs.map(fila).join('');
+    }).join('');
+  } else {
+    html = [...filas].sort((a, b) => a.proveedor.localeCompare(b.proveedor, 'es') || (vista.tab === 'notiene' ? falta30(b) - falta30(a) : 0) || nombreDe(a).localeCompare(nombreDe(b), 'es')).map(fila).join('');
+  }
+  const vacio = { fechas: 'Todavía no hay fechas de entrega comprometidas con estos filtros.', sinfecha: 'No hay respuestas sin fecha.', notiene: 'Ningún proveedor marcó “No tengo”.' }[vista.tab];
+  $('#th').innerHTML = CAB();
+  $('#tb').innerHTML = html || `<tr><td colspan="${cols}" class="muted">${vacio}</td></tr>`;
+  const todas = $('#todas'), n = filas.filter((f) => marcadas.has(clave(f))).length;
+  todas.checked = n > 0 && n === filas.length; todas.indeterminate = n > 0 && n < filas.length;
+  todas.onchange = () => { filas.forEach((f) => (todas.checked ? marcadas.add(clave(f)) : marcadas.delete(clave(f)))); tabla(); };
+  $$('[data-sel]').forEach((c) => (c.onchange = () => { c.checked ? marcadas.add(c.dataset.sel) : marcadas.delete(c.dataset.sel); tabla(); }));
+  $$('[data-mover]').forEach((b) => (b.onclick = () => mover([b.dataset.mover])));
+  const barra = $('#barra'), k = actuales().filter((f) => marcadas.has(clave(f))).length;
+  barra.hidden = !k;
+  barra.innerHTML = k ? `<b>${num(k)} ${k === 1 ? 'elegido' : 'elegidos'}</b><button class="btn primary" id="bMover">Pasar a otro proveedor</button><button class="btn sm" id="bLimpiar">Limpiar</button>` : '';
+  if (k) { $('#bMover').onclick = () => mover(actuales().map(clave).filter((x) => marcadas.has(x))); $('#bLimpiar').onclick = () => { marcadas.clear(); tabla(); }; }
+}
+
+function mover(claves) {
+  const filas = lista[vista.tab].filter((f) => claves.includes(clave(f)));
+  if (!filas.length) return;
+  dialogoMover({ filas, proveedores, saldo, alTerminar: async (texto) => {
+    marcadas.clear(); ultima = texto;
+    try { await cargar(); } catch (e) { alert('Se guardó, pero no pude actualizar la pantalla: ' + e.message); }
+    pintar();
+  } });
+}
+
+function pintar() {
+  const f = filtrar(lista.fechas), de = (e) => f.filter((x) => x.estado === e), nt = filtrar(lista.notiene), sf = filtrar(lista.sinfecha);
+  const tarjeta = (titulo, fs, sub, clase = '') => `<div class="cc-card ${clase}"><div class="cc-label">${titulo}</div><div class="cc-valor">${num(fs.length)}</div><div class="cc-sub">${sub}</div></div>`;
+  const venc = de('vencida'), semana = de('semana'), despues = de('despues');
+  const conResp = [...new Set([...lista.fechas, ...lista.sinfecha, ...lista.notiene].map((x) => x.proveedor))].sort((a, b) => a.localeCompare(b, 'es'));
+  if (vista.prov && !conResp.includes(vista.prov)) conResp.push(vista.prov);
+  $('#app').innerHTML = `<div class="cabecera"><div><h1>Fechas de entrega</h1><p>Lo que los proveedores contestaron desde su link. La fecha no cambia ningún pedido: lo que llega se sigue cargando en Faltante por proveedor.</p></div><button class="btn" id="csv">Descargar Excel (CSV)</button></div>
+    <div class="centro-comando">${tarjeta('Fecha vencida', venc, venc.length ? `${cuantoSuma(venc) || 'productos'} sin registrar como llegado` : 'ninguna', venc.length ? 'alerta' : '')}
+      ${tarjeta('Hoy y próximos 7 días', semana, cuantoSuma(semana) || 'productos', 'destacada')}
+      ${tarjeta('Más adelante', despues, cuantoSuma(despues) || 'productos')}
+      ${tarjeta('No tienen', nt, `faltan ${num(nt.reduce((s, x) => s + falta30(x), 0))} u. en 30 días`, nt.length ? 'alerta' : '')}</div>
+    ${ultima ? `<div class="aviso ok">${ultima}</div>` : ''}
+    <section class="card tabla"><div class="cab" style="flex-wrap:wrap;gap:10px">
+      <div class="seg" role="group" aria-label="Qué ver">${[['fechas', `Con fecha (${f.length})`], ['sinfecha', `Sin fecha (${sf.length})`], ['notiene', `No tienen (${nt.length})`]].map(([k, t]) => `<button type="button" data-tab="${k}" aria-pressed="${vista.tab === k}">${t}</button>`).join('')}</div>
+      <div class="filtros"><select id="fProv" aria-label="Proveedor"><option value="">Todos los proveedores</option>${conResp.map((p) => `<option ${p === vista.prov ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>
+        <input id="fQ" placeholder="Producto, color o SKU…" aria-label="Buscar" value="${esc(vista.q)}"></div></div>
+      <div class="scroll"><table class="fechas" style="min-width:860px"><thead id="th"></thead><tbody id="tb"></tbody></table></div></section>
+    <div class="barra-acciones" id="barra" hidden></div>`;
+  $$('[data-tab]').forEach((b) => (b.onclick = () => { vista.tab = b.dataset.tab; marcadas.clear(); pintar(); }));
+  $('#fProv').onchange = (e) => { vista.prov = e.target.value; marcadas.clear(); pintar(); };
+  $('#fQ').oninput = (e) => { vista.q = e.target.value; tabla(); };
+  $('#csv').onclick = descargar;
+  tabla();
+}
+
+function descargar() {
+  const celda = (v) => { let t = String(v ?? ''); if (/^[=+\-@]/.test(t)) t = "'" + t; return `"${t.replace(/"/g, '""')}"`; };
+  const filas = [['Fecha de entrega', 'Proveedor', 'Producto', 'SKU', 'Compromete', 'Unidad', 'No tiene', 'Pedido sin entregar (u.)', 'Pedido sin entregar (bultos)', 'Falta 30 días (u.)', 'Contestó']];
+  for (const f of [...actuales()].sort((a, b) => String(a.respuesta.fecha || '').localeCompare(String(b.respuesta.fecha || '')) || a.proveedor.localeCompare(b.proveedor, 'es'))) {
+    const r = f.respuesta;
+    filas.push([r.fecha ? fecha(r.fecha) : '', f.proveedor, nombreDe(f), f.sku, r.cantidad, r.cantidad ? r.unidad : '', r.no_entrega ? 'SÍ' : '', f.pend_u, f.pend_b, falta30(f), fecha(r.creado_at)]);
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + filas.map((f) => f.map(celda).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+  a.download = `Fechas de entrega ${hoy()}.csv`;
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+$('#app').innerHTML = '<p class="muted"><span class="spin"></span> Cargando fechas…</p>';
+try { await cargar(); pintar(); } catch (e) { $('#app').innerHTML = `<p class="err">No pude cargar las respuestas: ${esc(e.message)}</p>`; }
+</script>
+</body>
+</html>

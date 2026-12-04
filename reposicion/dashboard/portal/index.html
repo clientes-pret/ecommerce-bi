@@ -7,63 +7,122 @@
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex, nofollow">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://fvkbclkofsggbvwcxipa.supabase.co; base-uri 'none'; form-action 'none'">
-  <title>Pedido pendiente · Pret a Home</title>
+  <title>Lo que necesitamos · Pret a Home</title>
   <link rel="icon" href="data:,">
   <meta name="theme-color" content="#F5F4F0">
   <style>
-    :root { --bg:#F5F4F0; --card:#fff; --ink:#1B1D21; --muted:#5B5F66; --line:#E3E1DA; --soft:#F0EEE8; --brand:#2449B8; --ok:#1F6F43; --ok-bg:#E3F3E9; --warn:#8A3A06; --warn-bg:#FDF0E6; --bad:#B42318; }
+    :root { --bg:#F5F4F0; --card:#fff; --ink:#1B1D21; --muted:#5B5F66; --line:#E3E1DA; --soft:#F0EEE8; --brand:#2449B8; --brand-bg:#EAF0FD; --ok:#1F6F43; --ok-bg:#E3F3E9; --warn:#8A3A06; --warn-bg:#FDF0E6; --bad:#B42318; --bad-bg:#FDECEA; --fecha:#B25E09; --fecha-bg:#FFF6E8; }
     * { box-sizing: border-box; }
     html, body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 system-ui, -apple-system, "Segoe UI", Arial, sans-serif; -webkit-text-size-adjust:100%; }
-    main { max-width: 760px; margin: 0 auto; padding: 16px 16px 110px; }
-    .card { background:var(--card); border:1px solid var(--line); border-radius:14px; overflow:hidden; }
-    .cab { padding: 16px; }
-    .cab small, .muted { color: var(--muted); font-size: 13px; }
-    h1 { margin: 2px 0 4px; font-size: 24px; }
-    .filtros { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
-    input, select, button { font: inherit; color: inherit; min-height: 42px; border:1px solid #C9C6BD; border-radius:10px; background:#fff; padding: 6px 10px; }
+    main { max-width: 1400px; margin: 0 auto; padding: 20px 20px 150px; }
+    input, select, button { font: inherit; color: inherit; min-height: 42px; border:1px solid #C9C6BD; border-radius:10px; background:#fff; padding: 6px 12px; }
     button { cursor:pointer; font-weight:600; }
     button.principal { background:var(--brand); border-color:var(--brand); color:#fff; }
     button:disabled { opacity:.55; cursor:default; }
     :focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
-    .filtros input[type=search] { flex:1 1 180px; }
-    .falta { margin: 8px 0 4px; font-size:15px; }
-    .falta b { font-size:22px; }
-    .urgente { display:inline-block; background:#FDECEA; color:var(--bad); border-radius:999px; padding:1px 8px; font-size:12px; font-weight:600; }
-    .vistas { display:flex; gap:6px; flex-wrap:wrap; margin-top:12px; }
-    .vistas button { min-height:36px; font-size:13px; }
-    .vistas button[aria-pressed="true"] { background:var(--brand); border-color:var(--brand); color:#fff; }
-    .categoria { display:flex; justify-content:space-between; gap:10px; background:var(--ink); color:#fff; padding:8px 16px; font-weight:600; font-size:13px; }
-    .grupo > button { all: unset; box-sizing: border-box; display:flex; justify-content:space-between; gap:10px; width:100%; cursor:pointer; padding: 12px 16px; background:var(--soft); border-bottom:1px solid var(--line); font-weight:600; }
-    .grupo > button:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
-    .grupo > button span:last-child { white-space: nowrap; }
-    .todo-grupo { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:10px 16px; border-bottom:1px solid var(--line); font-size:13px; color:var(--muted); }
-    .medida { padding: 10px 16px 0; font-size:12px; font-weight:600; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; }
-    .fila { padding: 10px 16px 12px; border-bottom:1px solid var(--line); }
-    .arriba { display:flex; justify-content:space-between; gap:12px; align-items:baseline; }
-    .arriba b { font-size:17px; white-space:nowrap; }
-    .respondido { margin-top:6px; padding:6px 10px; border-radius:8px; background:var(--ok-bg); color:var(--ok); font-size:13px; }
+    .muted { color:var(--muted); font-size:13px; }
+    .cab { display:flex; justify-content:space-between; gap:16px; flex-wrap:wrap; align-items:flex-end; }
+    h1 { margin:2px 0 0; font-size:30px; }
+    .pasos { display:flex; gap:10px; flex-wrap:wrap; margin:16px 0; padding:0; list-style:none; }
+    .pasos li { flex:1 1 220px; display:flex; gap:12px; align-items:center; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 16px; }
+    .pasos b { flex:none; width:30px; height:30px; border-radius:50%; background:var(--ink); color:#fff; display:flex; align-items:center; justify-content:center; }
+    .pasos li.clave { background:var(--fecha-bg); border-color:var(--fecha); }
+    .pasos li.clave b { background:var(--fecha); }
+    .vistas { display:grid; grid-template-columns:repeat(4, 1fr); gap:10px; }
+    .vistas button { display:flex; flex-direction:column; align-items:flex-start; gap:2px; text-align:left; padding:12px 16px; border-radius:12px; border:2px solid var(--line); font-weight:400; }
+    .vistas button strong { font-size:13px; text-transform:uppercase; letter-spacing:.04em; }
+    .vistas button em { font-style:normal; font-size:26px; font-weight:700; line-height:1.15; }
+    .vistas button span { font-size:13px; color:var(--muted); }
+    .vistas button[data-ver="urgente"] strong, .vistas button[data-ver="urgente"] em { color:var(--bad); }
+    .vistas button[aria-pressed="true"] { border-color:var(--brand); background:var(--brand-bg); box-shadow:0 0 0 1px var(--brand); }
+    .filtros { position:sticky; top:0; z-index:5; display:flex; gap:8px; flex-wrap:wrap; align-items:center; background:var(--bg); padding:12px 0; }
+    .filtros input[type=search] { flex:1 1 240px; }
+    .filtros select { max-width:100%; }
+    .filtros .check { display:flex; gap:8px; align-items:center; min-height:42px; padding:0 6px; font-weight:600; font-size:14px; }
+    .filtros .check input { width:20px; height:20px; min-height:0; }
+    .cuenta { display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; align-items:center; margin:0 0 8px; }
+    .cuenta button { min-height:34px; font-size:13px; }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:14px; overflow:hidden; }
+    .categoria { display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; background:var(--ink); color:#fff; padding:10px 18px; font-weight:600; }
+    .grupo-cab { display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; align-items:center; background:var(--soft); border-bottom:1px solid var(--line); padding:8px 18px; }
+    .grupo-cab > button { all:unset; cursor:pointer; flex:1 1 280px; font-weight:700; padding:8px 0; }
+    .grupo-cab > button small { display:block; font-weight:400; font-size:13px; color:var(--muted); }
+    .grupo-cab > button:focus-visible { outline:2px solid var(--brand); }
+    .todo-grupo { display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:13px; font-weight:600; color:var(--fecha); }
+    .todo-grupo input { border:2px solid var(--fecha); background:var(--fecha-bg); }
+    .columnas, .fila { display:grid; grid-template-columns:minmax(220px, 1fr) 130px 150px 190px 270px 110px; gap:14px; padding:12px 18px; border-bottom:1px solid var(--line); align-items:start; }
+    .columnas { padding-top:8px; padding-bottom:8px; font-size:12px; font-weight:600; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+    .columnas .col-fecha { color:var(--fecha); }
+    .fila.es-urgente { box-shadow:inset 4px 0 0 var(--bad); }
+    .fila.lista { background:#F3FAF5; }
+    .nombre { font-weight:700; font-size:16px; }
+    .urgente { display:inline-block; background:var(--bad-bg); color:var(--bad); border-radius:999px; padding:1px 8px; font-size:12px; font-weight:600; margin-right:6px; vertical-align:2px; }
+    .dato em { display:block; font-style:normal; font-size:20px; font-weight:700; }
+    .dato span { font-size:12px; color:var(--muted); }
+    .rotulo { display:none; font-size:12px; font-weight:600; color:var(--muted); }
+    .campo input[type=number] { width:100%; font-size:17px; }
+    .campo input[type=date] { width:100%; font-size:16px; border:2px solid var(--fecha); background:var(--fecha-bg); }
+    .campo input[type=date].puesta { border-color:var(--ok); background:var(--ok-bg); }
+    .campo input[type=date].falta-fecha { border-color:var(--bad); background:var(--bad-bg); }
+    .campo input:disabled { border:1px solid var(--line); background:var(--soft); }
+    .rapidos { display:flex; gap:6px; margin-top:6px; flex-wrap:wrap; }
+    .rapidos button { min-height:30px; padding:2px 10px; font-size:12px; border-radius:999px; }
+    .alerta { display:block; margin-top:4px; font-size:12px; font-weight:700; color:var(--bad); }
+    .alerta[hidden] { display:none; }
+    .no { display:flex; gap:8px; align-items:center; min-height:42px; font-size:14px; }
+    .no input { width:22px; height:22px; min-height:0; }
+    .respondido { margin-top:6px; padding:5px 10px; border-radius:8px; background:var(--ok-bg); color:var(--ok); font-size:13px; }
     .respondido.vieja { background:var(--warn-bg); color:var(--warn); }
-    .campos { display:flex; gap:8px; margin-top:8px; flex-wrap:wrap; }
-    .campos label { display:flex; flex-direction:column; gap:2px; font-size:12px; color:var(--muted); }
-    .campos input[type=number] { width: 104px; }
-    .no { display:flex; gap:8px; align-items:center; margin-top:8px; font-size:13px; color:var(--muted); }
-    .no input { width:20px; height:20px; min-height:0; }
-    .barra { position:fixed; left:0; right:0; bottom:0; background:var(--card); border-top:1px solid var(--line); padding:12px 16px calc(12px + env(safe-area-inset-bottom)); box-shadow:0 -4px 16px rgba(0,0,0,.08); }
+    .medida { padding:10px 18px 4px; font-size:13px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; border-bottom:1px solid var(--line); }
+    .barra { position:fixed; left:0; right:0; bottom:0; z-index:10; background:var(--card); border-top:2px solid var(--brand); padding:12px 20px calc(12px + env(safe-area-inset-bottom)); box-shadow:0 -4px 16px rgba(0,0,0,.1); }
     .barra[hidden] { display:none; }
-    .barra div { max-width:760px; margin:0 auto; }
-    .barra button { width:100%; }
-    .barra p { margin:6px 0 0; font-size:12px; color:var(--muted); text-align:center; }
-    .aviso { margin: 0 0 12px; padding: 12px 16px; border-radius:12px; background:var(--ok-bg); color:var(--ok); }
-    .aviso.error { background:#FDECEA; color:var(--bad); }
-    .vacio { padding: 24px 16px; text-align:center; color:var(--muted); }
+    .barra > div { max-width:1360px; margin:0 auto; display:flex; gap:12px; flex-wrap:wrap; align-items:center; justify-content:space-between; }
+    .barra .faltan { display:flex; gap:8px; flex-wrap:wrap; align-items:center; font-weight:700; color:var(--bad); }
+    .barra .faltan[hidden] { display:none; }
+    .barra .faltan input { border:2px solid var(--fecha); background:var(--fecha-bg); }
+    .barra .enviar { margin-left:auto; display:flex; flex-direction:column; align-items:stretch; gap:2px; }
+    .barra .enviar button { min-width:280px; min-height:48px; font-size:16px; }
+    .barra .enviar span { font-size:12px; color:var(--muted); text-align:center; }
+    .aviso { margin:0 0 12px; padding:12px 16px; border-radius:12px; background:var(--ok-bg); color:var(--ok); font-weight:600; }
+    .aviso.error { background:var(--bad-bg); color:var(--bad); }
+    #ocultos { margin-top:14px; }
+    .ver-ocultos { background:none; border-style:dashed; color:var(--muted); width:100%; text-align:left; margin-bottom:8px; }
+    .oculto { display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; align-items:center; padding:10px 18px; border-bottom:1px solid var(--line); }
+    .vacio { padding:32px 16px; text-align:center; color:var(--muted); }
+    @media (max-width: 1060px) {
+      .columnas { display:none; }
+      .fila { grid-template-columns:1fr 1fr; gap:10px 12px; }
+      .fila .prod, .fila .campo.fecha { grid-column:1 / -1; }
+      .rotulo { display:block; }
+      .vistas { grid-template-columns:1fr 1fr; }
+    }
+    @media (max-width: 600px) {
+      main { padding:12px 10px 190px; }
+      h1 { font-size:24px; }
+      .pasos { gap:6px; margin:12px 0; }
+      .pasos li { flex-basis:100%; padding:8px 12px; }
+      .vistas button { padding:10px 12px; }
+      .vistas button em { font-size:21px; }
+      .vistas button span { font-size:12px; }
+      .filtros { position:static; }
+      .filtros select { flex:1 1 140px; }
+      .categoria, .grupo-cab, .fila, .medida { padding-left:12px; padding-right:12px; }
+      input, select { font-size:16px; }
+      .barra { padding-left:12px; padding-right:12px; }
+      .barra .enviar { margin:0; width:100%; }
+      .barra .enviar button { min-width:0; }
+    }
   </style>
 </head>
 <body>
 <main>
   <div id="aviso" role="status" aria-live="polite"></div>
-  <div id="app" class="card"><p class="vacio">Cargando…</p></div>
+  <div id="app"><p class="vacio">Cargando…</p></div>
 </main>
-<div class="barra" id="barra" hidden><div><button type="button" class="principal" id="enviar"></button><p>Tu respuesta le llega a Pret a Home. El pedido no cambia hasta que lo confirmen.</p></div></div>
+<div class="barra" id="barra" hidden><div>
+  <div class="faltan" id="faltan" hidden><span id="faltanTexto"></span><label>ponerles esta <input type="date" id="fechaFaltan" aria-label="Fecha para los que no tienen"></label></div>
+  <div class="enviar"><button type="button" class="principal" id="enviar"></button><span>Tu respuesta le llega a Pret a Home. El pedido no cambia hasta que lo confirmen.</span></div>
+</div></div>
 
 <script type="module">
 import { SUPABASE_URL } from '../proveedores/config.js';
@@ -79,7 +138,7 @@ const dm = (d) => new Date(d.length > 10 ? d : d + 'T12:00:00').toLocaleDateStri
 const token = new URLSearchParams(location.hash.slice(1)).get('t') || '';
 
 let datos = null;
-const vista = { q: '', cat: '', ver: null, abiertos: new Set(), cerrados: new Set() };
+const vista = { q: '', cat: '', grupo: '', ver: null, orden: 'producto', sinContestar: false, cerrados: new Set(), recuperados: new Set(), verOcultos: false };
 const borrador = new Map();   // sku → {cantidad, fecha, no_entrega}: sobrevive a los filtros hasta enviarlo
 
 async function llamar(accion, extra = {}) {
@@ -96,11 +155,19 @@ const cuanto = (u, b) => [u ? `${num(u)} u.` : '', b ? `${num(b)} ${b === 1 ? 'b
 const total = (fs) => cuanto(fs.reduce((s, f) => s + f.pend_u, 0), fs.reduce((s, f) => s + f.pend_b, 0));
 // "necesito" = lo que nos hace falta para cubrir los próximos días (datos.cobertura), esté pedido o no.
 const necesario = (fs) => fs.reduce((s, f) => s + (f.necesito || 0), 0);
-const VISTAS = { necesito: (f) => f.necesito > 0, urgente: (f) => f.urgente, pedido: (f) => f.pend_u + f.pend_b > 0, todo: () => true };
-const subtotal = (fs) => {
-  const urg = fs.filter((f) => f.urgente).length;
-  const base = vista.ver !== 'pedido' && necesario(fs) ? `${num(necesario(fs))} u.` : total(fs);
-  return base + (urg ? ` · ${urg} urg.` : '');
+const VISTAS = { urgente: (f) => f.urgente, necesito: (f) => f.necesito > 0, pedido: (f) => f.pend_u + f.pend_b > 0, todo: () => true };
+const contestado = (f) => !!f.respuesta && !f.respuesta.vieja;
+// Ya avisó que no lo tiene: sale de la vista (queda abajo, por si lo consigue). Si el pedido se actualiza, vuelve.
+const oculto = (f) => contestado(f) && f.respuesta.no_entrega && !vista.recuperados.has(f.sku);
+const visibles = () => datos.productos.filter((f) => !oculto(f));
+const unidad = (f) => (f.pend_u || !f.pend_b ? 'u.' : 'bultos');
+const sugerido = (f) => (unidad(f) === 'bultos' ? f.pend_b : f.necesito || f.pend_u) || '';
+const enDias = (n) => new Date(Date.parse(hoy() + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+// Escribió una cantidad pero no dijo para cuándo.
+const sinFecha = (b) => !!b && !b.no_entrega && !!b.cantidad && !b.fecha;
+const resumen = (fs) => {
+  const urg = fs.filter((f) => f.urgente).length, ped = total(fs);
+  return [necesario(fs) ? `necesitamos ${num(necesario(fs))} u.` : '', ped ? `sin entregar ${ped}` : '', urg ? `${num(urg)} ${urg === 1 ? 'urgente' : 'urgentes'}` : ''].filter(Boolean).join(' · ');
 };
 
 function textoRespuesta(r) {
@@ -108,60 +175,102 @@ function textoRespuesta(r) {
   const que = r.no_entrega ? 'que no tenés' : [r.cantidad ? `${num(r.cantidad)} ${r.unidad === 'bultos' ? 'bultos' : 'u.'}` : '', r.fecha ? `para el ${dm(r.fecha)}` : ''].filter(Boolean).join(' ');
   return r.vieja
     ? `<div class="respondido vieja">El pedido se actualizó después de tu respuesta del ${dm(r.creado_at)} (${esc(que)}). Contestá de nuevo.</div>`
-    : `<div class="respondido">Ya contestaste el ${dm(r.creado_at)}: ${esc(que)}</div>`;
+    : `<div class="respondido">✓ Contestaste el ${dm(r.creado_at)}: ${esc(que)}</div>`;
 }
 
-function filaHTML(f) {
-  const b = borrador.get(f.sku) || {}, id = esc(f.sku), pendiente = f.pend_u + f.pend_b > 0, u = f.pend_u || !f.pend_b ? 'u.' : 'bultos';
-  const sugerido = (u === 'bultos' ? f.pend_b : f.necesito || f.pend_u) || '';
-  return `<div class="fila"><div class="arriba"><span>${f.urgente ? '<span class="urgente">Urgente</span> ' : ''}${esc(f.colorLimpio || f.nombre)}</span><b>${f.necesito ? `Necesitamos ${num(f.necesito)} u.` : total([f])}</b></div>
-    <div class="muted">${f.codigo ? `Tu código ${esc(f.codigo)} · ` : ''}${id}</div>
-    <div class="muted">${pendiente ? `Pedido el ${dm(f.desde)} y sin entregar: <strong>${total([f])}</strong>` : 'Todavía sin pedido. ¿Podés entregarlo?'}</div>
-    ${textoRespuesta(f.respuesta)}
-    <div class="campos"><label>Entrego (${u})<input type="number" min="1" max="100000" inputmode="numeric" data-c="${id}" value="${esc(b.cantidad ?? '')}" placeholder="${sugerido}" ${b.no_entrega ? 'disabled' : ''}></label>
-      <label>Fecha de entrega<input type="date" min="${hoy()}" data-f="${id}" value="${esc(b.fecha ?? '')}" ${b.no_entrega ? 'disabled' : ''}></label></div>
+const claseFila = (f) => `fila${f.urgente ? ' es-urgente' : ''}${contestado(f) || borrador.get(f.sku)?.no_entrega || borrador.get(f.sku)?.fecha ? ' lista' : ''}`;
+const claseFecha = (b) => (b.no_entrega ? '' : b.fecha ? 'puesta' : sinFecha(b) ? 'falta-fecha' : '');
+
+function filaHTML(f, conGrupo) {
+  const b = borrador.get(f.sku) || {}, id = esc(f.sku), u = unidad(f), pendiente = f.pend_u + f.pend_b > 0, off = b.no_entrega ? 'disabled' : '';
+  const variante = f.colorLimpio || (conGrupo ? '' : f.nombre);
+  const titulo = conGrupo ? [f.grupo, f.medida, f.colorLimpio].filter(Boolean).join(' · ') : variante || f.sku;
+  return `<div class="${claseFila(f)}" data-fila="${id}">
+    <div class="prod">${f.urgente ? '<span class="urgente">Urgente</span>' : ''}<span class="nombre">${esc(titulo)}</span>
+      <div class="muted">${f.codigo ? `Tu código ${esc(f.codigo)} · ` : ''}${id}</div>${textoRespuesta(f.respuesta)}</div>
+    <div class="dato"><span class="rotulo">Necesitamos</span><em>${f.necesito ? `${num(f.necesito)} u.` : '—'}</em></div>
+    <div class="dato"><span class="rotulo">Pedido sin entregar</span><em>${pendiente ? total([f]) : '—'}</em><span>${pendiente ? `desde el ${dm(f.desde)}` : 'sin pedido todavía'}</span></div>
+    <div class="campo"><span class="rotulo">¿Cuánto entregás? (${u})</span><input type="number" min="1" max="100000" inputmode="numeric" data-c="${id}" value="${esc(b.cantidad ?? '')}" placeholder="${u}" aria-label="Cuánto entregás de ${id} (${u})" ${off}>
+      ${sugerido(f) ? `<div class="rapidos"><button type="button" data-todo="${id}" ${off}>Las ${num(sugerido(f))}</button></div>` : ''}</div>
+    <div class="campo fecha"><span class="rotulo">📅 ¿Qué día lo entregás?</span><input type="date" min="${hoy()}" data-f="${id}" class="${claseFecha(b)}" value="${esc(b.fecha ?? '')}" aria-label="Fecha de entrega de ${id}" ${off}>
+      <div class="rapidos">${[7, 15, 30].map((n) => `<button type="button" data-dias="${n}" data-sku="${id}" ${off}>en ${n} días</button>`).join('')}</div>
+      <span class="alerta" ${sinFecha(b) ? '' : 'hidden'}>Falta la fecha</span></div>
     <label class="no"><input type="checkbox" data-n="${id}" ${b.no_entrega ? 'checked' : ''}> No tengo</label></div>`;
 }
 
-function visibles() {
+function filtrados(sinGrupo = false) {
   const q = vista.q.trim().toLowerCase();
-  return datos.productos.filter((f) => VISTAS[vista.ver](f) && (!vista.cat || f.categoria === vista.cat)
+  const lista = visibles().filter((f) => VISTAS[vista.ver](f) && (!vista.cat || f.categoria === vista.cat)
+    && (!vista.sinContestar || !contestado(f))
     && (!q || `${f.sku} ${f.codigo || ''} ${f.nombre} ${f.color || ''}`.toLowerCase().includes(q)));
+  const conGrupo = segmentar(lista).flatMap((c) => c.filas);
+  return sinGrupo || !vista.grupo ? conGrupo : conGrupo.filter((f) => f.grupo.toLowerCase() === vista.grupo);
 }
 
-function pintarLista() {
-  const arbol = segmentar(visibles()), pocos = datos.productos.length <= 30 || !!vista.q.trim();
-  $('#lista').innerHTML = arbol.map((c) => `<div class="categoria"><span>${esc(c.categoria)}</span><span>${subtotal(c.filas)}</span></div>` + c.grupos.map((g) => {
-    const k = g.grupo.toLowerCase(), abierto = vista.abiertos.has(k) || (pocos && !vista.cerrados.has(k));
-    return `<div class="grupo"><button type="button" data-g="${esc(k)}" aria-expanded="${abierto}"><span>${abierto ? '▾' : '▸'} ${esc(g.grupo)}</span><span>${subtotal(g.filas)}</span></button>${abierto
-      ? `${g.filas.length > 1 ? `<div class="todo-grupo"><label for="g-${esc(k)}">Entrego todo este grupo el</label><input type="date" id="g-${esc(k)}" min="${hoy()}" data-gf="${esc(k)}"></div>` : ''}${g.medidas.map((m) => (m.medida ? `<div class="medida">${esc(m.medida)}</div>` : '') + m.filas.map(filaHTML).join('')).join('')}` : ''}</div>`;
-  }).join('')).join('') || `<p class="vacio">${datos.productos.length ? 'No hay productos con esa búsqueda.' : 'No tenés nada pendiente. ¡Gracias!'}</p>`;
+const COLUMNAS = '<div class="columnas" aria-hidden="true"><span>Producto</span><span>Necesitamos</span><span>Pedido sin entregar</span><span>¿Cuánto entregás?</span><span class="col-fecha">📅 ¿Qué día lo entregás?</span><span></span></div>';
 
-  $$('[data-g]').forEach((b) => (b.onclick = () => {
-    const k = b.dataset.g, abierto = b.getAttribute('aria-expanded') === 'true';
-    (abierto ? vista.cerrados : vista.abiertos).add(k); (abierto ? vista.abiertos : vista.cerrados).delete(k); pintarLista();
-  }));
-  const anotar = (sku, cambio) => {
-    const b = { ...borrador.get(sku), ...cambio };
-    if (!b.cantidad && !b.fecha && !b.no_entrega) borrador.delete(sku); else borrador.set(sku, b);
-    barra();
-  };
-  $$('[data-c]').forEach((i) => (i.oninput = () => anotar(i.dataset.c, { cantidad: i.value })));
-  $$('[data-f]').forEach((i) => (i.onchange = () => anotar(i.dataset.f, { fecha: i.value })));
-  $$('[data-n]').forEach((i) => (i.onchange = () => { anotar(i.dataset.n, { no_entrega: i.checked }); pintarLista(); }));
-  $$('[data-gf]').forEach((i) => (i.onchange = () => {
-    if (!i.value) return;
-    const g = segmentar(visibles()).flatMap((c) => c.grupos).find((g) => g.grupo.toLowerCase() === i.dataset.gf);
-    // Completa lo que falta contestar de todo el grupo: la cantidad pendiente y esa fecha.
-    g?.filas.forEach((f) => { const b = borrador.get(f.sku) || {}; if (!b.no_entrega) borrador.set(f.sku, { ...b, cantidad: b.cantidad || String((f.pend_u || !f.pend_b ? f.necesito || f.pend_u : f.pend_b) || ''), fecha: i.value }); });
-    pintarLista();
-  }));
+function pintarLista() {
+  const filas = filtrados(), arbol = segmentar(filas);
+  const vacio = `<p class="vacio">${datos.productos.length ? 'No hay productos con esos filtros.' : 'No tenés nada pendiente. ¡Gracias!'}</p>`;
+  let html = '';
+  if (filas.length && vista.orden === 'producto') {
+    html = arbol.map((c) => `<div class="categoria"><span>${esc(c.categoria)}</span><span>${resumen(c.filas)}</span></div>` + c.grupos.map((g) => {
+      const k = g.grupo.toLowerCase(), abierto = !vista.cerrados.has(k);
+      return `<div class="grupo-cab"><button type="button" data-g="${esc(k)}" aria-expanded="${abierto}">${abierto ? '▾' : '▸'} ${esc(g.grupo)} <small>${num(g.filas.length)} ${g.filas.length === 1 ? 'producto' : 'productos'} · ${resumen(g.filas)}</small></button>
+        ${g.filas.length > 1 ? `<label class="todo-grupo">📅 Entrego todo este grupo el <input type="date" min="${hoy()}" data-gf="${esc(k)}"></label>` : ''}</div>
+        ${abierto ? COLUMNAS + g.medidas.map((m) => (m.medida ? `<div class="medida">${esc(m.medida)}</div>` : '') + m.filas.map((f) => filaHTML({ ...f, grupo: g.grupo }, false)).join('')).join('') : ''}`;
+    }).join('')).join('');
+  } else if (filas.length) {
+    const orden = [...filas].sort((a, b) => (vista.orden === 'urgente' ? Number(b.urgente) - Number(a.urgente) : 0) || (b.necesito || 0) - (a.necesito || 0) || b.pend_u - a.pend_u);
+    html = COLUMNAS + orden.map((f) => filaHTML(f, true)).join('');
+  }
+  $('#lista').innerHTML = html || vacio;
+  pintarOcultos();
+  const faltan = filas.filter((f) => !contestado(f)).length;
+  $('#cuantos').textContent = `Mostrando ${num(filas.length)} ${filas.length === 1 ? 'producto' : 'productos'} · ${num(faltan)} sin contestar`;
+  $('#plegar').hidden = vista.orden !== 'producto' || !filas.length;
+  $('#plegar').textContent = vista.cerrados.size ? 'Abrir todos los grupos' : 'Cerrar todos los grupos';
   barra();
+}
+
+function pintarOcultos() {
+  const lista = datos.productos.filter(oculto).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es') || a.sku.localeCompare(b.sku));
+  $('#ocultos').innerHTML = !lista.length ? '' : `<button type="button" class="ver-ocultos" data-ocultos aria-expanded="${vista.verOcultos}">${vista.verOcultos ? '▾' : '▸'} Marcaste “No tengo” en ${num(lista.length)} ${lista.length === 1 ? 'producto' : 'productos'}</button>` +
+    (vista.verOcultos ? `<div class="card">${lista.map((f) => `<div class="oculto"><div><b>${esc([f.nombre, f.color].filter(Boolean).join(' · '))}</b><div class="muted">${f.codigo ? `Tu código ${esc(f.codigo)} · ` : ''}${esc(f.sku)} · avisaste el ${dm(f.respuesta.creado_at)}</div></div><button type="button" data-recuperar="${esc(f.sku)}">Ahora sí lo tengo</button></div>`).join('')}</div>` : '');
+}
+
+// Anota lo escrito y actualiza solo esa fila (sin volver a dibujar, para no perder el cursor).
+function anotar(sku, cambio) {
+  const b = { ...borrador.get(sku), ...cambio };
+  if (!b.cantidad && !b.fecha && !b.no_entrega) borrador.delete(sku); else borrador.set(sku, b);
+  const fila = $(`[data-fila="${CSS.escape(sku)}"]`), f = datos.productos.find((x) => x.sku === sku);
+  if (fila && f) {
+    fila.className = claseFila(f);
+    const fecha = $('[data-f]', fila);
+    fecha.value = b.fecha || ''; fecha.className = claseFecha(b);
+    $('[data-c]', fila).value = b.cantidad || '';
+    $('.alerta', fila).hidden = !sinFecha(b);
+    $$('[data-c], [data-f], [data-todo], [data-dias]', fila).forEach((x) => (x.disabled = !!b.no_entrega));
+  }
+  barra();
+}
+
+// Completa lo que falta contestar de un grupo: la cantidad sugerida (si no escribió otra) y la fecha.
+function fecharGrupo(clave, fecha) {
+  filtrados().filter((f) => f.grupo.toLowerCase() === clave).forEach((f) => {
+    const b = borrador.get(f.sku) || {};
+    if (!b.no_entrega) borrador.set(f.sku, { ...b, cantidad: b.cantidad || String(sugerido(f)), fecha });
+  });
+  pintarLista();
 }
 
 function barra() {
   $('#barra').hidden = !borrador.size;
   $('#enviar').textContent = `Enviar respuesta (${borrador.size} ${borrador.size === 1 ? 'producto' : 'productos'})`;
+  const n = [...borrador.values()].filter(sinFecha).length;
+  $('#faltan').hidden = !n;
+  $('#faltanTexto').textContent = `⚠ ${num(n)} sin fecha de entrega:`;
+  $('#fechaFaltan').min = hoy();
 }
 
 function aviso(texto, error = false) {
@@ -169,29 +278,89 @@ function aviso(texto, error = false) {
   if (texto) window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
+function opcionesGrupo() {
+  const grupos = [...new Map(filtrados(true).map((f) => [f.grupo.toLowerCase(), f.grupo])).entries()].sort((a, b) => a[1].localeCompare(b[1], 'es'));
+  if (vista.grupo && !grupos.some(([k]) => k === vista.grupo)) vista.grupo = '';
+  $('#grupo').innerHTML = '<option value="">Todos los productos</option>' + grupos.map(([k, t]) => `<option value="${esc(k)}" ${k === vista.grupo ? 'selected' : ''}>${esc(t)}</option>`).join('');
+}
+
+function refrescar() { opcionesGrupo(); pintarLista(); }
+
 function pintar() {
   document.title = `${datos.proveedor} · Lo que necesitamos · Pret a Home`;
-  const dias = datos.cobertura || 30, nec = datos.productos.filter(VISTAS.necesito), urg = datos.productos.filter(VISTAS.urgente), ped = datos.productos.filter(VISTAS.pedido);
+  const dias = datos.cobertura || 30, de = (k) => visibles().filter(VISTAS[k]);
+  const urg = de('urgente'), nec = de('necesito'), ped = de('pedido');
   vista.ver ||= nec.length ? 'necesito' : 'todo';
-  const cats = [...new Set(datos.productos.map((f) => f.categoria))].sort((a, b) => a.localeCompare(b, 'es'));
-  $('#app').innerHTML = `<div class="cab"><small>Pret a Home · lo que necesitamos</small><h1>${esc(datos.proveedor)}</h1>
-    ${nec.length ? `<div class="falta"><b>${num(necesario(nec))} u.</b> nos faltan para cubrir los próximos ${dias} días, en ${num(nec.length)} productos${urg.length ? ` · <span class="urgente">${num(urg.length)} urgentes</span>` : ''}</div>` : ''}
-    <div class="muted">${ped.length ? `Pedido y sin entregar: ${total(ped)} · ` : ''}actualizado el ${new Date(datos.ahora).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: ZONA })}</div>
-    <div class="vistas" role="group" aria-label="Qué ver">${[['necesito', `Necesitamos (${nec.length})`], ['urgente', `Urgentes (${urg.length})`], ['pedido', `Pedido sin entregar (${ped.length})`], ['todo', 'Todo']].map(([k, t]) => `<button type="button" data-ver="${k}" aria-pressed="${vista.ver === k}">${t}</button>`).join('')}</div>
+  const cats = [...new Set(visibles().map((f) => f.categoria))].sort((a, b) => a.localeCompare(b, 'es'));
+  const tarjeta = (k, titulo, cifra, texto) => `<button type="button" data-ver="${k}" aria-pressed="${vista.ver === k}"><strong>${titulo}</strong><em>${cifra}</em><span>${texto}</span></button>`;
+  const hechos = nec.filter(contestado).length;
+  $('#app').innerHTML = `<div class="cab"><div><div class="muted">Pret a Home · lo que necesitamos</div><h1>${esc(datos.proveedor)}</h1>
+      <div class="muted">Actualizado el ${new Date(datos.ahora).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: ZONA })}${nec.length ? ` · contestaste ${num(hechos)} de ${num(nec.length)} productos que necesitamos` : ''}</div></div>
+      <button type="button" id="excel">Descargar Excel</button></div>
+    <ol class="pasos"><li><b>1</b><div>Escribí <strong>cuánto</strong> nos entregás</div></li>
+      <li class="clave"><b>2</b><div>Elegí <strong>qué día</strong> lo entregás<div class="muted">Sin fecha no podemos organizarnos</div></div></li>
+      <li><b>3</b><div>Tocá <strong>Enviar respuesta</strong> abajo<div class="muted">Si no lo tenés, marcá “No tengo” y sale de la lista</div></div></li></ol>
+    <div class="vistas" role="group" aria-label="Qué ver">
+      ${tarjeta('urgente', 'Urgente', `${num(necesario(urg))} u.`, `${num(urg.length)} productos que se acabaron o se acaban en 7 días`)}
+      ${tarjeta('necesito', 'Necesitamos', `${num(necesario(nec))} u.`, `${num(nec.length)} productos para vender los próximos ${dias} días (incluye lo urgente)`)}
+      ${tarjeta('pedido', 'Pedido sin entregar', total(ped) || '0', `${num(ped.length)} productos que te pedimos y no registramos como recibidos`)}
+      ${tarjeta('todo', 'Todo', num(visibles().length), 'productos: lo que necesitamos más lo pedido')}
+    </div>
     <div class="filtros"><input type="search" id="q" placeholder="Buscar producto, color o código" aria-label="Buscar" value="${esc(vista.q)}">
       <select id="cat" aria-label="Categoría"><option value="">Todas las categorías</option>${cats.map((c) => `<option ${c === vista.cat ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
-      <button type="button" id="excel">Descargar Excel</button></div></div><div id="lista"></div>`;
-  $('#q').oninput = (e) => { vista.q = e.target.value; pintarLista(); };
-  $('#cat').onchange = (e) => { vista.cat = e.target.value; pintarLista(); };
+      <select id="grupo" aria-label="Producto"></select>
+      <select id="orden" aria-label="Orden">${[['producto', 'Agrupado por producto'], ['urgente', 'Lo urgente primero'], ['cantidad', 'Mayor cantidad primero']].map(([k, t]) => `<option value="${k}" ${vista.orden === k ? 'selected' : ''}>${t}</option>`).join('')}</select>
+      <label class="check"><input type="checkbox" id="sinc" ${vista.sinContestar ? 'checked' : ''}> Solo sin contestar</label></div>
+    <div class="cuenta"><span class="muted" id="cuantos"></span><button type="button" id="plegar"></button></div>
+    <div class="card" id="lista"></div>
+    <div id="ocultos"></div>`;
+  $('#q').oninput = (e) => { vista.q = e.target.value; refrescar(); };
+  $('#cat').onchange = (e) => { vista.cat = e.target.value; refrescar(); };
+  $('#grupo').onchange = (e) => { vista.grupo = e.target.value; pintarLista(); };
+  $('#orden').onchange = (e) => { vista.orden = e.target.value; pintarLista(); };
+  $('#sinc').onchange = (e) => { vista.sinContestar = e.target.checked; refrescar(); };
+  $('#plegar').onclick = () => {
+    if (vista.cerrados.size) vista.cerrados.clear(); else filtrados().forEach((f) => vista.cerrados.add(f.grupo.toLowerCase()));
+    pintarLista();
+  };
   $('#excel').onclick = descargar;
-  $$('[data-ver]').forEach((x) => (x.onclick = () => { vista.ver = x.dataset.ver; $$('[data-ver]').forEach((y) => y.setAttribute('aria-pressed', String(y === x))); pintarLista(); }));
-  pintarLista();
+  $$('[data-ver]').forEach((x) => (x.onclick = () => { vista.ver = x.dataset.ver; $$('[data-ver]').forEach((y) => y.setAttribute('aria-pressed', String(y === x))); refrescar(); }));
+  refrescar();
 }
+
+// La lista se vuelve a dibujar con cada filtro: los eventos se escuchan una sola vez en la página.
+const app = $('#app');
+app.addEventListener('input', (e) => { if (e.target.dataset.c) anotar(e.target.dataset.c, { cantidad: e.target.value }); });
+app.addEventListener('change', (e) => {
+  const d = e.target.dataset;
+  if (d.f) anotar(d.f, { fecha: e.target.value });
+  else if (d.n) anotar(d.n, { no_entrega: e.target.checked });
+  else if (d.gf && e.target.value) fecharGrupo(d.gf, e.target.value);
+});
+app.addEventListener('click', (e) => {
+  const x = e.target.closest('button');
+  if (!x) return;
+  const d = x.dataset;
+  if ('ocultos' in d) { vista.verOcultos = !vista.verOcultos; pintarOcultos(); }
+  else if (d.recuperar) {
+    vista.recuperados.add(d.recuperar); vista.ver = 'todo'; vista.cat = ''; vista.grupo = ''; vista.sinContestar = false; vista.q = d.recuperar; pintar();
+    aviso('Escribí cuánto y qué día lo entregás y tocá Enviar. Para volver a la lista completa, borrá la búsqueda.');
+  }
+  else if (d.g) { if (vista.cerrados.has(d.g)) vista.cerrados.delete(d.g); else vista.cerrados.add(d.g); pintarLista(); }
+  else if (d.dias) anotar(d.sku, { fecha: enDias(Number(d.dias)) });
+  else if (d.todo) anotar(d.todo, { cantidad: String(sugerido(datos.productos.find((f) => f.sku === d.todo))) });
+});
+$('#fechaFaltan').onchange = (e) => {
+  if (!e.target.value) return;
+  [...borrador].filter(([, b]) => sinFecha(b)).forEach(([k, b]) => borrador.set(k, { ...b, fecha: e.target.value }));
+  e.target.value = '';
+  pintarLista();
+};
 
 function descargar() {
   const celda = (v) => { let t = String(v ?? ''); if (/^[=+\-@]/.test(t)) t = "'" + t; return `"${t.replace(/"/g, '""')}"`; };
   const filas = [['Categoría', 'Producto', 'Medida', 'Color', 'SKU', 'Tu código', 'Necesitamos (u.)', 'Urgente', 'Pedido sin entregar (u.)', 'Pedido sin entregar (bultos)', 'Pedido desde']];
-  for (const c of segmentar(visibles())) for (const f of c.filas) filas.push([f.categoria, f.grupo, f.medida, f.colorLimpio, f.sku, f.codigo, f.necesito, f.urgente ? 'SÍ' : '', f.pend_u, f.pend_b, f.desde ? dm(f.desde) : '']);
+  for (const c of segmentar(filtrados())) for (const f of c.filas) filas.push([f.categoria, f.grupo, f.medida, f.colorLimpio, f.sku, f.codigo, f.necesito, f.urgente ? 'SÍ' : '', f.pend_u, f.pend_b, f.desde ? dm(f.desde) : '']);
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob(['﻿' + filas.map((f) => f.map(celda).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
   a.download = `Necesidad Pret a Home ${datos.proveedor} ${hoy()}.csv`;
@@ -210,6 +379,8 @@ $('#enviar').onclick = async () => {
     }
     respuestas.push({ sku, cantidad: b.no_entrega ? null : cantidad, fecha: b.no_entrega ? null : b.fecha || null, no_entrega: !!b.no_entrega });
   }
+  const mudos = respuestas.filter((r) => !r.no_entrega && r.cantidad && !r.fecha).length;
+  if (mudos && !confirm(`${mudos === 1 ? 'Hay 1 producto' : `Hay ${num(mudos)} productos`} sin fecha de entrega. ¿Enviar igual?`)) return;
   const btn = $('#enviar'); btn.disabled = true; btn.textContent = 'Enviando…';
   try {
     // Hasta 600 productos por envío.

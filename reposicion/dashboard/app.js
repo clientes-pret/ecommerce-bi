@@ -331,6 +331,7 @@ const NAV_MENU = [
     { href: "pedido.html", label: "Carrito", key: "pedido" },
     { href: "historial_pedidos.html", label: "Pedidos hechos", key: "pedidos" },
     { href: "proveedores/pendientes.html", label: "Faltante por proveedor", key: "pendientes" },
+    { href: "proveedores/fechas.html", label: "Fechas de entrega", key: "fechas" },
   ] },
   { id: "stock", label: "Stock", items: [
     { href: "proveedores/ingresos.html", label: "Ingresos recibidos", key: "ingresos" },

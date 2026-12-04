@@ -229,7 +229,7 @@ export function navReposicion(perfil, activa) {
   el.innerHTML = '<div class="marca"><img src="../assets/logo-white.png" alt="Pret a Home" onerror="this.remove()"><div class="titulo">Reposición</div></div>' +
     '<div class="links">' + it('../inicio.html', '← Inicio', 'portada') + it('../hoy.html', 'Qué hacer hoy', 'hoy') +
     grupo('tablero', 'Tablero', [['../index.html', 'Todos los productos', 'tablero'], ['../index.html?vista=estrella', 'Productos estrella', 'estrella']]) +
-    grupo('pedidos', 'Pedidos', [['../pedido.html', carrito ? `Carrito (${carrito})` : 'Carrito', 'pedido'], ['../historial_pedidos.html', 'Pedidos hechos', 'pedidos'], ['pendientes.html', 'Faltante por proveedor', 'pendientes']]) +
+    grupo('pedidos', 'Pedidos', [['../pedido.html', carrito ? `Carrito (${carrito})` : 'Carrito', 'pedido'], ['../historial_pedidos.html', 'Pedidos hechos', 'pedidos'], ['pendientes.html', 'Faltante por proveedor', 'pendientes'], ['fechas.html', 'Fechas de entrega', 'fechas']]) +
     grupo('stock', 'Stock', [['ingresos.html', 'Ingresos recibidos', 'ingresos'], ['stock.html', 'Análisis de stock', 'stock'], ['../analisis_stock.html', 'Stock por categoría', 'analisis'], ['../historial_quiebres.html', 'Quiebres', 'quiebres']]) +
     it('../armado.html', 'Armado de pedidos', 'armado') +
     '<div class="grupo">Otras plataformas</div>' + it('admin.html', 'Gestión ↗', 'panel') + '<span class="sp"></span></div>' +
