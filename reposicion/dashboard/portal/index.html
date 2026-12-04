@@ -28,7 +28,7 @@
     .pasos b { flex:none; width:30px; height:30px; border-radius:50%; background:var(--ink); color:#fff; display:flex; align-items:center; justify-content:center; }
     .pasos li.clave { background:var(--fecha-bg); border-color:var(--fecha); }
     .pasos li.clave b { background:var(--fecha); }
-    .vistas { display:grid; grid-template-columns:repeat(4, 1fr); gap:10px; }
+    .vistas { display:grid; grid-template-columns:repeat(2, 1fr); gap:10px; }
     .vistas button { display:flex; flex-direction:column; align-items:flex-start; gap:2px; text-align:left; padding:12px 16px; border-radius:12px; border:2px solid var(--line); font-weight:400; }
     .vistas button strong { font-size:13px; text-transform:uppercase; letter-spacing:.04em; }
     .vistas button em { font-style:normal; font-size:26px; font-weight:700; line-height:1.15; }
@@ -50,7 +50,7 @@
     .grupo-cab > button:focus-visible { outline:2px solid var(--brand); }
     .todo-grupo { display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:13px; font-weight:600; color:var(--fecha); }
     .todo-grupo input { border:2px solid var(--fecha); background:var(--fecha-bg); }
-    .columnas, .fila { display:grid; grid-template-columns:minmax(220px, 1fr) 130px 150px 190px 270px 110px; gap:14px; padding:12px 18px; border-bottom:1px solid var(--line); align-items:start; }
+    .columnas, .fila { display:grid; grid-template-columns:minmax(220px, 1fr) 190px 190px 270px 110px; gap:14px; padding:12px 18px; border-bottom:1px solid var(--line); align-items:start; }
     .columnas { padding-top:8px; padding-bottom:8px; font-size:12px; font-weight:600; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
     .columnas .col-fecha { color:var(--fecha); }
     .fila.es-urgente { box-shadow:inset 4px 0 0 var(--bad); }
@@ -58,7 +58,7 @@
     .nombre { font-weight:700; font-size:16px; }
     .urgente { display:inline-block; background:var(--bad-bg); color:var(--bad); border-radius:999px; padding:1px 8px; font-size:12px; font-weight:600; margin-right:6px; vertical-align:2px; }
     .dato em { display:block; font-style:normal; font-size:20px; font-weight:700; }
-    .dato span { font-size:12px; color:var(--muted); }
+    .dato span:not(.rotulo) { display:block; font-size:12px; color:var(--muted); }
     .rotulo { display:none; font-size:12px; font-weight:600; color:var(--muted); }
     .campo input[type=number] { width:100%; font-size:17px; }
     .campo input[type=date] { width:100%; font-size:16px; border:2px solid var(--fecha); background:var(--fecha-bg); }
@@ -152,22 +152,23 @@ async function llamar(accion, extra = {}) {
 }
 
 const cuanto = (u, b) => [u ? `${num(u)} u.` : '', b ? `${num(b)} ${b === 1 ? 'bulto' : 'bultos'}` : ''].filter(Boolean).join(' · ');
-const total = (fs) => cuanto(fs.reduce((s, f) => s + f.pend_u, 0), fs.reduce((s, f) => s + f.pend_b, 0));
 // "necesito" = lo que nos hace falta para cubrir los próximos días (datos.cobertura), esté pedido o no.
 const necesario = (fs) => fs.reduce((s, f) => s + (f.necesito || 0), 0);
-const VISTAS = { urgente: (f) => f.urgente, necesito: (f) => f.necesito > 0, pedido: (f) => f.pend_u + f.pend_b > 0, todo: () => true };
+// Una sola referencia para el proveedor: lo que necesitamos. Lo ya pedido va como aclaración, y lo que no hace falta no se muestra.
+const VISTAS = { urgente: (f) => f.urgente, necesito: () => true };
 const contestado = (f) => !!f.respuesta && !f.respuesta.vieja;
 // Ya avisó que no lo tiene: sale de la vista (queda abajo, por si lo consigue). Si el pedido se actualiza, vuelve.
 const oculto = (f) => contestado(f) && f.respuesta.no_entrega && !vista.recuperados.has(f.sku);
-const visibles = () => datos.productos.filter((f) => !oculto(f));
+const hacenFalta = () => datos.productos.filter((f) => f.necesito > 0);
+const visibles = () => hacenFalta().filter((f) => !oculto(f));
 const unidad = (f) => (f.pend_u || !f.pend_b ? 'u.' : 'bultos');
 const sugerido = (f) => (unidad(f) === 'bultos' ? f.pend_b : f.necesito || f.pend_u) || '';
 const enDias = (n) => new Date(Date.parse(hoy() + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10);
 // Escribió una cantidad pero no dijo para cuándo.
 const sinFecha = (b) => !!b && !b.no_entrega && !!b.cantidad && !b.fecha;
 const resumen = (fs) => {
-  const urg = fs.filter((f) => f.urgente).length, ped = total(fs);
-  return [necesario(fs) ? `necesitamos ${num(necesario(fs))} u.` : '', ped ? `sin entregar ${ped}` : '', urg ? `${num(urg)} ${urg === 1 ? 'urgente' : 'urgentes'}` : ''].filter(Boolean).join(' · ');
+  const urg = fs.filter((f) => f.urgente).length;
+  return [`necesitamos ${num(necesario(fs))} u.`, urg ? `${num(urg)} ${urg === 1 ? 'urgente' : 'urgentes'}` : ''].filter(Boolean).join(' · ');
 };
 
 function textoRespuesta(r) {
@@ -188,8 +189,7 @@ function filaHTML(f, conGrupo) {
   return `<div class="${claseFila(f)}" data-fila="${id}">
     <div class="prod">${f.urgente ? '<span class="urgente">Urgente</span>' : ''}<span class="nombre">${esc(titulo)}</span>
       <div class="muted">${f.codigo ? `Tu código ${esc(f.codigo)} · ` : ''}${id}</div>${textoRespuesta(f.respuesta)}</div>
-    <div class="dato"><span class="rotulo">Necesitamos</span><em>${f.necesito ? `${num(f.necesito)} u.` : '—'}</em></div>
-    <div class="dato"><span class="rotulo">Pedido sin entregar</span><em>${pendiente ? total([f]) : '—'}</em><span>${pendiente ? `desde el ${dm(f.desde)}` : 'sin pedido todavía'}</span></div>
+    <div class="dato"><span class="rotulo">Necesitamos</span><em>${num(f.necesito)} u.</em>${pendiente ? `<span>Ya pedido: ${cuanto(f.pend_u, f.pend_b)} desde el ${dm(f.desde)}</span>` : ''}</div>
     <div class="campo"><span class="rotulo">¿Cuánto entregás? (${u})</span><input type="number" min="1" max="100000" inputmode="numeric" data-c="${id}" value="${esc(b.cantidad ?? '')}" placeholder="${u}" aria-label="Cuánto entregás de ${id} (${u})" ${off}>
       ${sugerido(f) ? `<div class="rapidos"><button type="button" data-todo="${id}" ${off}>Las ${num(sugerido(f))}</button></div>` : ''}</div>
     <div class="campo fecha"><span class="rotulo">📅 ¿Qué día lo entregás?</span><input type="date" min="${hoy()}" data-f="${id}" class="${claseFecha(b)}" value="${esc(b.fecha ?? '')}" aria-label="Fecha de entrega de ${id}" ${off}>
@@ -207,11 +207,11 @@ function filtrados(sinGrupo = false) {
   return sinGrupo || !vista.grupo ? conGrupo : conGrupo.filter((f) => f.grupo.toLowerCase() === vista.grupo);
 }
 
-const COLUMNAS = '<div class="columnas" aria-hidden="true"><span>Producto</span><span>Necesitamos</span><span>Pedido sin entregar</span><span>¿Cuánto entregás?</span><span class="col-fecha">📅 ¿Qué día lo entregás?</span><span></span></div>';
+const COLUMNAS = '<div class="columnas" aria-hidden="true"><span>Producto</span><span>Necesitamos</span><span>¿Cuánto entregás?</span><span class="col-fecha">📅 ¿Qué día lo entregás?</span><span></span></div>';
 
 function pintarLista() {
   const filas = filtrados(), arbol = segmentar(filas);
-  const vacio = `<p class="vacio">${datos.productos.length ? 'No hay productos con esos filtros.' : 'No tenés nada pendiente. ¡Gracias!'}</p>`;
+  const vacio = `<p class="vacio">${hacenFalta().length ? 'No hay productos con esos filtros.' : 'Por ahora no necesitamos nada. ¡Gracias!'}</p>`;
   let html = '';
   if (filas.length && vista.orden === 'producto') {
     html = arbol.map((c) => `<div class="categoria"><span>${esc(c.categoria)}</span><span>${resumen(c.filas)}</span></div>` + c.grupos.map((g) => {
@@ -234,7 +234,7 @@ function pintarLista() {
 }
 
 function pintarOcultos() {
-  const lista = datos.productos.filter(oculto).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es') || a.sku.localeCompare(b.sku));
+  const lista = hacenFalta().filter(oculto).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es') || a.sku.localeCompare(b.sku));
   $('#ocultos').innerHTML = !lista.length ? '' : `<button type="button" class="ver-ocultos" data-ocultos aria-expanded="${vista.verOcultos}">${vista.verOcultos ? '▾' : '▸'} Marcaste “No tengo” en ${num(lista.length)} ${lista.length === 1 ? 'producto' : 'productos'}</button>` +
     (vista.verOcultos ? `<div class="card">${lista.map((f) => `<div class="oculto"><div><b>${esc([f.nombre, f.color].filter(Boolean).join(' · '))}</b><div class="muted">${f.codigo ? `Tu código ${esc(f.codigo)} · ` : ''}${esc(f.sku)} · avisaste el ${dm(f.respuesta.creado_at)}</div></div><button type="button" data-recuperar="${esc(f.sku)}">Ahora sí lo tengo</button></div>`).join('')}</div>` : '');
 }
@@ -289,8 +289,8 @@ function refrescar() { opcionesGrupo(); pintarLista(); }
 function pintar() {
   document.title = `${datos.proveedor} · Lo que necesitamos · Pret a Home`;
   const dias = datos.cobertura || 30, de = (k) => visibles().filter(VISTAS[k]);
-  const urg = de('urgente'), nec = de('necesito'), ped = de('pedido');
-  vista.ver ||= nec.length ? 'necesito' : 'todo';
+  const urg = de('urgente'), nec = de('necesito');
+  vista.ver ||= 'necesito';
   const cats = [...new Set(visibles().map((f) => f.categoria))].sort((a, b) => a.localeCompare(b, 'es'));
   const tarjeta = (k, titulo, cifra, texto) => `<button type="button" data-ver="${k}" aria-pressed="${vista.ver === k}"><strong>${titulo}</strong><em>${cifra}</em><span>${texto}</span></button>`;
   const hechos = nec.filter(contestado).length;
@@ -303,8 +303,6 @@ function pintar() {
     <div class="vistas" role="group" aria-label="Qué ver">
       ${tarjeta('urgente', 'Urgente', `${num(necesario(urg))} u.`, `${num(urg.length)} productos que se acabaron o se acaban en 7 días`)}
       ${tarjeta('necesito', 'Necesitamos', `${num(necesario(nec))} u.`, `${num(nec.length)} productos para vender los próximos ${dias} días (incluye lo urgente). Es una consulta, todavía no un pedido`)}
-      ${tarjeta('pedido', 'Pedido sin entregar', total(ped) || '0', `${num(ped.length)} productos que ya te habíamos pedido y no registramos como recibidos: confirmanos si los tenés`)}
-      ${tarjeta('todo', 'Todo', num(visibles().length), 'productos: lo que necesitamos más lo pedido')}
     </div>
     <div class="filtros"><input type="search" id="q" placeholder="Buscar producto, color o código" aria-label="Buscar" value="${esc(vista.q)}">
       <select id="cat" aria-label="Categoría"><option value="">Todas las categorías</option>${cats.map((c) => `<option ${c === vista.cat ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
@@ -343,7 +341,7 @@ app.addEventListener('click', (e) => {
   const d = x.dataset;
   if ('ocultos' in d) { vista.verOcultos = !vista.verOcultos; pintarOcultos(); }
   else if (d.recuperar) {
-    vista.recuperados.add(d.recuperar); vista.ver = 'todo'; vista.cat = ''; vista.grupo = ''; vista.sinContestar = false; vista.q = d.recuperar; pintar();
+    vista.recuperados.add(d.recuperar); vista.ver = 'necesito'; vista.cat = ''; vista.grupo = ''; vista.sinContestar = false; vista.q = d.recuperar; pintar();
     aviso('Escribí cuánto y qué día lo entregás y tocá Enviar. Para volver a la lista completa, borrá la búsqueda.');
   }
   else if (d.g) { if (vista.cerrados.has(d.g)) vista.cerrados.delete(d.g); else vista.cerrados.add(d.g); pintarLista(); }
@@ -359,7 +357,7 @@ $('#fechaFaltan').onchange = (e) => {
 
 function descargar() {
   const celda = (v) => { let t = String(v ?? ''); if (/^[=+\-@]/.test(t)) t = "'" + t; return `"${t.replace(/"/g, '""')}"`; };
-  const filas = [['Categoría', 'Producto', 'Medida', 'Color', 'SKU', 'Tu código', 'Necesitamos (u.)', 'Urgente', 'Pedido sin entregar (u.)', 'Pedido sin entregar (bultos)', 'Pedido desde']];
+  const filas = [['Categoría', 'Producto', 'Medida', 'Color', 'SKU', 'Tu código', 'Necesitamos (u.)', 'Urgente', 'Ya pedido (u.)', 'Ya pedido (bultos)', 'Pedido desde']];
   for (const c of segmentar(filtrados())) for (const f of c.filas) filas.push([f.categoria, f.grupo, f.medida, f.colorLimpio, f.sku, f.codigo, f.necesito, f.urgente ? 'SÍ' : '', f.pend_u, f.pend_b, f.desde ? dm(f.desde) : '']);
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob(['﻿' + filas.map((f) => f.map(celda).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
