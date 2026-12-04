@@ -160,7 +160,7 @@ function detalle() {
   const desde = todas.map((f) => f.desde).filter(Boolean).sort()[0];
   $('#app').innerHTML = `<p class="small"><a href="pendientes.html">← Faltante por proveedor</a></p>
   <div class="cabecera"><div><h1>${esc(prov)}</h1><p>${desde ? `El pedido pendiente más viejo es del ${fecha(desde)}` : 'No tiene nada pendiente'}</p></div>
-    <div class="row wrapRow"><button class="btn primary" id="link">Link para el proveedor</button><button class="btn" id="csv">Descargar Excel (CSV)</button></div></div>
+    <div class="row wrapRow"><button class="btn primary" id="link">Link para el proveedor</button><a class="btn" href="confirmar.html?p=${encodeURIComponent(prov)}">Revisar respuesta y armar OC</a><button class="btn" id="csv">Descargar Excel (CSV)</button></div></div>
   <div class="centro-comando"><div class="cc-card destacada"><div class="cc-label">Falta para cubrir 30 días</div><div class="cc-valor">${num(suma(activas, 'nec'))} u.</div><div class="cc-sub">${num(activas.filter((f) => f.nec > 0).length)} productos · ${num(suma(activas, 'falta'))} u. sin pedir</div></div>
     <div class="cc-card"><div class="cc-label">Te debe</div><div class="cc-valor">${num(suma(todas, 'pend_u'))} u.</div><div class="cc-sub">${suma(todas, 'parece') ? `parece que ya llegaron ${num(suma(todas, 'parece'))}` : ''}</div></div>
     <div class="cc-card"><div class="cc-label">En bultos</div><div class="cc-valor">${num(suma(todas, 'pend_b'))}</div></div>

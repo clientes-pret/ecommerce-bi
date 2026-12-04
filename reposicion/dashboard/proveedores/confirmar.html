@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Revisar y armar OC · Reposición</title>
+  <link rel="icon" href="icon-192.png">
+  <meta name="theme-color" content="#F5F4F0">
+  <link rel="stylesheet" href="estilo.css?v=13">
+  <style>
+    .btn[hidden] { display: none; }
+    .filtros { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .filtros select, .filtros input { width: auto; max-width: 230px; }
+    tr.cat th { background: var(--ink); color: #fff; text-align: left; font-size: 13px; letter-spacing: .02em; }
+    tr.cat th.r { text-align: right; }
+    tr.grupo th { background: var(--line-soft); cursor: pointer; text-align: left; font-weight: 600; }
+    tr.grupo th.r { text-align: right; }
+    tr.grupo th button { all: unset; cursor: pointer; display: block; width: 100%; }
+    tr.grupo th button:focus-visible { outline: 2px solid var(--brand); }
+    tr.medida th { text-align: left; color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; padding-top: 12px; }
+    td.n, th.r { text-align: right; font-variant-numeric: tabular-nums; }
+    .cant { width: 86px; text-align: right; }
+    input[type=checkbox].sel { width: 20px; height: 20px; min-height: 0; }
+    .barra-acciones { position: sticky; bottom: 0; z-index: 5; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 16px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; box-shadow: 0 -4px 16px rgba(0,0,0,.08); }
+    .barra-acciones[hidden] { display: none; }
+    .aviso { background: var(--warn-bg); border: 1px solid #F3C9A6; border-radius: var(--radius); padding: 12px 16px; margin: 0 0 16px; }
+    .aviso.ok { background: var(--ok-bg); border-color: #BFE3CD; }
+    dialog { border: 1px solid var(--line); border-radius: var(--radius); padding: 0; width: min(720px, 94vw); max-height: 88vh; color: var(--ink); }
+    dialog::backdrop { background: rgba(0,0,0,.4); }
+    dialog .cuerpo { padding: 18px 20px; overflow: auto; max-height: 60vh; }
+    dialog h2 { margin: 0; padding: 18px 20px 0; }
+    dialog .pie-d { display: flex; gap: 10px; justify-content: flex-end; padding: 12px 20px 18px; border-top: 1px solid var(--line); }
+    dialog label { display: block; margin: 10px 0 4px; font-weight: 600; }
+    .nota-fila { font-size: 12px; color: var(--muted); }
+    button.enlace { all: unset; cursor: pointer; color: var(--brand); text-decoration: underline; }
+    button.enlace:focus-visible { outline: 2px solid var(--brand); }
+    #dlg input[readonly] { width: 100%; font-size: 13px; }
+      tr.gr th { background: var(--line-soft); text-align: left; }
+    tbody td { vertical-align: top; }
+    tr.va { background: #F3FAF5; }
+    .cancelar { display: flex; gap: 8px; align-items: center; font-size: 13px; margin: 0; font-weight: 400; }
+    .totales { display: flex; gap: 18px; flex-wrap: wrap; flex: 1; }
+  </style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<dialog id="dlg"></dialog>
+<script type="module">
+import { sb, $, $$, esc, guard, navReposicion, qs, fecha } from './app.js?v=20261204n';
+import { segmentar } from './grupos.js';
+import { preparar, resumen, cantidad } from './confirmar-calc.js?v=20261204o';
+const perfil = await guard(['admin', 'dueno']);
+navReposicion(perfil, 'pendientes');
+
+const prov = qs('p');
+const num = (n) => Number(n || 0).toLocaleString('es-AR');
+const nombreDe = (f) => [f.nombre, f.color].filter(Boolean).join(' · ');
+const u = (a, b) => [a ? `${num(a)} u.` : '', b ? `${num(b)} bultos` : ''].filter(Boolean).join(' y ') || '0 u.';
+let filas = [], aviso = null, clave = crypto.randomUUID();
+const pedir = new Map(), cancelar = new Set();
+const vista = { ver: null, q: '' };
+
+async function cargar() {
+  const { data, error } = await sb.rpc('prov_saldo', { p_proveedor: prov });
+  if (error) throw error;
+  filas = segmentar((data || []).filter((f) => f.proveedor === prov).map(preparar)).flatMap((c) => c.filas);
+  pedir.clear(); cancelar.clear();
+  for (const f of filas) {
+    if (f.propuesta) pedir.set(f.sku, String(f.propuesta));
+    if (f.cancelarInicial) cancelar.add(f.sku);
+  }
+  vista.ver ||= filas.some((f) => f.resp) ? 'contestados' : 'todo';
+}
+
+const VER = { contestados: (f) => !!f.resp, falta: (f) => f.tope > 0, pendiente: (f) => f.pendiente, todo: () => true };
+function filtradas() {
+  const q = vista.q.trim().toLowerCase();
+  return filas.filter((f) => VER[vista.ver](f) && (!q || `${f.sku} ${f.nombre} ${f.color || ''}`.toLowerCase().includes(q)));
+}
+
+function dice(f) {
+  const r = f.resp;
+  if (!r) return f.respuesta ? '<span class="muted">contestó antes del último pedido</span>' : '<span class="muted">sin respuesta</span>';
+  if (r.no_entrega) return '<span class="chip warn">No tiene</span>';
+  return `<b>${r.cantidad ? `${num(r.cantidad)} ${r.unidad === 'bultos' ? 'bultos' : 'u.'}` : 'sin cantidad'}</b><div class="nota-fila">${r.fecha ? `para el ${fecha(r.fecha)}` : 'sin fecha'}</div>`;
+}
+
+function viejo(f) {
+  if (!f.pendiente) return '';
+  if (cantidad(pedir.get(f.sku))) return '<span class="nota-fila ok-t">Se reemplaza por lo nuevo</span>';
+  return `<label class="cancelar"><input type="checkbox" class="sel" data-cancelar="${esc(f.sku)}" ${cancelar.has(f.sku) ? 'checked' : ''}> Cancelarlo</label>`;
+}
+
+function fila(f) {
+  const ocs = [...new Map(f.lineas.map((l) => [l.oc, l])).values()].map((l) => `<a href="ordenes.html?id=${l.oc}">OC ${l.oc}</a> del ${fecha(l.fecha)}`).join('<br>');
+  return `<tr data-fila="${esc(f.sku)}" class="${cantidad(pedir.get(f.sku)) ? 'va' : ''}">
+    <td><b>${esc(f.colorLimpio || f.sku)}</b>${f.medida ? ` · ${esc(f.medida)}` : ''}<div class="nota-fila">${esc(f.sku)}</div></td>
+    <td class="n">${f.nec ? `<b>${num(f.nec)}</b>` : '0'}${f.otrosU ? `<div class="nota-fila warn-t">${num(f.otrosU)} pedidas a otros</div>` : ''}</td>
+    <td class="n">${f.pendiente ? `<b>${u(f.pend_u, f.pend_b)}</b><div class="nota-fila">${ocs}</div>` : '<span class="muted">—</span>'}</td>
+    <td>${dice(f)}</td>
+    <td class="n"><input class="cant" type="number" min="0" max="100000" inputmode="numeric" data-pedir="${esc(f.sku)}" value="${esc(pedir.get(f.sku) || '')}" placeholder="0" aria-label="A pedir de ${esc(f.sku)}"></td>
+    <td data-viejo="${esc(f.sku)}">${viejo(f)}</td></tr>`;
+}
+
+function tabla() {
+  const lista = filtradas();
+  let grupo = null;
+  $('#tb').innerHTML = lista.map((f) => {
+    const cab = f.grupo !== grupo ? `<tr class="gr"><th colspan="6" scope="rowgroup">${esc((grupo = f.grupo))}</th></tr>` : '';
+    return cab + fila(f);
+  }).join('') || `<tr><td colspan="6" class="muted">${vista.ver === 'contestados' ? 'Todavía no hay respuestas vigentes. Podés cargar las cantidades a mano desde "Todo".' : 'No hay productos con ese filtro.'}</td></tr>`;
+  totales();
+}
+
+function totales() {
+  const r = resumen(filas, pedir, cancelar);
+  $('#totales').innerHTML = `<span>Pedido nuevo: <b>${num(r.pedirU)} u.</b> en ${num(r.nuevas.length)} productos</span>
+    <span>Reemplaza: <b>${u(r.reemplazaU, r.reemplazaB)}</b></span><span>Cancela: <b>${u(r.cancelaU, r.cancelaB)}</b></span>
+    <span>Queda como está: <b>${u(r.quedaU, r.quedaB)}</b></span>`;
+  const b = $('#armar');
+  b.disabled = !r.items.length && !r.lineasCanceladas.length;
+  b.textContent = r.items.length ? 'Armar OC con lo confirmado' : r.lineasCanceladas.length ? 'Cancelar lo marcado' : 'Armar OC con lo confirmado';
+}
+
+function pintar() {
+  const s = (k) => filas.reduce((t, f) => t + (f[k] || 0), 0);
+  const contest = filas.filter((f) => f.resp);
+  $('#app').innerHTML = `<p class="small"><a href="pendientes.html?p=${encodeURIComponent(prov)}">← ${esc(prov)}</a></p>
+    <div class="cabecera"><div><h1>Revisar y armar OC · ${esc(prov)}</h1><p>En "A pedir" va lo que confirmó, sin pasar lo que hace falta para 30 días. Revisalo y cambiá lo que quieras: nada se guarda hasta que confirmes.</p></div></div>
+    <div class="centro-comando"><div class="cc-card destacada"><div class="cc-label">Falta para 30 días</div><div class="cc-valor">${num(s('nec'))} u.</div></div>
+      <div class="cc-card"><div class="cc-label">Ya pedido sin entregar</div><div class="cc-valor">${num(s('pend_u'))} u.</div><div class="cc-sub">${s('pend_b') ? `y ${num(s('pend_b'))} bultos` : ''}</div></div>
+      <div class="cc-card"><div class="cc-label">Contestó</div><div class="cc-valor">${num(contest.length)}</div><div class="cc-sub">de ${num(filas.length)} productos · ${num(contest.filter((f) => f.noTiene).length)} no tiene</div></div></div>
+    <div id="aviso">${aviso ? `<div class="aviso ok row wrapRow between"><div>${aviso.texto}</div>${aviso.accion ? '<button class="btn sm" id="deshacer">Deshacer la cancelación</button>' : ''}</div>` : ''}</div>
+    <section class="card tabla"><div class="cab" style="flex-wrap:wrap;gap:10px">
+      <div class="seg" role="group" aria-label="Qué productos ver">${[['contestados', `Contestados (${contest.length})`], ['falta', 'Hace falta'], ['pendiente', 'Con pedido viejo'], ['todo', 'Todo']].map(([k, t]) => `<button type="button" data-ver="${k}" aria-pressed="${vista.ver === k}">${t}</button>`).join('')}</div>
+      <div class="filtros"><input id="q" placeholder="Producto, color o SKU…" aria-label="Buscar" value="${esc(vista.q)}">
+        <button class="btn sm" id="completar" title="Pone lo que falta para 30 días en los que se ven y están sin cantidad (menos los que no tiene)">Completar con lo que falta</button>
+        <button class="btn sm" id="vaciar">Vaciar cantidades</button>
+        <button class="btn sm" id="cancelarVistos" title="Marca para cancelar el pedido viejo de los que se ven y no vas a volver a pedir">Marcar para cancelar lo viejo</button></div></div>
+      <div class="scroll"><table style="min-width:900px"><thead><tr><th scope="col">Producto</th><th scope="col" class="r">Falta 30 días</th><th scope="col" class="r">Pedido viejo sin entregar</th><th scope="col">El proveedor dice</th><th scope="col" class="r">A pedir</th><th scope="col">Si no lo pedís de nuevo</th></tr></thead><tbody id="tb"></tbody></table></div></section>
+    <div class="barra-acciones"><div class="totales" id="totales"></div><button class="btn primary" id="armar"></button></div>`;
+  $$('[data-ver]').forEach((b) => (b.onclick = () => { vista.ver = b.dataset.ver; $$('[data-ver]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); tabla(); }));
+  $('#q').oninput = (e) => { vista.q = e.target.value; tabla(); };
+  $('#completar').onclick = () => { filtradas().filter((f) => f.tope && !f.noTiene && !cantidad(pedir.get(f.sku))).forEach((f) => pedir.set(f.sku, String(f.tope))); tabla(); };
+  $('#vaciar').onclick = () => { filtradas().forEach((f) => pedir.delete(f.sku)); tabla(); };
+  $('#cancelarVistos').onclick = () => { filtradas().filter((f) => f.pendiente && !cantidad(pedir.get(f.sku))).forEach((f) => cancelar.add(f.sku)); tabla(); };
+  $('#armar').onclick = confirmar;
+  if ($('#deshacer')) $('#deshacer').onclick = async (e) => {
+    e.target.disabled = true;
+    const { error } = await sb.rpc('prov_deshacer', { p_accion_id: aviso.accion });
+    if (error) { alert('No se pudo deshacer: ' + error.message); e.target.disabled = false; return; }
+    aviso = { texto: 'Listo: lo cancelado vuelve a figurar pendiente.' }; await refrescar();
+  };
+  tabla();
+}
+
+// La tabla se vuelve a dibujar con los filtros: los eventos se escuchan una sola vez.
+$('#app').addEventListener('input', (e) => {
+  const sku = e.target.dataset.pedir;
+  if (!sku) return;
+  pedir.set(sku, e.target.value);
+  const f = filas.find((x) => x.sku === sku), tr = e.target.closest('tr');
+  tr.className = cantidad(e.target.value) ? 'va' : '';
+  $('[data-viejo]', tr).innerHTML = viejo(f);
+  totales();
+});
+$('#app').addEventListener('change', (e) => {
+  const sku = e.target.dataset.cancelar;
+  if (!sku) return;
+  e.target.checked ? cancelar.add(sku) : cancelar.delete(sku);
+  totales();
+});
+
+function confirmar() {
+  const mal = filas.find((f) => { const v = pedir.get(f.sku); return v && Number(v) !== 0 && !cantidad(v); });
+  if (mal) { alert(`Revisá la cantidad de ${nombreDe(mal)} (${mal.sku}): tiene que ser un número entero.`); return; }
+  const r = resumen(filas, pedir, cancelar), d = $('#dlg');
+  const lista = (fs, texto) => (fs.length ? `<div class="scroll"><table><thead><tr><th scope="col">Producto</th><th scope="col" class="r">${texto}</th></tr></thead><tbody>${fs.map((f) => `<tr><td>${esc(nombreDe(f))}<div class="nota-fila">${esc(f.sku)}</div></td><td class="n">${f.q ? `<b>${num(f.q)} u.</b>${f.pendiente ? `<div class="nota-fila">reemplaza ${u(f.pend_u, f.pend_b)}</div>` : ''}` : u(f.pend_u, f.pend_b)}</td></tr>`).join('')}</tbody></table></div>` : '');
+  d.innerHTML = `<h2>${r.items.length ? `Nueva OC para ${esc(prov)}` : `Cancelar pendiente de ${esc(prov)}`}</h2><div class="cuerpo">
+    ${r.items.length ? `<p><b>Se pide:</b> ${num(r.pedirU)} u. en ${num(r.nuevas.length)} productos.</p>${lista(r.nuevas, 'Cantidad')}<label for="dTitulo">Título a mano (opcional)</label><input id="dTitulo" maxlength="80">` : ''}
+    ${r.bajas.length ? `<p><b>Se cancela</b> (deja de figurar como pedido): ${u(r.cancelaU, r.cancelaB)} en ${num(r.bajas.length)} productos. Avisale al proveedor: acá no le llega ningún aviso.</p>${lista(r.bajas, 'Se cancela')}` : ''}
+    ${r.quedan.length ? `<p class="muted">Quedan como están ${u(r.quedaU, r.quedaB)} en ${num(r.quedan.length)} productos.</p>` : ''}
+    <p class="err" id="dErr"></p></div><div class="pie-d"><button class="btn" id="dNo">Volver</button><button class="btn primary" id="dSi">${r.items.length ? 'Crear OC' : 'Cancelar lo marcado'}</button></div>`;
+  $('#dNo').onclick = () => d.close();
+  $('#dSi').onclick = async () => {
+    $('#dSi').disabled = true; $('#dErr').textContent = '';
+    const { data, error } = await sb.rpc('prov_confirmar', { p_clave: clave, p_proveedor: prov, p_items: r.items, p_cancelar: r.lineasCanceladas, p_titulo: $('#dTitulo')?.value || null });
+    if (error) { $('#dErr').textContent = error.message; $('#dSi').disabled = false; return; }
+    d.close();
+    clave = crypto.randomUUID();
+    aviso = { accion: data.accion, texto: [data.oc ? `Se creó la <a href="ordenes.html?id=${data.oc}">OC ${data.oc}</a> para ${esc(prov)}. Si fue un error, cancelala desde Pedidos hechos.` : '', data.canceladas ? `Se cancelaron ${num(data.canceladas)} líneas pendientes.` : ''].filter(Boolean).join(' ') };
+    await refrescar(); window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+  d.showModal();
+}
+
+async function refrescar() {
+  try { await cargar(); } catch (e) { alert('Se guardó, pero no pude actualizar la pantalla: ' + e.message); }
+  pintar();
+}
+
+if (!prov) location.replace('pendientes.html');
+else {
+  $('#app').innerHTML = '<p class="muted"><span class="spin"></span> Cargando…</p>';
+  try {
+    await cargar();
+    // pintar() reemplaza el contenido pero no el contenedor: los eventos de arriba siguen valiendo.
+    pintar();
+  } catch (e) { $('#app').innerHTML = `<p class="err">No pude cargar: ${esc(e.message)}</p>`; }
+}
+</script>
+</body>
+</html>

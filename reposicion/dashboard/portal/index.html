@@ -121,7 +121,7 @@
 </main>
 <div class="barra" id="barra" hidden><div>
   <div class="faltan" id="faltan" hidden><span id="faltanTexto"></span><label>ponerles esta <input type="date" id="fechaFaltan" aria-label="Fecha para los que no tienen"></label></div>
-  <div class="enviar"><button type="button" class="principal" id="enviar"></button><span>Tu respuesta le llega a Pret a Home. El pedido no cambia hasta que lo confirmen.</span></div>
+  <div class="enviar"><button type="button" class="principal" id="enviar"></button><span>Tu respuesta le llega a Pret a Home. El pedido te lo confirmamos después.</span></div>
 </div></div>
 
 <script type="module">
@@ -294,16 +294,16 @@ function pintar() {
   const cats = [...new Set(visibles().map((f) => f.categoria))].sort((a, b) => a.localeCompare(b, 'es'));
   const tarjeta = (k, titulo, cifra, texto) => `<button type="button" data-ver="${k}" aria-pressed="${vista.ver === k}"><strong>${titulo}</strong><em>${cifra}</em><span>${texto}</span></button>`;
   const hechos = nec.filter(contestado).length;
-  $('#app').innerHTML = `<div class="cab"><div><div class="muted">Pret a Home · lo que necesitamos</div><h1>${esc(datos.proveedor)}</h1>
+  $('#app').innerHTML = `<div class="cab"><div><div class="muted">Pret a Home · consulta de stock y fechas</div><h1>${esc(datos.proveedor)}</h1>
       <div class="muted">Actualizado el ${new Date(datos.ahora).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: ZONA })}${nec.length ? ` · contestaste ${num(hechos)} de ${num(nec.length)} productos que necesitamos` : ''}</div></div>
       <button type="button" id="excel">Descargar Excel</button></div>
-    <ol class="pasos"><li><b>1</b><div>Escribí <strong>cuánto</strong> nos entregás</div></li>
+    <ol class="pasos"><li><b>1</b><div>Escribí <strong>cuánto</strong> nos podés entregar</div></li>
       <li class="clave"><b>2</b><div>Elegí <strong>qué día</strong> lo entregás<div class="muted">Sin fecha no podemos organizarnos</div></div></li>
-      <li><b>3</b><div>Tocá <strong>Enviar respuesta</strong> abajo<div class="muted">Si no lo tenés, marcá “No tengo” y sale de la lista</div></div></li></ol>
+      <li><b>3</b><div>Tocá <strong>Enviar respuesta</strong> abajo<div class="muted">Con eso armamos el pedido. Si no lo tenés, marcá “No tengo”</div></div></li></ol>
     <div class="vistas" role="group" aria-label="Qué ver">
       ${tarjeta('urgente', 'Urgente', `${num(necesario(urg))} u.`, `${num(urg.length)} productos que se acabaron o se acaban en 7 días`)}
-      ${tarjeta('necesito', 'Necesitamos', `${num(necesario(nec))} u.`, `${num(nec.length)} productos para vender los próximos ${dias} días (incluye lo urgente)`)}
-      ${tarjeta('pedido', 'Pedido sin entregar', total(ped) || '0', `${num(ped.length)} productos que te pedimos y no registramos como recibidos`)}
+      ${tarjeta('necesito', 'Necesitamos', `${num(necesario(nec))} u.`, `${num(nec.length)} productos para vender los próximos ${dias} días (incluye lo urgente). Es una consulta, todavía no un pedido`)}
+      ${tarjeta('pedido', 'Pedido sin entregar', total(ped) || '0', `${num(ped.length)} productos que ya te habíamos pedido y no registramos como recibidos: confirmanos si los tenés`)}
       ${tarjeta('todo', 'Todo', num(visibles().length), 'productos: lo que necesitamos más lo pedido')}
     </div>
     <div class="filtros"><input type="search" id="q" placeholder="Buscar producto, color o código" aria-label="Buscar" value="${esc(vista.q)}">
