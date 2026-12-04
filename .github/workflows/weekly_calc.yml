@@ -1,13 +1,18 @@
 name: Reposición — cálculo de reposición
 
+# Sin "schedule" a propósito: lo dispara pg_cron de Supabase a las 05:15 de Argentina
+# (supabase/migrations/20261204150100_repo_stock_vivo_horarios.sql).
 on:
-  schedule:
-    - cron: "0 10 * * *" # todos los días 07:00 AR (UTC-3) — ajustable
   workflow_dispatch: {}
+
+concurrency:
+  group: repo-weekly-calc
+  cancel-in-progress: false
 
 jobs:
   weekly_calc:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

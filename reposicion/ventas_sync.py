@@ -38,9 +38,10 @@ def _tn_orders_updated_since(cfg, since_iso):
             "per_page": 200, "page": page, "updated_at_min": since_iso,
             "fields": "id,created_at,status,payment_status,products",
         }, timeout=60)
+        if r.status_code == 404 and page > 1:
+            break  # TN responde 404 al pedir una página después de la última
         if r.status_code != 200:
-            core.tnlog(f"  ⚠ TN orders (sync) error {r.status_code} [{cfg['label']}]: {r.text[:200]}")
-            break
+            raise RuntimeError(f"TN orders (sync) error {r.status_code} [{cfg['label']}]: {r.text[:200]}")
         batch = r.json()
         if not batch:
             break
@@ -56,47 +57,58 @@ def _tn_orders_updated_since(cfg, since_iso):
     return orders, cancelados
 
 
-def _ml_orders_updated_since(key, cfg, since_iso, until_iso):
-    """Órdenes de ML actualizadas en [since_iso, until_iso] — para sync
-    incremental el volumen diario es chico, así que no hace falta la lógica
-    de subdivisión por volumen que sí necesita el fetch en vivo de 60d
-    (core.ml_get_orders). Corta con un aviso si el offset se va de rango
-    (indicaría un volumen inusual para una corrida diaria).
+# Mercado Libre no deja paginar sin límite: pasado este offset se corta. Si una
+# ventana trae más órdenes que esto, se parte al medio y se pide cada mitad.
+ML_MAX_ORDENES_POR_VENTANA = 5000
+_ML_FECHA = "%Y-%m-%dT%H:%M:%S.000-00:00"
 
-    Antes filtraba `order.status=paid` server-side, así que una orden que
-    pasaba a cancelada/reembolsada simplemente dejaba de aparecer — nunca se
-    detectaba la cancelación, la venta ya sincronizada quedaba contando para
-    siempre. Ahora trae todas las actualizadas en la ventana y clasifica acá:
-    devuelve (orders_pagadas, order_ids_cancelados)."""
+
+def _ml_orders_updated_since(key, cfg, since_iso, until_iso):
+    """Órdenes de ML actualizadas en [since_iso, until_iso]. Devuelve
+    (orders_pagadas, order_ids_cancelados): trae todas las actualizadas (no
+    filtra por pagas) para poder detectar cancelaciones de ventas ya guardadas.
+
+    Si la ventana tiene más órdenes que ML_MAX_ORDENES_POR_VENTANA se subdivide.
+    Antes se cortaba ahí, y como el orden es por fecha ascendente se perdían
+    justo las ventas MÁS NUEVAS (4/12/2026: ML Pret sin ventas desde el 1/12).
+
+    Si la API no responde levanta error, para que el cursor de sync NO avance
+    sobre una ventana que no se leyó entera."""
     token = core.ml_ensure_token(key, cfg)
-    user_id = cfg["user_id"]
-    offset, limit = 0, 50
-    orders, cancelados = [], []
-    while True:
-        data = core.ml_get("https://api.mercadolibre.com/orders/search", token, params={
-            "seller": user_id,
-            "order.date_last_updated.from": since_iso,
-            "order.date_last_updated.to": until_iso,
-            "sort": "date_asc", "offset": offset, "limit": limit,
-        })
-        if not data:
-            break
-        batch = data.get("results", [])
-        if not batch:
-            break
-        for o in batch:
-            if o.get("status") == "cancelled":
-                cancelados.append(str(o["id"]))
-            elif o.get("status") == "paid":
-                orders.append(o)
-        if len(batch) < limit:
-            break
-        offset += limit
-        time.sleep(0.35)
-        if offset > 5000:
-            core.tnlog(f"  ⚠ ML orders (sync) offset > 5000 para {cfg['label']}, "
-                       f"cortando — volumen inusual para una corrida incremental")
-            break
+    por_id = {}
+
+    def pedir(desde, hasta):
+        offset, limit = 0, 50
+        while True:
+            data = core.ml_get("https://api.mercadolibre.com/orders/search", token, params={
+                "seller": cfg["user_id"],
+                "order.date_last_updated.from": desde.strftime(_ML_FECHA),
+                "order.date_last_updated.to": hasta.strftime(_ML_FECHA),
+                "sort": "date_asc", "offset": offset, "limit": limit,
+            })
+            if data is None:
+                raise RuntimeError(f"Mercado Libre no respondió las órdenes de {cfg['label']} "
+                                   f"({desde:%d/%m %H:%M} a {hasta:%d/%m %H:%M}, offset {offset})")
+            total = (data.get("paging") or {}).get("total", 0)
+            if offset == 0 and total > ML_MAX_ORDENES_POR_VENTANA:
+                if hasta - desde <= timedelta(minutes=1):
+                    raise RuntimeError(f"{total} órdenes en un minuto para {cfg['label']}")
+                medio = (desde + (hasta - desde) / 2).replace(microsecond=0)
+                pedir(desde, medio)
+                pedir(medio, hasta)
+                return
+            batch = data.get("results", [])
+            for o in batch:
+                por_id[str(o["id"])] = o  # el borde entre dos mitades puede repetir una orden
+            if len(batch) < limit:
+                return
+            offset += limit
+            time.sleep(0.35)
+
+    pedir(datetime.strptime(since_iso, _ML_FECHA).replace(tzinfo=timezone.utc),
+          datetime.strptime(until_iso, _ML_FECHA).replace(tzinfo=timezone.utc))
+    orders = [o for o in por_id.values() if o.get("status") == "paid"]
+    cancelados = [i for i, o in por_id.items() if o.get("status") == "cancelled"]
     return orders, cancelados
 
 

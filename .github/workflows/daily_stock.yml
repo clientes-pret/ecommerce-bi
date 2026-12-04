@@ -1,13 +1,18 @@
 name: Reposición — stock diario
 
+# Sin "schedule" a propósito: lo dispara pg_cron de Supabase a las 04:30 de Argentina
+# (supabase/migrations/20261204150100_repo_stock_vivo_horarios.sql).
 on:
-  schedule:
-    - cron: "0 9 * * *"  # 06:00 AR (UTC-3) — ajustable
   workflow_dispatch: {}
+
+concurrency:
+  group: repo-daily-stock
+  cancel-in-progress: false
 
 jobs:
   daily_stock:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

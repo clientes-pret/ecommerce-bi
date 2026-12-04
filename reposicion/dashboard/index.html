@@ -88,7 +88,10 @@
 <body>
 <div class="toppanel">
   <h1 id="titulo">📦 Reposición — Tablero</h1>
-  <div id="ultimaActualizacion" class="muted" style="margin:2px 0 8px;"></div>
+  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:2px 0 8px;">
+    <div id="ultimaActualizacion" class="muted"></div>
+    <button class="secondary" id="btnStockAhora" title="Vuelve a leer el stock de depósito de Ecomm-App (tarda unos 30 segundos)">⚡ Actualizar stock ahora</button>
+  </div>
   <div id="barraEstrella">
     <div class="estrella-chips" id="estrellaChips"></div>
     <div class="centro-comando" id="centroComando"></div>
@@ -1190,18 +1193,41 @@ function filtrar() {
 }
 
 function actualizarUltimaActualizacion() {
-  // El stock se sincroniza todos los días (06:00 AR) y el cálculo de
-  // velocidad/reposición una vez por semana (lunes 07:00 AR) — se muestran
-  // los dos por separado para que se note si alguno de los dos dejó de
-  // correr, en vez de un solo timestamp que puede tapar ese problema.
-  let stockAt = null, calculoAt = null;
-  for (const p of PRODUCTOS) {
-    if (p.stock_actualizado_at && (!stockAt || p.stock_actualizado_at > stockAt)) stockAt = p.stock_actualizado_at;
-    if (p.fecha_corrida && (!calculoAt || p.fecha_corrida > calculoAt)) calculoAt = p.fecha_corrida;
-  }
+  // Tres relojes separados para que se note si alguno dejó de correr: depósito
+  // (Ecomm-App, cada 10 min), Full (Mercado Libre, cada hora) y el cálculo de
+  // velocidad (una vez por día). Si no hay dato al instante, vale la foto diaria.
+  const masNuevo = (campo) => PRODUCTOS.reduce((m, p) => (p[campo] && (!m || p[campo] > m) ? p[campo] : m), null);
+  const foto = masNuevo("stock_actualizado_at");
   document.getElementById("ultimaActualizacion").textContent =
-    `Última actualización — Stock: ${fmtFechaHora(stockAt)} · Cálculo semanal: ${fmtFechaHora(calculoAt)}`;
+    `Stock depósito: ${fmtFechaHora(masNuevo("stock_deposito_vivo_at") || foto)} · ` +
+    `Full: ${fmtFechaHora(masNuevo("stock_full_vivo_at") || foto)} · ` +
+    `Velocidad de venta: ${fmtFechaHora(masNuevo("fecha_corrida"))}`;
 }
+
+async function actualizarStockAhora() {
+  const boton = document.getElementById("btnStockAhora");
+  const texto = boton.textContent;
+  boton.disabled = true;
+  boton.textContent = "Leyendo Ecomm-App…";
+  try {
+    const r = await apiFetch("/stock/actualizar", { method: "POST" });
+    if (r.en_curso) alert("Ya hay una lectura en curso. Probá de nuevo en un minuto.");
+    // Se vuelven a pedir los productos sin mover filtros ni página.
+    const pagina = paginaActual;
+    const vista = MODO_ESTRELLA ? "necesita" : document.getElementById("filtroVista").value;
+    PRODUCTOS = await apiFetch(`/productos${vista === "descontinuados" ? "?descontinuados=true" : ""}`);
+    paginaActual = pagina;
+    render();
+    actualizarUltimaActualizacion();
+    actualizarBarraCarrito();
+  } catch (e) {
+    alert(`No se pudo actualizar el stock: ${e.message}`);
+  } finally {
+    boton.disabled = false;
+    boton.textContent = texto;
+  }
+}
+document.getElementById("btnStockAhora").addEventListener("click", actualizarStockAhora);
 
 async function cargar() {
   paginaActual = 1;

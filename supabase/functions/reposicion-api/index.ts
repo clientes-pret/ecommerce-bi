@@ -10,6 +10,7 @@
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { autorizado, type Consultas } from "./auth.ts";
+import { aplicarVivo, type Deposito, type Full, leerEcomm, normSku } from "./stock_vivo.ts";
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -135,6 +136,56 @@ async function pedidosAbiertosPorSku() {
   return bySku;
 }
 
+// ─── Stock al instante (ver stock_vivo.ts) ──────────────────────────────────
+
+const ECOMM_TOKEN = Deno.env.get("ECOMMAPP_TOKEN") ?? "";
+const MINIMO_SKUS_ECOMM = 5000; // si vienen menos, algo anda mal: no se toca lo guardado
+
+async function vivoPorSku<T>(tabla: string): Promise<Map<string, T>> {
+  try {
+    const filas = await selectAll(tabla, (q) => q.order("sku", { ascending: true }));
+    return new Map(filas.map((f) => [normSku(f.sku), f as unknown as T]));
+  } catch (e) {
+    console.error(`${tabla}: se sigue con la foto diaria`, e); // el tablero no depende de esto
+    return new Map();
+  }
+}
+
+const hoyArgentina = () => new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10);
+
+async function actualizarStockDeposito() {
+  if (!ECOMM_TOKEN) throw new Error("Falta ECOMMAPP_TOKEN");
+  const { data: estado, error } = await supabase.from("repo_vivo_estado").select("*").eq("clave", "deposito").maybeSingle();
+  if (error) throw error;
+  const hace = (t: string | null | undefined) => (t ? Date.now() - Date.parse(t) : Infinity);
+  if (hace(estado?.en_curso_at) < 150_000) return { ok: true, en_curso: true, actualizado_at: estado?.ultimo_ok_at ?? null };
+  if (hace(estado?.ultimo_ok_at) < 60_000) return { ok: true, actualizado_at: estado?.ultimo_ok_at };
+
+  const inicio = new Date().toISOString();
+  const anotar = async (campos: Record<string, unknown>) => {
+    const { error } = await supabase.from("repo_vivo_estado").upsert({ clave: "deposito", ...campos }, { onConflict: "clave" });
+    if (error) throw error;
+  };
+  await anotar({ en_curso_at: inicio });
+  try {
+    const stock = await leerEcomm(ECOMM_TOKEN);
+    if (stock.size < MINIMO_SKUS_ECOMM) throw new Error(`Ecomm-App devolvió solo ${stock.size} SKUs: no se actualiza`);
+    const filas = [...stock].map(([sku, n]) => ({ sku, stock: n, actualizado_at: inicio }));
+    for (let i = 0; i < filas.length; i += 1000) {
+      const { error } = await supabase.from("repo_stock_vivo").upsert(filas.slice(i, i + 1000), { onConflict: "sku" });
+      if (error) throw error;
+    }
+    // Lo que ya no está en Ecomm-App se borra: vuelve a mostrarse el dato de la foto diaria.
+    const { error } = await supabase.from("repo_stock_vivo").delete().lt("actualizado_at", inicio);
+    if (error) throw error;
+    await anotar({ en_curso_at: null, ultimo_ok_at: inicio, resultado: `ok: ${stock.size} SKUs` });
+    return { ok: true, actualizado_at: inicio, skus: stock.size };
+  } catch (e) {
+    await anotar({ en_curso_at: null, resultado: `error: ${e instanceof Error ? e.message : String(e)}` });
+    throw e;
+  }
+}
+
 // ─── Rutas de lectura ───────────────────────────────────────────────────────
 
 async function getProductos(url: URL) {
@@ -144,21 +195,24 @@ async function getProductos(url: URL) {
   // Las 4 consultas son independientes entre sí — antes `productos` se
   // esperaba sola y recién después arrancaban las otras tres en paralelo,
   // sumando el tiempo de ambas etapas en vez de superponerlas.
-  const [productos, calculos, snapshots, abiertos] = await Promise.all([
+  const [productos, calculos, snapshots, abiertos, depositoVivo, fullVivo] = await Promise.all([
     selectAll("repo_productos", (q) =>
       soloDescontinuados ? q.eq("descontinuado", true) : q.eq("descontinuado", false)
     ),
     latestCalculoPorSku(),
     latestSnapshotPorSku(),
     pedidosAbiertosPorSku(),
+    vivoPorSku<Deposito>("repo_stock_vivo"),
+    vivoPorSku<Full>("repo_full_vivo"),
   ]);
+  const hoy = hoyArgentina();
 
   let rows = productos.map((p) => {
     const calc = calculos.get(p.sku as string) ?? {};
     const snap = snapshots.get(p.sku as string) ?? {};
     const proveedor = (p.proveedor_manual as string) || (p.proveedor_auto as string) || "Otros";
     const categoria = (p.categoria_manual as string) || (p.categoria_auto as string) || "Bazar";
-    return {
+    const fila = {
       ...p,
       proveedor,
       categoria,
@@ -170,6 +224,7 @@ async function getProductos(url: URL) {
       destinos_ya_solicitados: Array.from(new Set((abiertos.get(p.sku as string) ?? []).map((x) => x.destino))),
       pedidos_abiertos: abiertos.get(p.sku as string) ?? [],
     };
+    return aplicarVivo(fila, depositoVivo.get(normSku(p.sku)), fullVivo.get(normSku(p.sku)), hoy) as typeof fila;
   });
 
   if (proveedorFiltro) {
@@ -324,14 +379,22 @@ async function postPedido(req: Request) {
     .single();
   if (pedidoError) throw pedidoError;
 
-  const snapshots = await latestSnapshotPorSku();
+  const [snapshots, depositoVivo, fullVivo] = await Promise.all([
+    latestSnapshotPorSku(),
+    vivoPorSku<Deposito>("repo_stock_vivo"),
+    vivoPorSku<Full>("repo_full_vivo"),
+  ]);
   const columnaPorDestino: Record<string, string> = {
     deposito: "stock_deposito",
     full_pret: "stock_full_pret",
     full_lavan: "stock_full_lavan",
   };
   const filas = items.map((it) => {
-    const snap = snapshots.get(it.sku) ?? {};
+    // El stock "al pedir" es el más nuevo que haya: la recepción se estima contra este número.
+    const snap = aplicarVivo(
+      { ...(snapshots.get(it.sku) ?? {}), stock_actualizado_at: snapshots.get(it.sku)?.captured_at ?? null },
+      depositoVivo.get(normSku(it.sku)), fullVivo.get(normSku(it.sku)), hoyArgentina(),
+    );
     const col = columnaPorDestino[it.destino];
     return {
       pedido_id: pedido.id,
@@ -339,7 +402,7 @@ async function postPedido(req: Request) {
       destino: it.destino,
       cantidad_pedida: it.cantidad_pedida,
       cantidad_sugerida: it.cantidad_sugerida ?? null,
-      stock_al_pedir: col ? (snap[col] as number ?? 0) : 0,
+      stock_al_pedir: col ? ((snap[`${col}_hoy`] ?? snap[col]) as number ?? 0) : 0,
     };
   });
 
@@ -576,15 +639,28 @@ async function getVentasEstrella() {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: CORS_HEADERS });
 
-  if (!(await autorizado(req, consultas, APP_PASSWORD))) return json({ error: "Sin acceso" }, 401);
-
   const url = new URL(req.url);
   // El path real (sin el prefijo /reposicion-api que agrega Supabase)
   const path = url.pathname.replace(/^\/reposicion-api/, "") || "/";
+
+  // Disparo programado desde la base cada 10 minutos: no hay usuario, autoriza el token guardado en Vault.
+  if (req.method === "POST" && path === "/stock/cron") {
+    const { data: valido, error } = await supabase.rpc("rev_sync_token_valido", { p: url.searchParams.get("t") ?? "" });
+    if (error || valido !== true) return json({ error: "Sin acceso" }, 401);
+    try {
+      return json(await actualizarStockDeposito());
+    } catch (err) {
+      console.error(err);
+      return json({ error: String(err) }, 500);
+    }
+  }
+
+  if (!(await autorizado(req, consultas, APP_PASSWORD))) return json({ error: "Sin acceso" }, 401);
   const parts = path.split("/").filter(Boolean);
 
   try {
     if (req.method === "GET" && path === "/productos") return await getProductos(url);
+    if (req.method === "POST" && path === "/stock/actualizar") return json(await actualizarStockDeposito());
     if (req.method === "GET" && path === "/proveedores") return await getProveedores();
     if (req.method === "GET" && path === "/pedidos") return await getPedidos();
     if (req.method === "GET" && path === "/quiebres") return await getQuiebres(url);

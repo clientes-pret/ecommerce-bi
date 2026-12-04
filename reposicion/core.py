@@ -135,11 +135,12 @@ def contar_dias_con_stock(filas):
     "full" = día con stock en cualquiera de los dos pools Full.
     "vendible_<marca>" = día con stock en depósito o en el Full de esa marca;
     "vendible" = con stock en cualquier lado. "fechas_full_<marca>" = días con
-    stock en ese pool Full (ver skus_full_sin_stock)."""
+    stock en ese pool Full (ver skus_full_sin_stock). "fechas_deposito" = días
+    con stock en depósito (ver sumar_dias_con_venta)."""
     destinos = ("deposito", "full_pret", "full_lavan", "full",
                 "vendible_pret", "vendible_lavan", "vendible")
     dias = defaultdict(lambda: {k: 0 for k in destinos} | {k + "_7d": 0 for k in destinos}
-                       | {"fechas_full_pret": set(), "fechas_full_lavan": set()})
+                       | {"fechas_full_pret": set(), "fechas_full_lavan": set(), "fechas_deposito": set()})
     # Los snapshots con fecha posterior a este corte son los últimos RECENT_DAYS días.
     corte = (NOW - timedelta(days=RECENT_DAYS)).strftime("%Y-%m-%d")
     for r in filas:
@@ -148,7 +149,7 @@ def contar_dias_con_stock(filas):
         con_stock = {"deposito": dep > 0, "full_pret": fp > 0, "full_lavan": fl > 0, "full": fp > 0 or fl > 0,
                      "vendible_pret": dep > 0 or fp > 0, "vendible_lavan": dep > 0 or fl > 0,
                      "vendible": dep > 0 or fp > 0 or fl > 0}
-        for pool, qty in (("fechas_full_pret", fp), ("fechas_full_lavan", fl)):
+        for pool, qty in (("fechas_deposito", dep), ("fechas_full_pret", fp), ("fechas_full_lavan", fl)):
             if qty > 0:
                 d[pool].add(str(r.get("fecha", ""))[:10])
         reciente = str(r.get("fecha", "")) > corte
@@ -158,6 +159,59 @@ def contar_dias_con_stock(filas):
                 if reciente:
                     d[k + "_7d"] += 1
     return dict(dias)
+
+
+def ventas_deposito_por_dia(results):
+    """{sku: {fecha: unidades}} de las ventas que cuentan para depósito:
+    Tiendanube (las dos tiendas) y Mercado Libre no-Full."""
+    ventas = defaultdict(lambda: defaultdict(int))
+    for canal in ("tn_pret", "tn_lavan"):
+        for o in results.get(canal, {}).get("orders", []):
+            dia = str(o.get("created_at", ""))[:10]
+            for p in o.get("products", []):
+                sku = str(p.get("sku") or p.get("variant_id") or "")
+                if sku and dia:
+                    ventas[sku][dia] += p.get("quantity", 1)
+    for canal in ("ml_pret", "ml_lavan"):
+        por_dia = defaultdict(list)
+        for o in results.get(canal, {}).get("orders", []):
+            por_dia[str(o.get("date_created", ""))[:10]].append(o)
+        for dia, del_dia in por_dia.items():
+            _, no_full = ml_sales_full_split(del_dia, results[canal].get("item_details", {}))
+            for sku, unidades in no_full.items():
+                if dia:
+                    ventas[sku][dia] += unidades
+    return {sku: dict(d) for sku, d in ventas.items()}
+
+
+# Parte de las ventas de depósito que tiene que haber caído en días con la foto
+# en 0 para considerar que la foto no representa los días en que se pudo vender.
+PARTE_VENTAS_SIN_FOTO = 0.5
+
+
+def sumar_dias_con_venta(ventas_por_sku):
+    """Corrige el divisor cuando la MAYORÍA de las ventas de depósito de un SKU
+    cayó en días en que la foto de stock decía 0 (o no existe): esos días con
+    venta fueron días en que se pudo vender. Sin esto se dividían ventas de un
+    mes por uno o dos días con stock (caso 4/12/2026 PRET-BO150X140ROSA: 185
+    ventas / 1 día → pedía 5.285 unidades). Con unas pocas ventas sueltas sin
+    stock no se toca nada.
+
+    Solo corrige SKUs que ya tienen algún día con stock: sin ninguno,
+    dias_efectivos() usa la ventana entera."""
+    corte = (NOW - timedelta(days=RECENT_DAYS)).strftime("%Y-%m-%d")
+    for sku, por_dia in ventas_por_sku.items():
+        info = STOCK_DAYS.get(sku)
+        if not info or not info.get("deposito"):
+            continue
+        en_ventana = {f: n for f, n in por_dia.items() if f > DATE_FROM_STR}
+        sin_foto = set(en_ventana) - info.get("fechas_deposito", set())
+        total = sum(en_ventana.values())
+        if not total or sum(en_ventana[f] for f in sin_foto) <= total * PARTE_VENTAS_SIN_FOTO:
+            continue
+        info["deposito"] += len(sin_foto)
+        if info.get("deposito_7d"):
+            info["deposito_7d"] += sum(1 for f in sin_foto if f > corte)
 
 
 def vel_reciente(unidades, sku, destino, prod_days_active):

@@ -86,6 +86,15 @@ def select(config, table, params=None, page_size=1000):
     return all_rows
 
 
+def select_una(config, table, params):
+    """La primera fila que cumple los filtros (o None), sin paginar el resto."""
+    headers = _headers(config)
+    r = requests.get(_url(config, table), headers=headers, params={**params, "limit": 1}, timeout=30)
+    r.raise_for_status()
+    filas = r.json()
+    return filas[0] if filas else None
+
+
 def insert(config, table, rows, ignore_duplicates=False, chunk=500):
     """POST en lotes de `chunk`. `ignore_duplicates=True` => no falla si viola
     un unique constraint (usado para upserts "bare" o inserts idempotentes,

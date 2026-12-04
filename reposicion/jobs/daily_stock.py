@@ -95,7 +95,21 @@ def fetch_stock(config):
             nuevos += 1
         core.tnlog(f"  ✓ {nuevos} SKUs exclusivos de TN Lavan sumados al depósito")
 
-    # ── Full: ML Pret y ML Lavan, separados ──
+    full, item_details_by_channel = fetch_full(config)
+    for sku, v in full.items():
+        stock[sku]["full_pret"] += v["full_pret"]
+        stock[sku]["full_lavan"] += v["full_lavan"]
+
+    return stock, item_details_by_channel
+
+
+def fetch_full(config):
+    """Stock Full de ML Pret y ML Lavan, separados: ({sku: {'full_pret', 'full_lavan'}},
+    {canal: item_details}). Lo usan este job y reposicion/jobs/full_stock.py (cada hora)."""
+    channels = config["channels"]
+    stock = defaultdict(lambda: {"full_pret": 0, "full_lavan": 0})
+    item_details_by_channel = {}
+
     full_key_by_channel = {"ml_pret": "full_pret", "ml_lavan": "full_lavan"}
     for chan_key, destino in full_key_by_channel.items():
         cfg = channels.get(chan_key)
@@ -139,17 +153,22 @@ def upsert_snapshot(config, stock_by_sku, fecha):
 
 
 def previous_snapshot_by_sku(config, fecha_hoy):
-    """Último snapshot anterior a hoy, uno por SKU (para detectar transiciones)."""
+    """Último relevamiento anterior a hoy, uno por SKU (para detectar transiciones).
+
+    Se lee SOLO esa fecha. Antes se traía todo el historial para quedarse con la
+    fila más nueva de cada SKU: crecía ~9.000 filas por día y el 3/12/2026, con
+    casi un millón, la base devolvió error y se cayó la corrida entera."""
+    ultima = db.select_una(config, "repo_stock_snapshot", params={
+        "select": "fecha", "fecha": f"lt.{fecha_hoy}", "order": "fecha.desc",
+    })
+    if not ultima:
+        return {}
     rows = db.select(config, "repo_stock_snapshot", params={
         "select": "sku,fecha,stock_deposito,stock_full_pret,stock_full_lavan",
-        "fecha": f"lt.{fecha_hoy}",
-        "order": "sku.asc,fecha.desc",
+        "fecha": f"eq.{ultima['fecha']}",
+        "order": "sku.asc",
     })
-    prev = {}
-    for r in rows:
-        if r["sku"] not in prev:  # ya viene ordenado desc por fecha -> primero = más reciente
-            prev[r["sku"]] = r
-    return prev
+    return {r["sku"]: r for r in rows}
 
 
 def detect_quiebres(config, hoy_rows, prev_by_sku, fecha_hoy):

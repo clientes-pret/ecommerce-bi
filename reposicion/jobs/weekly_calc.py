@@ -17,6 +17,7 @@ Uso local: python3 -m reposicion.jobs.weekly_calc
 import sys
 import threading
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -227,6 +228,7 @@ def fetch_all_hybrid(config):
             continue
         rows = _ventas_rows(config, canal, core.DATE_FROM_STR)
         fake_orders = _fake_tn_orders_from_rows(rows)
+        results[canal]["orders"] = fake_orders  # core.ventas_deposito_por_dia()
         sales_total, sales_first, sales_second = core.parse_tn_sales(fake_orders)
         results[canal]["sales"] = sales_total
         results[canal]["sales_first"] = sales_first
@@ -255,15 +257,26 @@ def fetch_all_hybrid(config):
 
 def cargar_dias_con_stock(config):
     """Días de la ventana en que cada SKU tuvo stock, desde repo_stock_snapshot
-    (un snapshot por día a las 06:00). Solo se traen las filas con algún stock
-    > 0: un día sin fila con stock cuenta como día sin stock. Alimenta el divisor
-    de la velocidad (core.dias_efectivos)."""
-    filas = db.select(config, "repo_stock_snapshot", params={
-        "select": "fecha,sku,stock_deposito,stock_full_pret,stock_full_lavan",
-        "fecha": f"gt.{core.DATE_FROM_STR}",
-        "or": "(stock_deposito.gt.0,stock_full_pret.gt.0,stock_full_lavan.gt.0)",
-        "order": "fecha.asc,sku.asc",
-    })
+    (un snapshot por día). Solo se traen las filas con algún stock > 0: un día sin
+    fila con stock cuenta como día sin stock. Alimenta el divisor de la velocidad
+    (core.dias_efectivos).
+
+    Se pide un día por vez (varios en paralelo): paginar los ~500.000 registros de
+    la ventana de corrido obliga a la base a recorrer cada vez todo lo anterior."""
+    desde = date.fromisoformat(core.DATE_FROM_STR)
+    fechas = [(desde + timedelta(days=i)).isoformat()
+              for i in range(1, (date.today() - desde).days + 1)]
+
+    def un_dia(fecha):
+        return db.select(config, "repo_stock_snapshot", params={
+            "select": "fecha,sku,stock_deposito,stock_full_pret,stock_full_lavan",
+            "fecha": f"eq.{fecha}",
+            "or": "(stock_deposito.gt.0,stock_full_pret.gt.0,stock_full_lavan.gt.0)",
+            "order": "sku.asc",
+        })
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        filas = [f for del_dia in pool.map(un_dia, fechas) for f in del_dia]
     dias = core.contar_dias_con_stock(filas)
     core.tnlog(f"  Días con stock en la ventana: {len(filas)} filas de snapshot, {len(dias)} SKUs")
     return dias
@@ -445,6 +458,7 @@ def main():
 
     results = fetch_all_hybrid(config)
 
+    core.sumar_dias_con_venta(core.ventas_deposito_por_dia(results))
     rows = core.build_rows(results)
     core.tnlog(f"  {len(rows)} variantes procesadas")
 
