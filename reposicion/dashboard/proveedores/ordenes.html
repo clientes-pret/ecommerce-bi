@@ -180,7 +180,7 @@ async function detalle(id) {
     <div class="row wrapRow">${prm ? `<a class="btn" href="nuevo.html?${prm}&tipo=comprobante">Cargar factura de esta OC</a><a class="btn" href="nuevo.html?${prm}&tipo=pago">Registrar pago de esta OC</a>`
       : `<span class="muted small">Para relacionar facturas y pagos, vinculá "${esc(oc.proveedor)}" con un proveedor de la cuenta corriente (pestaña Pedidos del proveedor).</span>`}</div></div>
   ${oc.notas ? `<p class="muted">${esc(oc.notas)}</p>` : ''}
-  ${!cancelada && lineas.some((i) => !i.recibido_completo) ? `<div class="row wrapRow small" style="margin-top:8px"><label for="pase">Cambiar lo pendiente a otro proveedor:</label><select id="pase" style="width:auto"><option value="">Elegir…</option></select><button class="btn sm" id="pasar">Pasar</button></div>` : ''}
+  ${!cancelada && lineas.some((i) => !i.recibido_completo) ? `<div class="row wrapRow small" style="margin-top:8px"><label for="pase">Cambiar lo pendiente a otro proveedor:</label><select id="pase" style="width:auto"><option value="">Elegir…</option></select><button class="btn sm" id="pasar">Pasar</button><label style="display:flex;gap:8px;align-items:center;margin:0"><input type="checkbox" id="asignar" checked style="width:20px;height:20px;min-height:0"> De ahora en adelante, pedírselo al proveedor nuevo</label></div>` : ''}
   <div class="card" style="margin-top:16px" id="resumen">${resumen()}</div>
   ${oc.unidad_medida === 'bultos' ? '<div class="cc-nota" style="margin:-8px 0 12px">Esta OC está en bultos: no hay sugerencia automática, acá lo que marques es lo que vale.</div>' : ''}
   <section class="card tabla"><div class="cab"><div><h2>Checklist de ingreso</h2><span class="muted" id="cuentaL"></span></div>
@@ -235,9 +235,10 @@ async function detalle(id) {
     $('#pasar').onclick = async () => {
       const destino = (pase.value === '__otro' ? prompt('Nombre del proveedor nuevo:') || '' : pase.value).trim();
       if (!destino) { alert('Elegí el proveedor nuevo.'); return; }
-      if (!confirm(`¿Pasar todo lo pendiente de la ${tituloOC(oc)} a ${destino}?\n\nDeja de estar pedido a ${oc.proveedor}. Si ${destino} ya tiene pendiente alguno de estos productos, se reemplaza (no se suma).`)) return;
+      const asignar = $('#asignar').checked;
+      if (!confirm(`¿Pasar todo lo pendiente de la ${tituloOC(oc)} a ${destino}?\n\nDeja de estar pedido a ${oc.proveedor}.${asignar ? ` De ahora en adelante esos productos se le piden a ${destino}.` : ' Para los pedidos que vengan siguen con su proveedor de siempre.'} Si ${destino} ya tiene pendiente alguno de estos productos, se reemplaza (no se suma).`)) return;
       $('#pasar').disabled = true;
-      const { data, error: e } = await sb.rpc('prov_cambiar_proveedor', { p_pedido_id: id, p_proveedor: destino });
+      const { data, error: e } = await sb.rpc('prov_cambiar_pedido', { p_pedido_id: id, p_proveedor: destino, p_asignar: asignar });
       if (e) { alert('No se pudo cambiar: ' + e.message); $('#pasar').disabled = false; return; }
       location.assign(`ordenes.html?id=${data}`);
     };

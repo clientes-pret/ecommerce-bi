@@ -169,7 +169,8 @@ function renderPedido(p) {
       ${p.proveedor_anterior ? `<p class="muted">Antes era de ${p.proveedor_anterior.replace(/&/g, "&amp;").replace(/</g, "&lt;")}.</p>` : ""}
       ${movible ? `<div class="pase"><span>Cambiar de proveedor (los productos tildados; sin tildar, todo lo pendiente):</span>
         <select class="sel-pase" aria-label="Proveedor nuevo"><option value="">Elegir proveedor…</option>${PROVEEDORES.filter((x) => x !== p.proveedor).map((x) => `<option>${x.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</option>`).join("")}<option value="__otro">Otro (escribir)…</option></select>
-        <button class="btn-pase">Pasar</button></div>` : ""}
+        <button class="btn-pase">Pasar</button>
+        <label><input type="checkbox" class="chk-asignar" checked> De ahora en adelante, pedírselo al proveedor nuevo</label></div>` : ""}
       <div class="pedido-acciones">
         <label class="unidad-medida">Título a mano:
           <input type="text" class="titulo-extra" maxlength="120" value="${(p.titulo_extra || "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")}" placeholder="ej. Sábanas 1200 hilos" style="width:230px;background:#0f1115;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px 8px"></label>
@@ -212,7 +213,7 @@ function renderPedido(p) {
   });
   el.querySelector(".btn-pase")?.addEventListener("click", async (e) => {
     e.stopPropagation();
-    const btn = e.currentTarget, sel = el.querySelector(".sel-pase");
+    const btn = e.currentTarget, sel = el.querySelector(".sel-pase"), asignar = el.querySelector(".chk-asignar").checked;
     const destino = (sel.value === "__otro" ? prompt("Nombre del proveedor nuevo:") || "" : sel.value).trim();
     if (!destino) return alert("Elegí el proveedor nuevo.");
     const tildados = Array.from(el.querySelectorAll(".chk-pase:checked")).map((c) => c.value);
@@ -220,10 +221,10 @@ function renderPedido(p) {
     // Lo que el proveedor nuevo ya tenga pendiente de esos productos se reemplaza.
     const pisa = new Set(TODOS_PEDIDOS.filter((o) => o.proveedor === destino && ["enviado", "recibido_parcial"].includes(o.estado))
       .flatMap((o) => (o.items || []).filter((i) => !i.recibido_completo && skus.has(i.sku)).map((i) => i.sku)));
-    if (!confirm(`¿Pasar ${skus.size} producto${skus.size === 1 ? "" : "s"} de ${p.proveedor} a ${destino}?\n\nDejan de estar pedidos a ${p.proveedor}.${pisa.size ? `\n\nOjo: ${destino} ya tiene pendiente ${pisa.size} de esos productos y se REEMPLAZA (no se suma).` : ""}`)) return;
+    if (!confirm(`¿Pasar ${skus.size} producto${skus.size === 1 ? "" : "s"} de ${p.proveedor} a ${destino}?\n\nDejan de estar pedidos a ${p.proveedor}.${asignar ? ` De ahora en adelante se le piden a ${destino}.` : ` Para los pedidos que vengan siguen con su proveedor de siempre.`}${pisa.size ? `\n\nOjo: ${destino} ya tiene pendiente ${pisa.size} de esos productos y se REEMPLAZA (no se suma).` : ""}`)) return;
     btn.disabled = true;
     try {
-      const r = await apiFetch(`/pedidos/${p.id}/proveedor`, { method: "POST", body: JSON.stringify({ proveedor: destino, skus: tildados.length ? tildados : null }) });
+      const r = await apiFetch(`/pedidos/${p.id}/proveedor`, { method: "POST", body: JSON.stringify({ proveedor: destino, skus: tildados.length ? tildados : null, asignar }) });
       alert(r.pedido_id === p.id ? `La OC ${p.id} ahora es de ${destino}.` : `Se creó la OC ${r.pedido_id} para ${destino} con lo pendiente.`);
       cargar();
     } catch (err) {

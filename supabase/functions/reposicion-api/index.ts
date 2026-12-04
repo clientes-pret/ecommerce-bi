@@ -436,13 +436,14 @@ async function postCancelarPedido(id: string, req: Request) {
 
 // Pasa a otro proveedor lo pendiente de una OC (toda, o solo algunos SKU). La lógica vive en la base
 // (prov_cambiar_proveedor): misma OC si nada llegó y se pasa entera; si no, OC nueva con lo pendiente.
+// Con "asignar", esos productos además quedan asignados al proveedor nuevo para los pedidos que vengan.
 async function postCambiarProveedor(id: string, req: Request) {
-  const { proveedor, skus } = await req.json() as { proveedor?: string; skus?: string[] | null };
+  const { proveedor, skus, asignar } = await req.json() as { proveedor?: string; skus?: string[] | null; asignar?: boolean };
   const destino = String(proveedor ?? "").trim();
   if (!destino || destino.length > 80) return json({ error: "Falta el proveedor nuevo" }, 400);
   if (skus != null && (!Array.isArray(skus) || !skus.length)) return json({ error: "skus tiene que ser una lista" }, 400);
-  const { data, error } = await supabase.rpc("prov_cambiar_proveedor", {
-    p_pedido_id: Number(id), p_proveedor: destino, p_skus: skus ?? null,
+  const { data, error } = await supabase.rpc("prov_cambiar_pedido", {
+    p_pedido_id: Number(id), p_proveedor: destino, p_skus: skus ?? null, p_asignar: asignar === true,
   });
   if (error) return json({ error: error.message }, 400);
   return json({ ok: true, pedido_id: data });
