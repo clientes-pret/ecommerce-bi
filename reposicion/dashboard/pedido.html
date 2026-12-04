@@ -56,7 +56,7 @@
 <script src="config.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="assets/logo-black-base64.js"></script>
-<script src="app.js?v=20261127"></script>
+<script src="app.js?v=20261204"></script>
 <script>
 renderNav("pedido");
 
@@ -186,7 +186,7 @@ async function confirmarPedido(proveedor, lineas, grupoEl) {
     const restantes = getCarrito().filter((l) => l.proveedor !== grupoEl.dataset.proveedor);
     setCarrito(restantes);
     grupoEl.querySelector(".grupo-acciones").insertAdjacentHTML(
-      "beforeend", `<span class="ok-msg">✓ ${tituloOC(res.pedido_id, proveedor, grupoEl.querySelector(".titulo-extra").value)} guardada</span>`
+      "beforeend", `<span class="ok-msg">✓ ${tituloOC(res.pedido_id, proveedor, grupoEl.querySelector(".titulo-extra").value)} guardada</span> <a href="proveedores/pendientes.html?p=${encodeURIComponent(proveedor)}&link=1">Mandarle el link al proveedor →</a>`
     );
     btn.textContent = "Guardado";
     grupoEl.dataset.oc = res.pedido_id; // el PDF ya sale con el número de OC

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Análisis de stock · Stock</title>
+  <title>Análisis de stock · Reposición</title>
   <link rel="icon" href="icon-192.png">
   <meta name="theme-color" content="#F5F4F0">
   <link rel="stylesheet" href="estilo.css?v=12">
@@ -28,11 +28,11 @@
 <div class="wrap" id="app"></div>
 <div id="tip" role="status"></div>
 <script type="module">
-import { sb, $, $$, esc, guard, nav, peso0, fecha, hoy } from './app.js';
+import { sb, $, $$, esc, guard, navReposicion, peso0, fecha, hoy } from './app.js?v=20261204';
 import * as S from './stock-lib.js';
 import { segmentar } from './grupos.js';
 const perfil = await guard(['admin', 'dueno']);
-nav(perfil, 'stock');
+navReposicion(perfil, 'stock');
 
 const num = (v) => Math.round(Number(v || 0)).toLocaleString('es-AR');
 const pct = (v) => (v === null ? '—' : `${Math.round(v * 100)}%`);

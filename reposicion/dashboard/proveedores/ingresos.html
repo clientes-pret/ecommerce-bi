@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Ingresos de mercadería · Stock</title>
+  <title>Ingresos de mercadería · Reposición</title>
   <link rel="icon" href="icon-192.png">
   <meta name="theme-color" content="#F5F4F0">
   <link rel="stylesheet" href="estilo.css?v=12">
@@ -21,10 +21,10 @@
 <body>
 <div class="wrap" id="app"></div>
 <script type="module">
-import { sb, $, $$, esc, guard, nav, peso0, fecha, hoy } from './app.js';
+import { sb, $, $$, esc, guard, navReposicion, peso0, fecha, hoy } from './app.js?v=20261204';
 import * as S from './stock-lib.js';
 const perfil = await guard(['admin', 'dueno']);
-nav(perfil, 'ingresos');
+navReposicion(perfil, 'ingresos');
 
 const num = (v) => Number(v || 0).toLocaleString('es-AR');
 // (Map.groupBy no está en celulares con versiones viejas del navegador.)

@@ -10,6 +10,7 @@
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { autorizado, type Consultas } from "./auth.ts";
+import { claveValida, diasValidos, hastaFecha, type Respuesta, ultimas } from "./hoy.ts";
 import { aplicarVivo, type Deposito, type Full, leerEcomm, normSku } from "./stock_vivo.ts";
 
 const CORS_HEADERS = {
@@ -634,6 +635,59 @@ async function getVentasEstrella() {
   });
 }
 
+// ─── Qué hacer hoy (ver hoy.ts) ─────────────────────────────────────────────
+
+async function getHoy() {
+  const hoy = hoyArgentina();
+  const [plazos, pospuestos, respuestas, links, ventas] = await Promise.all([
+    selectAll("repo_proveedor_entrega", (q) => q.order("proveedor", { ascending: true })),
+    selectAll("repo_hoy_pospuesto", (q) => q.gte("hasta", hoy).order("clave", { ascending: true })),
+    selectAll("prov_respuestas", (q) =>
+      q.select("proveedor,sku,unidad,cantidad,fecha_entrega,no_entrega,creado_at").order("id", { ascending: true })),
+    supabase.from("prov_links").select("proveedor,ultimo_acceso_at").is("baja_at", null),
+    supabase.rpc("repo_hoy_ventas", { p_hoy: hoy }),
+  ]);
+  if (links.error) throw links.error;
+  if (ventas.error) throw ventas.error;
+  return json({
+    hoy,
+    plazos,
+    pospuestos,
+    respuestas: ultimas(respuestas as unknown as Respuesta[]),
+    links: links.data ?? [],
+    ventas: ventas.data ?? [],
+  });
+}
+
+async function postPlazo(req: Request) {
+  const { proveedor, dias, por } = await req.json();
+  const nombre = String(proveedor ?? "").trim();
+  const n = diasValidos(dias);
+  if (!nombre || nombre.length > 80 || n === null) return json({ error: "La demora tiene que ser de 1 a 180 días" }, 400);
+  const { error } = await supabase.from("repo_proveedor_entrega")
+    .upsert({ proveedor: nombre, dias: n, updated_at: new Date().toISOString(), updated_by: por ?? null }, { onConflict: "proveedor" });
+  if (error) throw error;
+  return json({ ok: true });
+}
+
+// dias = 0 devuelve la tarea a la lista.
+async function postPosponer(req: Request) {
+  const { claves, dias, por } = await req.json();
+  const lista = Array.isArray(claves) ? claves.map(claveValida) : [];
+  if (!lista.length || lista.length > 500 || lista.includes(null)) return json({ error: "Faltan las tareas" }, 400);
+  if (Number(dias) === 0) {
+    const { error } = await supabase.from("repo_hoy_pospuesto").delete().in("clave", lista as string[]);
+    if (error) throw error;
+    return json({ ok: true });
+  }
+  const hasta = hastaFecha(hoyArgentina(), dias);
+  if (!hasta) return json({ error: "Se puede posponer de 1 a 90 días" }, 400);
+  const { error } = await supabase.from("repo_hoy_pospuesto")
+    .upsert(lista.map((clave) => ({ clave, hasta, creado_por: por ?? null })), { onConflict: "clave" });
+  if (error) throw error;
+  return json({ ok: true, hasta });
+}
+
 // ─── Router ─────────────────────────────────────────────────────────────────
 
 Deno.serve(async (req) => {
@@ -681,6 +735,9 @@ Deno.serve(async (req) => {
     if (req.method === "POST" && parts[0] === "productos" && parts[2] === "temporada") {
       return await postTemporada(decodeURIComponent(parts[1]), req);
     }
+    if (req.method === "GET" && path === "/hoy") return await getHoy();
+    if (req.method === "POST" && path === "/hoy/plazo") return await postPlazo(req);
+    if (req.method === "POST" && path === "/hoy/posponer") return await postPosponer(req);
     if (req.method === "POST" && path === "/pedidos") return await postPedido(req);
     if (req.method === "POST" && parts[0] === "pedidos" && parts[2] === "titulo") {
       return await postTituloPedido(decodeURIComponent(parts[1]), req);

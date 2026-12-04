@@ -178,7 +178,6 @@ export function nav(perfil, activa) {
     '<div class="links">' + it('../inicio.html', '← Inicio', 'portada') + it('admin.html', 'Resumen', 'inicio') +
     grupo('ventas', 'Ventas', [['ventas.html', 'Scorecard', 'scorecard'], ['ventas-dashboard.html', 'Dashboard', 'dashboard']]) +
     grupo('proveedores', 'Proveedores', [['proveedores.html', 'Cuenta corriente', 'prov'], ['ordenes.html', 'Órdenes de compra', 'ordenes'], ['agenda.html', 'Agenda de pagos', 'agenda']]) +
-    grupo('stock', 'Stock', [['stock.html', 'Análisis de stock', 'stock'], ['pendientes.html', 'Ingresos pendientes', 'pendientes'], ['ingresos.html', 'Ingresos', 'ingresos']]) +
     grupo('gestion', 'Gestión', [['costos.html', 'Costos', 'costos'], ['equipo.html', 'Equipo', 'equipo'], ['cashflow.html', 'Cashflow', 'cashflow'], ['pyl.html', 'P&amp;L', 'pyl']]) +
     '<div class="grupo">Otras plataformas</div>' + it('../operaciones/empaquetado.html', 'Operaciones Pret a Home ↗', 'operaciones') + it('../marketing/dashboard.html', 'Marketing ↗', 'marketing') +
     `<span class="sp"></span><a href="nuevo.html" class="reg ${activa === 'nuevo' ? 'on' : ''}">＋ Registrar</a></div>` +
@@ -205,6 +204,26 @@ function menuPlegado() {
 function centrarActiva(el) {
   const links = $('.links', el), on = $('a.on', el);
   if (links && on) links.scrollLeft = Math.max(0, on.offsetLeft - 24);
+}
+
+// Menú de Reposición para sus pantallas que viven en esta carpeta (usan la sesión y el estilo del panel).
+// Es el mismo listado que NAV_LINKS en ../app.js: si cambia uno, cambiar el otro.
+export function navReposicion(perfil, activa) {
+  const it = (href, txt, k) => `<a href="${href}" class="${activa === k ? 'on' : ''}"${activa === k ? ' aria-current="page"' : ''}>${txt}</a>`;
+  const el = document.createElement('nav');
+  el.className = 'side';
+  el.setAttribute('aria-label', 'Reposición');
+  el.innerHTML = '<div class="marca"><img src="../assets/logo-white.png" alt="Pret a Home" onerror="this.remove()"><div class="titulo">Reposición</div></div>' +
+    '<div class="links">' + it('../inicio.html', '← Inicio', 'portada') + it('../hoy.html', 'Qué hacer hoy', 'hoy') + it('pendientes.html', 'Faltante por proveedor', 'pendientes') +
+    it('../index.html', 'Tablero', 'tablero') + it('../index.html?vista=estrella', 'Productos estrella', 'estrella') + it('../pedido.html', 'Carrito', 'pedido') +
+    it('../historial_pedidos.html', 'Pedidos', 'pedidos') + it('ingresos.html', 'Ingresos recibidos', 'ingresos') + it('stock.html', 'Análisis de stock', 'stock') +
+    it('../historial_quiebres.html', 'Quiebres', 'quiebres') + it('../analisis_stock.html', 'Stock por categoría', 'analisis') + it('../armado.html', 'Armado de pedidos', 'armado') +
+    '<div class="grupo">Otras plataformas</div>' + it('admin.html', 'Gestión ↗', 'panel') + '<span class="sp"></span></div>' +
+    `<div class="usuario"><span>${esc(perfil.nombre)}</span><a href="#" id="salir">Salir</a></div>`;
+  document.body.classList.add('panel');
+  document.body.prepend(el);
+  centrarActiva(el);
+  $('#salir').onclick = (e) => { e.preventDefault(); salir(); };
 }
 
 // Menú de la plataforma Operaciones Pret a Home. Misma sesión y mismo estilo que el panel de control.

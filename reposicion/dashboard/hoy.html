@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#F5F4F0">
+<title>Reposición — Qué hacer hoy</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --border:#2a2f3a; --text:#e8eaed; --muted:#8b93a1; --accent:#4f8cff; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:-apple-system,"Segoe UI",Arial,sans-serif; background:var(--bg); color:var(--text); }
+  main { padding: 16px 20px 60px; max-width: 1100px; margin: 0 auto; }
+  .sub { color: var(--muted); font-size: 13px; margin: -8px 0 16px; }
+  .resumen { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 8px; }
+  .resumen a { display: block; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; text-decoration: none; color: var(--text); }
+  .resumen b { display: block; font-size: 24px; letter-spacing: -0.02em; }
+  .resumen span { font-size: 12px; color: var(--muted); }
+  h2 { font-size: 18px; margin: 28px 0 2px; }
+  .explica { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
+  details.prov, .caja { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; margin-bottom: 8px; }
+  .caja { padding: 12px 14px; }
+  details.prov > summary { cursor: pointer; padding: 12px 14px; display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; list-style-position: outside; }
+  summary .nombre { font-weight: 700; font-size: 15px; }
+  summary .dato { color: var(--muted); font-size: 13px; }
+  .cuerpo { padding: 0 14px 14px; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { padding: 7px 8px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+  th { font-size: 12px; font-weight: 600; }
+  .r { text-align: right; white-space: nowrap; }
+  .sku { color: var(--muted); font-size: 11px; }
+  .nota { font-size: 11px; color: #8A3A06; }
+  .chip { display: inline-block; border-radius: 999px; padding: 2px 9px; font-size: 12px; font-weight: 600; background: #F0EEE8; color: #5B5F66; white-space: nowrap; }
+  .chip.malo { background: #FDECEA; color: #B42318; }
+  .chip.aviso { background: #FDF0E6; color: #8A3A06; }
+  .chip.ok { background: #E6F2EA; color: #1F6F43; }
+  .acciones { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+  .acciones .der { margin-left: auto; }
+  button, a.boton { background: var(--accent); color: #fff; border: none; border-radius: 8px; padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: none; display: inline-block; }
+  button.secondary, a.boton.secondary { background: #fff; color: #1B1D21; border: 1px solid #E3E1DA; }
+  button.chico { min-height: 0; padding: 4px 9px; font-size: 12px; }
+  button:disabled { opacity: .5; cursor: default; }
+  input[type=number] { width: 78px; padding: 3px 6px; }
+  input.demora { width: 62px; }
+  .demora-l { font-size: 12px; color: var(--muted); margin-left: auto; }
+  .vacio { color: var(--muted); font-size: 13px; padding: 14px; background: var(--panel); border: 1px dashed var(--border); border-radius: 12px; }
+  .toggle { font-size: 12px; color: var(--muted); display: inline-flex; gap: 6px; align-items: center; margin-bottom: 8px; }
+  #error { color: #B42318; }
+</style>
+<link rel="stylesheet" href="tema.css?v=1">
+</head>
+<body>
+<main>
+  <h1>Qué hacer hoy</h1>
+  <p class="sub" id="sub">Cargando pedidos, stock y respuestas de proveedores…</p>
+  <p id="error" role="alert"></p>
+  <div id="app" hidden>
+    <div class="resumen" id="resumen"></div>
+    <section id="s-pedir"></section>
+    <section id="s-proveedores"></section>
+    <section id="s-reclamar"></section>
+    <section id="s-mover"></section>
+    <section id="s-disparo"></section>
+  </div>
+</main>
+
+<script src="config.js"></script>
+<script src="app.js?v=20261204"></script>
+<script>
+renderNav("hoy");
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const n = (v) => Math.round(v || 0).toLocaleString("es-AR");
+const dm = (iso) => iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : "";
+const plata = (v) => v >= 1e6 ? `$${(v / 1e6).toLocaleString("es-AR", { maximumFractionDigits: 1 })} M` : `$${n(v / 1000)} mil`;
+const alcanza = (d, donde) => (d == null ? '<span class="chip">sin ventas</span>' : d === 0 ? '<span class="chip malo">agotado</span>' : `<span class="chip ${d <= 7 ? "malo" : d <= 15 ? "aviso" : ""}">${plural(d, "día", "días")}</span>`) + (donde ? `<div class="sku">${donde}</div>` : "");
+const nombre = (p) => `${esc(p.nombre)}<div class="sku">${esc(p.sku)}</div>`;
+const linkProv = (prov, conLink) => `proveedores/pendientes.html?p=${encodeURIComponent(prov)}${conLink ? "&link=1" : ""}`;
+const cuantos = (i) => [i.falta ? `${n(i.falta)} u.` : "", i.bultos ? `${n(i.bultos)} bultos` : ""].filter(Boolean).join(" + ");
+const plural = (k, uno, varios) => `${n(k)} ${k === 1 ? uno : varios}`;
+
+let C = null;                         // hoy-calc.js
+let datos = null;                     // {prods, abiertas, hoy}
+const vista = { pocos: false, abiertos: new Set(), todos: new Set() };
+const cantidades = new Map();         // sku → {dep, full}: lo escrito sobrevive a redibujar
+const destildados = new Set();
+let B = null;                         // bloques calculados
+
+async function cargar() {
+  const [productos, pedidos, extra] = await Promise.all([apiFetch("/productos"), apiFetch("/pedidos"), apiFetch("/hoy")]);
+  datos = { ...extra, productos, prods: C.vigentes(productos, extra.hoy), abiertas: C.lineasAbiertas(pedidos) };
+  const leido = productos.map((p) => p.stock_actualizado_at).filter(Boolean).sort().at(-1);
+  document.getElementById("sub").textContent = `${new Date(extra.hoy + "T12:00:00").toLocaleDateString("es-AR", { weekday: "long", day: "numeric", month: "long" })}` +
+    (leido ? ` · stock leído el ${new Date(leido).toLocaleString("es-AR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}` : "");
+  document.getElementById("app").hidden = false;
+  pintar();
+}
+
+function pintar() {
+  const { prods, abiertas, ventas } = datos;
+  B = {
+    pedir: C.bloquePedir(prods, abiertas, { ...datos, incluirPocos: vista.pocos }),
+    prov: C.bloqueProveedores(prods, abiertas, datos),
+    mover: C.bloqueMover(prods, datos),
+    disparo: C.bloqueDisparo(prods, abiertas, ventas, datos),
+  };
+  const aPedir = B.pedir.grupos.reduce((s, g) => s + g.items.length, 0);
+  const noTiene = B.prov.contestaron.filter((c) => c.tipo === "no_tiene").length;
+  const atrasados = B.prov.reclamar.reduce((s, g) => s + g.items.length, 0);
+  const urgentes = B.prov.reclamar.reduce((s, g) => s + g.urgentes.length, 0);
+  document.getElementById("resumen").innerHTML = [
+    ["s-pedir", aPedir, `para pedir · ${plural(B.pedir.grupos.length, "proveedor", "proveedores")}`],
+    ["s-proveedores", B.prov.contestaron.length, `contestados por proveedores${noTiene ? ` · ${n(noTiene)} no tienen` : ""}`],
+    ["s-reclamar", atrasados, `productos pedidos y atrasados · ${n(urgentes)} se están agotando`],
+    ["s-mover", B.mover.items.length, `para mover a Full · ${n(B.mover.unidades)} u.`],
+    ["s-disparo", B.disparo.items.length, "se dispararon y quedan cortos"],
+  ].map(([id, k, t]) => `<a href="#${id}"><b>${n(k)}</b><span>${t}</span></a>`).join("");
+  pintarPedir(); pintarProveedores(); pintarReclamar(); pintarMover(); pintarDisparo();
+}
+
+const detalle = (clave, resumen, cuerpo) => `<details class="prov" data-k="${esc(clave)}" ${vista.abiertos.has(clave) ? "open" : ""}><summary>${resumen}</summary>${vista.abiertos.has(clave) ? `<div class="cuerpo">${cuerpo()}</div>` : ""}</details>`;
+const recortar = (clave, items, tope = 40) => vista.todos.has(clave) ? [items, ""] : [items.slice(0, tope), items.length > tope ? `<div class="acciones"><button type="button" class="secondary chico" data-todos="${esc(clave)}">Ver los ${n(items.length)}</button></div>` : ""];
+
+// ── Pedir ──
+const cant = (i) => cantidades.get(i.sku) || { dep: i.aDep, full: i.aFull };
+
+function pintarPedir() {
+  const { grupos, pocos } = B.pedir;
+  document.getElementById("s-pedir").innerHTML = `<h2>1. Pedir</h2>
+    <p class="explica">Productos sin pedido en curso que se agotaron o se agotan antes de que llegue la mercadería. Primero lo que más factura. Las cantidades son las mismas del tablero.</p>
+    <label class="toggle"><input type="checkbox" id="pocos" ${vista.pocos ? "checked" : ""}> Incluir los que venden menos de 1 por semana${!vista.pocos && pocos ? ` (${n(pocos)} más)` : ""}</label>` +
+    (grupos.map((g) => detalle(`pedir|${g.proveedor}`,
+      `<span class="nombre">${g.proveedor === "Otros" ? "Sin proveedor asignado" : esc(g.proveedor)}</span>
+       ${g.agotados ? `<span class="chip malo">${plural(g.agotados, "agotado", "agotados")}</span>` : ""}
+       ${g.ya ? `<span class="chip aviso">${n(g.ya)} para pedir ya</span>` : ""}
+       ${g.antesDe ? `<span class="chip">pedir antes del ${dm(g.antesDe)}</span>` : ""}
+       <span class="dato">${plural(g.items.length, "producto", "productos")} · ${n(g.unidades)} u. · facturan ${plata(g.ventaMes)} por mes</span>`,
+      () => {
+        const [filas, mas] = recortar(`pedir|${g.proveedor}`, g.items);
+        return `<div class="acciones" style="margin:0 0 8px"><span class="demora-l">Tarda en entregar <input type="number" class="demora" min="1" max="180" value="${g.demora}" data-demora="${esc(g.proveedor)}"> días</span></div>
+        <div class="scroll"><table style="min-width:760px"><thead><tr><th></th><th>Producto</th><th class="r">Stock dep. · Full</th><th class="r">Vende por semana</th><th>Alcanza</th><th class="r">Pedir depósito</th><th class="r">Pedir Full</th><th></th></tr></thead><tbody>
+        ${filas.map((i) => `<tr><td><input type="checkbox" data-sel="${esc(i.sku)}" ${destildados.has(i.sku) ? "" : "checked"} aria-label="Incluir"></td>
+          <td>${nombre(i)}${i.diasConStock != null && i.diasConStock <= 7 && i.dep.vendido ? `<div class="nota">Ojo: calculado con solo ${plural(i.diasConStock, "día", "días")} con stock. Revisá la cantidad.</div>` : ""}${i.aFull && i.dep.stock > 0 ? `<div class="sku">Hay ${n(i.dep.stock)} en depósito: podés mandar parte a Full mientras llega.</div>` : ""}</td>
+          <td class="r">${i.dep.stock == null ? "—" : n(i.dep.stock)} · ${n(i.full.stock)}</td><td class="r">${i.porSemana.toLocaleString("es-AR", { maximumFractionDigits: 1 })}</td><td>${alcanza(i.dias, i.donde)}</td>
+          <td class="r"><input type="number" min="0" value="${cant(i).dep}" data-q="dep" data-sku="${esc(i.sku)}" aria-label="Pedir para depósito"></td>
+          <td class="r"><input type="number" min="0" value="${cant(i).full}" data-q="full" data-sku="${esc(i.sku)}" aria-label="Pedir para Full"></td>
+          <td class="r"><button type="button" class="secondary chico" data-pausa="pedir|${esc(i.sku)}" data-dias="7" title="No mostrar por 7 días">Hoy no</button></td></tr>`).join("")}
+        </tbody></table></div>${mas}
+        <div class="acciones"><button type="button" data-armar="${esc(g.proveedor)}">Armar pedido con los tildados</button>
+          <button type="button" class="secondary" data-tildar="${esc(g.proveedor)}">Tildar / destildar todos</button></div>`;
+      })).join("") || '<div class="vacio">No hay nada urgente para pedir.</div>');
+}
+
+function armar(proveedor) {
+  const g = B.pedir.grupos.find((x) => x.proveedor === proveedor);
+  const elegidos = g.items.filter((i) => !destildados.has(i.sku));
+  if (!elegidos.length) { alert("No hay productos tildados."); return; }
+  for (const i of elegidos) {
+    const q = cant(i);
+    for (const [destino, cantidad, stock] of [["deposito", q.dep, i.dep.stock], ["full_pret", q.full, i.full.stock]]) {
+      addLineaCarrito({ sku: i.sku, nombre: i.nombre, proveedor: i.proveedor, destino, cantidad, cantidad_sugerida: destino === "deposito" ? i.aDep : i.aFull, stock_hoy: stock ?? 0 });
+    }
+  }
+  location.href = "pedido.html";
+}
+
+// ── Proveedores: links y respuestas ──
+function pintarProveedores() {
+  const links = new Map(datos.links.map((l) => [l.proveedor, l]));
+  const pend = new Map();
+  for (const l of datos.abiertas) { if (!pend.has(l.proveedor)) pend.set(l.proveedor, new Set()); pend.get(l.proveedor).add(l.sku); }
+  const [filas, mas] = recortar("contestaron", B.prov.contestaron);
+  const respuestas = B.prov.contestaron.length ? `<div class="caja"><div class="scroll"><table style="min-width:700px"><thead><tr><th>Proveedor</th><th>Producto</th><th class="r">Pendiente</th><th>Contestó</th><th>Alcanza</th><th></th></tr></thead><tbody>
+    ${filas.map((c) => `<tr><td>${esc(c.proveedor)}</td><td>${nombre(c)}</td><td class="r">${cuantos(c)}</td>
+      <td>${c.tipo === "no_tiene" ? '<span class="chip malo">No tiene</span>' : `<span class="chip ${c.tarde ? "aviso" : "ok"}">llega el ${dm(c.respuesta.fecha_entrega)}</span>${c.respuesta.cantidad ? ` ${n(c.respuesta.cantidad)}` : ""}${c.tarde ? '<div class="nota">Te quedás sin stock antes.</div>' : ""}`}</td>
+      <td>${alcanza(c.dias, c.donde)}</td><td class="r"><a class="boton secondary" href="${linkProv(c.proveedor)}">${c.tipo === "no_tiene" ? "Pasar a otro" : "Ver"}</a></td></tr>`).join("")}
+    </tbody></table></div>${mas}</div>` : '<div class="vacio">Ningún proveedor contestó todavía sobre lo que tiene pendiente. Mandales su link desde acá abajo.</div>';
+  const falta = C.faltantePorProveedor(datos.prods, datos.abiertas);
+  const provs = [...new Set([...falta.keys(), ...pend.keys()])].map((p) => [p, pend.get(p) || new Set()])
+    .sort((a, b) => (falta.get(b[0])?.unidades || 0) - (falta.get(a[0])?.unidades || 0));
+  document.getElementById("s-proveedores").innerHTML = `<h2>2. Proveedores</h2>
+    <p class="explica">Cada proveedor tiene un link donde ve, siempre actualizado, cuánto te falta para los próximos 30 días y lo que le pediste sin entregar, y pone fecha o “No tengo”. No ve stock, ventas ni costos.</p>
+    ${respuestas}
+    ${detalle("links", `<span class="nombre">Links por proveedor</span><span class="dato">${n(datos.links.length)} activos · ${n(provs.length)} proveedores</span>`, () => `<div class="scroll"><table><thead><tr><th>Proveedor</th><th class="r">Falta 30 días</th><th class="r">Productos pedidos sin entregar</th><th>Link</th><th></th></tr></thead><tbody>
+      ${provs.map(([p, s]) => { const l = links.get(p); const f = falta.get(p); return `<tr><td><a href="${linkProv(p)}">${esc(p)}</a></td><td class="r">${f ? `<b>${n(f.unidades)} u.</b><div class="sku">${plural(f.productos, "producto", "productos")}</div>` : "—"}</td><td class="r">${n(s.size)}</td><td>${!l ? '<span class="chip">sin link</span>' : l.ultimo_acceso_at ? `abierto el ${dm(C.fechaAR(l.ultimo_acceso_at))}` : '<span class="chip aviso">nunca lo abrió</span>'}</td>
+        <td class="r"><a class="boton secondary" href="${linkProv(p, true)}">${l ? "Mandar link" : "Crear link"}</a></td></tr>`; }).join("")}</tbody></table></div>`)}`;
+}
+
+// ── Reclamar ──
+function pintarReclamar() {
+  document.getElementById("s-reclamar").innerHTML = `<h2>3. Reclamar o marcar lo que llegó</h2>
+    <p class="explica">Pedidos que ya superaron la demora del proveedor, o cuya fecha prometida pasó. Si ya llegó, marcalo: así deja de figurar como pendiente.</p>` +
+    (B.prov.reclamar.map((g) => detalle(`reclamar|${g.proveedor}`,
+      `<span class="nombre">${esc(g.proveedor)}</span>${g.urgentes.length ? `<span class="chip malo">${n(g.urgentes.length)} se están agotando</span>` : ""}
+       <span class="dato">${plural(g.items.length, "producto atrasado", "productos atrasados")} · el más viejo del ${dm(g.desde)}</span>`,
+      () => {
+        const [filas, mas] = recortar(`reclamar|${g.proveedor}`, g.urgentes, 25);
+        return `<div class="acciones" style="margin:0 0 10px"><a class="boton" href="${linkProv(g.proveedor, true)}">Mandarle el link</a>
+          <a class="boton secondary" href="${linkProv(g.proveedor)}">Revisar todo y cargar lo que llegó</a>
+          <button type="button" class="secondary" data-pausa="reclamar|${esc(g.proveedor)}" data-dias="7">Sigo esperando (avisame en 7 días)</button>
+          <span class="demora-l">Tarda en entregar <input type="number" class="demora" min="1" max="180" value="${g.demora}" data-demora="${esc(g.proveedor)}"> días</span></div>
+        ${g.urgentes.length ? `<div class="scroll"><table style="min-width:660px"><thead><tr><th>Se están agotando</th><th class="r">Pendiente</th><th>Pedido</th><th>Alcanza</th><th></th></tr></thead><tbody>
+          ${filas.map((i) => `<tr><td>${nombre(i)}${i.incumplio ? `<div class="nota">Había dicho que llegaba el ${dm(i.respuesta.fecha_entrega)}.</div>` : ""}</td><td class="r">${cuantos(i)}</td><td>${dm(i.desde)}</td><td>${alcanza(i.dias, i.donde)}</td>
+            <td class="r"><button type="button" class="secondary chico" data-llego="${esc(g.proveedor)}" data-sku="${esc(i.sku)}">✓ Llegó</button></td></tr>`).join("")}</tbody></table></div>${mas}` : '<p class="explica">Ninguno de los atrasados está por agotarse.</p>'}
+        <div class="scroll" style="margin-top:12px"><table style="min-width:560px"><thead><tr><th>Orden de compra</th><th>Fecha</th><th class="r">Atrasado</th><th></th></tr></thead><tbody>
+          ${g.ocs.map((o) => `<tr><td><a href="proveedores/ordenes.html?id=${o.oc}">${esc(tituloOC(o.oc, g.proveedor, o.titulo))}</a></td><td>${dm(o.fecha)}</td>
+            <td class="r">${plural(o.skus.size, "producto", "productos")} · ${[o.unidades ? `${n(o.unidades)} u.` : "", o.bultos ? `${n(o.bultos)} bultos` : ""].filter(Boolean).join(" + ")}</td>
+            <td class="r"><button type="button" class="secondary chico" data-oc="${o.oc}" data-llego-oc="${esc(g.proveedor)}">✓ Llegó todo esto</button></td></tr>`).join("")}</tbody></table></div>`;
+      })).join("") || '<div class="vacio">No hay pedidos atrasados.</div>');
+}
+
+async function recibir(porOc, mensaje, boton) {
+  if (!confirm(mensaje)) return;
+  boton.disabled = true;
+  try {
+    for (const [oc, ids] of porOc) await apiFetch(`/pedidos/${oc}/recibir`, { method: "POST", body: JSON.stringify({ item_ids: ids }) });
+    await cargar();
+  } catch (e) { alert("No pude marcarlo: " + e.message); boton.disabled = false; }
+}
+
+// ── Mover a Full ──
+function pintarMover() {
+  const m = B.mover, [filas, mas] = recortar("mover", m.items);
+  document.getElementById("s-mover").innerHTML = `<h2>4. Mover de depósito a Full</h2>
+    <p class="explica">Full con menos de 14 días y stock en depósito para mandar. Primero lo que más se vende en Full. El primer envío (hasta 1.000 u.) lleva ${n(m.primerEnvio)}.</p>` +
+    (m.items.length ? detalle("mover", `<span class="nombre">${plural(m.items.length, "producto", "productos")}</span><span class="dato">${n(m.unidades)} unidades para mandar</span>`, () =>
+      `<div class="scroll"><table style="min-width:720px"><thead><tr><th>Producto</th><th>Full alcanza</th><th class="r">Vendido Full 60 días</th><th class="r">Mandar</th><th class="r">Queda en depósito</th><th class="r">Depósito vende en 30 días</th><th></th></tr></thead><tbody>
+      ${filas.map((i) => `<tr><td>${nombre(i)}</td><td>${alcanza(i.dias)}</td><td class="r">${n(i.full.vendido)}</td><td class="r"><b>${n(i.enviar)}</b>${i.enEnvio < i.enviar ? `<div class="sku">${i.enEnvio ? `${n(i.enEnvio)} en este envío` : "próximo envío"}</div>` : ""}</td>
+        <td class="r">${n(i.quedaDep)}</td><td class="r">${n(i.depMes)}${i.quedaDep < i.depMes ? '<div class="nota">queda corto</div>' : ""}</td>
+        <td class="r"><button type="button" class="secondary chico" data-pausa="mover|${esc(i.sku)}" data-dias="10" title="No mostrar por 10 días, mientras ML lo recibe">Ya lo mandé</button></td></tr>`).join("")}
+      </tbody></table></div>${mas}<div class="acciones"><button type="button" id="planilla">Descargar planilla del envío</button>
+        <button type="button" class="secondary" id="mandado">Ya mandé el envío (los ${n(m.items.filter((i) => i.enEnvio).length)} de esta tanda)</button></div>`)
+      : '<div class="vacio">No hay nada para mover.</div>');
+}
+
+function planilla() {
+  const celda = (v) => { let t = String(v ?? ""); if (/^[=+\-@]/.test(t)) t = "'" + t; return `"${t.replace(/"/g, '""')}"`; };
+  const filas = [["SKU", "Producto", "En este envío", "Total sugerido", "Stock Full", "Vendido Full 60 días", "Stock depósito", "Queda en depósito (si va todo)", "Depósito vende en 30 días"]];
+  for (const i of B.mover.items) filas.push([i.sku, i.nombre, i.enEnvio, i.enviar, i.full.stock, i.full.vendido, i.dep.stock, i.quedaDep, i.depMes]);
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["﻿" + filas.map((f) => f.map(celda).join(";")).join("\r\n")], { type: "text/csv;charset=utf-8" }));
+  a.download = `Envio a Full ${datos.hoy}.csv`;
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+// ── Se disparó ──
+function pintarDisparo() {
+  const d = B.disparo, [filas, mas] = recortar("disparo", d.items, 25);
+  document.getElementById("s-disparo").innerHTML = `<h2>5. Se disparó</h2>
+    <p class="explica">Vendieron al menos el doble en los últimos 7 días que en las 4 semanas anteriores y, a ese ritmo, el stock no llega a 30 días.${d.conStock ? ` Otros ${n(d.conStock)} también se dispararon pero tienen stock.` : ""}</p>` +
+    (d.items.length ? `<div class="caja"><div class="scroll"><table style="min-width:760px"><thead><tr><th>Producto</th><th class="r">Últimos 7 días</th><th class="r">Antes, por semana</th><th class="r">Stock dep. + Full</th><th>A este ritmo alcanza</th><th class="r">Ya pedido</th><th></th></tr></thead><tbody>
+      ${filas.map((i) => `<tr><td>${nombre(i)}<div class="sku">${esc(i.proveedor)}</div></td><td class="r"><b>${n(i.u7)}</b></td><td class="r">${n(i.antes)}</td><td class="r">${n(i.stock)}</td><td>${alcanza(i.alcanza)}</td>
+        <td class="r">${i.pedido ? `${n(i.pedido)} u.` : "no"}</td><td class="r">${!i.pedido && i.dep.pedir + i.fullCompra > 0 ? `<button type="button" class="chico" data-carrito="${esc(i.sku)}">Al carrito (${n(i.dep.pedir + i.fullCompra)})</button>` : ""}
+        <button type="button" class="secondary chico" data-pausa="disparo|${esc(i.sku)}" data-dias="7">Visto</button></td></tr>`).join("")}</tbody></table></div>${mas}
+      <p class="explica" style="margin:8px 0 0">El número del botón es el sugerido de siempre (promedio de 60 días): en un producto que recién arranca puede quedar corto.</p></div>`
+      : '<div class="vacio">Nada se disparó sin stock que lo cubra.</div>');
+}
+
+// ── Acciones ──
+async function posponer(claves, dias, boton) {
+  boton.disabled = true;
+  try {
+    await apiFetch("/hoy/posponer", { method: "POST", body: JSON.stringify({ claves, dias, por: getUser() }) });
+    datos.pospuestos.push(...claves.map((clave) => ({ clave })));
+    pintar();
+  } catch (e) { alert("No pude guardarlo: " + e.message); boton.disabled = false; }
+}
+
+const app = document.getElementById("app");
+app.addEventListener("toggle", (e) => {
+  const d = e.target.closest?.("details.prov");
+  if (!d) return;
+  const k = d.dataset.k;
+  if (d.open === vista.abiertos.has(k)) return;
+  d.open ? vista.abiertos.add(k) : vista.abiertos.delete(k);
+  pintar();
+}, true);
+
+app.addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  const d = b.dataset;
+  if (d.todos) { vista.todos.add(d.todos); pintar(); }
+  else if (d.pausa) posponer([d.pausa], Number(d.dias), b);
+  else if (d.armar) armar(d.armar);
+  else if (d.tildar) {
+    const items = B.pedir.grupos.find((g) => g.proveedor === d.tildar).items;
+    const hayTildados = items.some((i) => !destildados.has(i.sku));
+    items.forEach((i) => (hayTildados ? destildados.add(i.sku) : destildados.delete(i.sku)));
+    pintar();
+  } else if (d.llego) {
+    const i = B.prov.reclamar.find((g) => g.proveedor === d.llego).items.find((x) => x.sku === d.sku);
+    const porOc = new Map();
+    for (const l of i.lineas) porOc.set(l.oc, [...(porOc.get(l.oc) || []), l.item]);
+    recibir(porOc, `¿Marcar como recibido todo lo pendiente de ${i.nombre} (${cuantos(i)}) de ${d.llego}?`, b);
+  } else if (d.llegoOc) {
+    const o = B.prov.reclamar.find((g) => g.proveedor === d.llegoOc).ocs.find((x) => x.oc === Number(d.oc));
+    recibir(new Map([[o.oc, o.items]]), `¿Marcar como recibidos los ${o.skus.size} productos atrasados de la OC ${o.oc} (${d.llegoOc})?\n\nSi llegó solo una parte, usá "Revisar todo y cargar lo que llegó".`, b);
+  } else if (d.carrito) {
+    const i = B.disparo.items.find((x) => x.sku === d.carrito);
+    for (const [destino, cantidad, stock] of [["deposito", i.dep.pedir, i.dep.stock], ["full_pret", i.fullCompra, i.full.stock]]) {
+      addLineaCarrito({ sku: i.sku, nombre: i.nombre, proveedor: i.proveedor, destino, cantidad, cantidad_sugerida: cantidad, stock_hoy: stock ?? 0 });
+    }
+    b.textContent = "✓ En el carrito"; b.disabled = true;
+    const nav = document.querySelector('nav a[href="pedido.html"]');
+    if (nav) nav.textContent = `Carrito (${getCarrito().length})`;
+  } else if (b.id === "planilla") planilla();
+  else if (b.id === "mandado") {
+    const tanda = B.mover.items.filter((i) => i.enEnvio);
+    if (confirm(`¿Ya mandaste este envío? Esos ${tanda.length} productos no vuelven a aparecer por 10 días.`)) posponer(tanda.map((i) => `mover|${i.sku}`), 10, b);
+  }
+});
+
+app.addEventListener("change", async (e) => {
+  const t = e.target;
+  if (t.id === "pocos") { vista.pocos = t.checked; pintar(); }
+  else if (t.dataset.sel) { t.checked ? destildados.delete(t.dataset.sel) : destildados.add(t.dataset.sel); }
+  else if (t.dataset.q) {
+    const tr = t.closest("tr");
+    cantidades.set(t.dataset.sku, { dep: Math.max(0, Math.round(Number(tr.querySelector('[data-q="dep"]').value) || 0)), full: Math.max(0, Math.round(Number(tr.querySelector('[data-q="full"]').value) || 0)) });
+  } else if (t.dataset.demora) {
+    const proveedor = t.dataset.demora, dias = Number(t.value);
+    try {
+      await apiFetch("/hoy/plazo", { method: "POST", body: JSON.stringify({ proveedor, dias, por: getUser() }) });
+      datos.plazos = [...datos.plazos.filter((p) => p.proveedor !== proveedor), { proveedor, dias }];
+      pintar();
+    } catch (err) { alert("No pude guardar la demora: " + err.message); }
+  }
+});
+
+(async () => {
+  try {
+    C = await import("./hoy-calc.js?v=20261204b");
+    await cargar();
+  } catch (e) {
+    console.error(e);
+    document.getElementById("sub").textContent = "";
+    document.getElementById("error").textContent = `No pude armar la pantalla: ${e.message}`;
+  }
+})();
+</script>
+</body>
+</html>

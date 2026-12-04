@@ -32,10 +32,10 @@ import { sb, $, esc, rutaPara, salir } from './proveedores/app.js';
 // Cada área con quién la puede abrir: los mismos roles que exige cada pantalla.
 const EQUIPO = ['admin', 'dueno'];
 const AREAS = [
-  { nombre: 'Reposición', texto: 'Qué pedir y qué mandar a Full, carrito y pedidos.', roles: EQUIPO, ir: 'index.html',
-    atajos: [['Tablero', 'index.html'], ['Productos estrella', 'index.html?vista=estrella'], ['Carrito', 'pedido.html'], ['Pedidos', 'historial_pedidos.html'], ['Quiebres', 'historial_quiebres.html']] },
-  { nombre: 'Gestión', texto: 'Proveedores, stock, ventas, costos, equipo y resultados.', roles: EQUIPO, ir: 'proveedores/admin.html',
-    atajos: [['Análisis de stock', 'proveedores/stock.html'], ['Ingresos pendientes', 'proveedores/pendientes.html'], ['Ingresos', 'proveedores/ingresos.html'], ['Cuenta corriente', 'proveedores/proveedores.html'], ['Scorecard', 'proveedores/ventas.html'], ['P&L', 'proveedores/pyl.html']] },
+  { nombre: 'Reposición', texto: 'Qué pedir y qué mandar a Full, faltante por proveedor, ingresos y pedidos.', roles: EQUIPO, ir: 'hoy.html',
+    atajos: [['Qué hacer hoy', 'hoy.html'], ['Faltante por proveedor', 'proveedores/pendientes.html'], ['Ingresos recibidos', 'proveedores/ingresos.html'], ['Análisis de stock', 'proveedores/stock.html'], ['Tablero', 'index.html'], ['Productos estrella', 'index.html?vista=estrella'], ['Carrito', 'pedido.html'], ['Pedidos', 'historial_pedidos.html'], ['Quiebres', 'historial_quiebres.html']] },
+  { nombre: 'Gestión', texto: 'Proveedores, ventas, costos, equipo y resultados.', roles: EQUIPO, ir: 'proveedores/admin.html',
+    atajos: [['Cuenta corriente', 'proveedores/proveedores.html'], ['Scorecard', 'proveedores/ventas.html'], ['P&L', 'proveedores/pyl.html']] },
   { nombre: 'Marketing', texto: 'Resultados, publicaciones, publicidad y tareas.', roles: [...EQUIPO, 'marketing'], ir: 'marketing/dashboard.html',
     atajos: [['Scorecard', 'marketing/scorecard.html'], ['Publicaciones', 'marketing/publicaciones.html'], ['Publicidad', 'marketing/publicidad.html'], ['Tareas', 'marketing/tareas.html']] },
   { nombre: 'Operaciones', texto: 'Armado y empaquetado de pedidos, devoluciones y Mercado Libre.', roles: EQUIPO, ir: 'operaciones/empaquetado.html',

@@ -320,10 +320,14 @@ function generarPDF(proveedor, lineas, unidad = "unidades", oc = null, extra = "
 }
 
 const NAV_LINKS = [
+  { href: "hoy.html", label: "Qué hacer hoy", key: "hoy" },
+  { href: "proveedores/pendientes.html", label: "Faltante por proveedor", key: "pendientes" },
   { href: "index.html", label: "Tablero", key: "tablero" },
   { href: "index.html?vista=estrella", label: "Productos estrella", key: "estrella" },
   { href: "pedido.html", label: "Carrito", key: "pedido" },
   { href: "historial_pedidos.html", label: "Pedidos", key: "pedidos" },
+  { href: "proveedores/ingresos.html", label: "Ingresos recibidos", key: "ingresos" },
+  { href: "proveedores/stock.html", label: "Análisis de stock", key: "stock" },
   { href: "historial_quiebres.html", label: "Quiebres", key: "quiebres" },
   { href: "analisis_stock.html", label: "Stock por categoría", key: "analisis" },
   { href: "armado.html", label: "Armado de pedidos", key: "armado" },

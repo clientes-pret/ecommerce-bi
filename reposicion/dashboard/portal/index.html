@@ -26,6 +26,12 @@
     button:disabled { opacity:.55; cursor:default; }
     :focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
     .filtros input[type=search] { flex:1 1 180px; }
+    .falta { margin: 8px 0 4px; font-size:15px; }
+    .falta b { font-size:22px; }
+    .urgente { display:inline-block; background:#FDECEA; color:var(--bad); border-radius:999px; padding:1px 8px; font-size:12px; font-weight:600; }
+    .vistas { display:flex; gap:6px; flex-wrap:wrap; margin-top:12px; }
+    .vistas button { min-height:36px; font-size:13px; }
+    .vistas button[aria-pressed="true"] { background:var(--brand); border-color:var(--brand); color:#fff; }
     .categoria { display:flex; justify-content:space-between; gap:10px; background:var(--ink); color:#fff; padding:8px 16px; font-weight:600; font-size:13px; }
     .grupo > button { all: unset; box-sizing: border-box; display:flex; justify-content:space-between; gap:10px; width:100%; cursor:pointer; padding: 12px 16px; background:var(--soft); border-bottom:1px solid var(--line); font-weight:600; }
     .grupo > button:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
@@ -73,7 +79,7 @@ const dm = (d) => new Date(d.length > 10 ? d : d + 'T12:00:00').toLocaleDateStri
 const token = new URLSearchParams(location.hash.slice(1)).get('t') || '';
 
 let datos = null;
-const vista = { q: '', cat: '', abiertos: new Set(), cerrados: new Set() };
+const vista = { q: '', cat: '', ver: null, abiertos: new Set(), cerrados: new Set() };
 const borrador = new Map();   // sku → {cantidad, fecha, no_entrega}: sobrevive a los filtros hasta enviarlo
 
 async function llamar(accion, extra = {}) {
@@ -88,36 +94,46 @@ async function llamar(accion, extra = {}) {
 
 const cuanto = (u, b) => [u ? `${num(u)} u.` : '', b ? `${num(b)} ${b === 1 ? 'bulto' : 'bultos'}` : ''].filter(Boolean).join(' · ');
 const total = (fs) => cuanto(fs.reduce((s, f) => s + f.pend_u, 0), fs.reduce((s, f) => s + f.pend_b, 0));
+// "necesito" = lo que nos hace falta para cubrir los próximos días (datos.cobertura), esté pedido o no.
+const necesario = (fs) => fs.reduce((s, f) => s + (f.necesito || 0), 0);
+const VISTAS = { necesito: (f) => f.necesito > 0, urgente: (f) => f.urgente, pedido: (f) => f.pend_u + f.pend_b > 0, todo: () => true };
+const subtotal = (fs) => {
+  const urg = fs.filter((f) => f.urgente).length;
+  const base = vista.ver !== 'pedido' && necesario(fs) ? `${num(necesario(fs))} u.` : total(fs);
+  return base + (urg ? ` · ${urg} urg.` : '');
+};
 
 function textoRespuesta(r) {
   if (!r) return '';
-  const que = r.no_entrega ? 'no lo vas a hacer' : [r.cantidad ? `${num(r.cantidad)} ${r.unidad === 'bultos' ? 'bultos' : 'u.'}` : '', r.fecha ? `para el ${dm(r.fecha)}` : ''].filter(Boolean).join(' ');
+  const que = r.no_entrega ? 'que no tenés' : [r.cantidad ? `${num(r.cantidad)} ${r.unidad === 'bultos' ? 'bultos' : 'u.'}` : '', r.fecha ? `para el ${dm(r.fecha)}` : ''].filter(Boolean).join(' ');
   return r.vieja
     ? `<div class="respondido vieja">El pedido se actualizó después de tu respuesta del ${dm(r.creado_at)} (${esc(que)}). Contestá de nuevo.</div>`
     : `<div class="respondido">Ya contestaste el ${dm(r.creado_at)}: ${esc(que)}</div>`;
 }
 
 function filaHTML(f) {
-  const b = borrador.get(f.sku) || {}, id = esc(f.sku), u = f.pend_u ? 'u.' : 'bultos';
-  return `<div class="fila"><div class="arriba"><span>${esc(f.colorLimpio || f.nombre)}</span><b>${total([f])}</b></div>
-    <div class="muted">${f.codigo ? `Tu código ${esc(f.codigo)} · ` : ''}${id} · pedido el ${dm(f.desde)}</div>
+  const b = borrador.get(f.sku) || {}, id = esc(f.sku), pendiente = f.pend_u + f.pend_b > 0, u = f.pend_u || !f.pend_b ? 'u.' : 'bultos';
+  const sugerido = (u === 'bultos' ? f.pend_b : f.necesito || f.pend_u) || '';
+  return `<div class="fila"><div class="arriba"><span>${f.urgente ? '<span class="urgente">Urgente</span> ' : ''}${esc(f.colorLimpio || f.nombre)}</span><b>${f.necesito ? `Necesitamos ${num(f.necesito)} u.` : total([f])}</b></div>
+    <div class="muted">${f.codigo ? `Tu código ${esc(f.codigo)} · ` : ''}${id}</div>
+    <div class="muted">${pendiente ? `Pedido el ${dm(f.desde)} y sin entregar: <strong>${total([f])}</strong>` : 'Todavía sin pedido. ¿Podés entregarlo?'}</div>
     ${textoRespuesta(f.respuesta)}
-    <div class="campos"><label>Entrego (${u})<input type="number" min="1" max="100000" inputmode="numeric" data-c="${id}" value="${esc(b.cantidad ?? '')}" placeholder="${f.pend_u || f.pend_b}" ${b.no_entrega ? 'disabled' : ''}></label>
+    <div class="campos"><label>Entrego (${u})<input type="number" min="1" max="100000" inputmode="numeric" data-c="${id}" value="${esc(b.cantidad ?? '')}" placeholder="${sugerido}" ${b.no_entrega ? 'disabled' : ''}></label>
       <label>Fecha de entrega<input type="date" min="${hoy()}" data-f="${id}" value="${esc(b.fecha ?? '')}" ${b.no_entrega ? 'disabled' : ''}></label></div>
-    <label class="no"><input type="checkbox" data-n="${id}" ${b.no_entrega ? 'checked' : ''}> No lo voy a hacer</label></div>`;
+    <label class="no"><input type="checkbox" data-n="${id}" ${b.no_entrega ? 'checked' : ''}> No tengo</label></div>`;
 }
 
 function visibles() {
   const q = vista.q.trim().toLowerCase();
-  return datos.productos.filter((f) => (!vista.cat || f.categoria === vista.cat)
+  return datos.productos.filter((f) => VISTAS[vista.ver](f) && (!vista.cat || f.categoria === vista.cat)
     && (!q || `${f.sku} ${f.codigo || ''} ${f.nombre} ${f.color || ''}`.toLowerCase().includes(q)));
 }
 
 function pintarLista() {
   const arbol = segmentar(visibles()), pocos = datos.productos.length <= 30 || !!vista.q.trim();
-  $('#lista').innerHTML = arbol.map((c) => `<div class="categoria"><span>${esc(c.categoria)}</span><span>${total(c.filas)}</span></div>` + c.grupos.map((g) => {
+  $('#lista').innerHTML = arbol.map((c) => `<div class="categoria"><span>${esc(c.categoria)}</span><span>${subtotal(c.filas)}</span></div>` + c.grupos.map((g) => {
     const k = g.grupo.toLowerCase(), abierto = vista.abiertos.has(k) || (pocos && !vista.cerrados.has(k));
-    return `<div class="grupo"><button type="button" data-g="${esc(k)}" aria-expanded="${abierto}"><span>${abierto ? '▾' : '▸'} ${esc(g.grupo)}</span><span>${total(g.filas)}</span></button>${abierto
+    return `<div class="grupo"><button type="button" data-g="${esc(k)}" aria-expanded="${abierto}"><span>${abierto ? '▾' : '▸'} ${esc(g.grupo)}</span><span>${subtotal(g.filas)}</span></button>${abierto
       ? `${g.filas.length > 1 ? `<div class="todo-grupo"><label for="g-${esc(k)}">Entrego todo este grupo el</label><input type="date" id="g-${esc(k)}" min="${hoy()}" data-gf="${esc(k)}"></div>` : ''}${g.medidas.map((m) => (m.medida ? `<div class="medida">${esc(m.medida)}</div>` : '') + m.filas.map(filaHTML).join('')).join('')}` : ''}</div>`;
   }).join('')).join('') || `<p class="vacio">${datos.productos.length ? 'No hay productos con esa búsqueda.' : 'No tenés nada pendiente. ¡Gracias!'}</p>`;
 
@@ -137,7 +153,7 @@ function pintarLista() {
     if (!i.value) return;
     const g = segmentar(visibles()).flatMap((c) => c.grupos).find((g) => g.grupo.toLowerCase() === i.dataset.gf);
     // Completa lo que falta contestar de todo el grupo: la cantidad pendiente y esa fecha.
-    g?.filas.forEach((f) => { const b = borrador.get(f.sku) || {}; if (!b.no_entrega) borrador.set(f.sku, { ...b, cantidad: b.cantidad || String(f.pend_u || f.pend_b), fecha: i.value }); });
+    g?.filas.forEach((f) => { const b = borrador.get(f.sku) || {}; if (!b.no_entrega) borrador.set(f.sku, { ...b, cantidad: b.cantidad || String((f.pend_u || !f.pend_b ? f.necesito || f.pend_u : f.pend_b) || ''), fecha: i.value }); });
     pintarLista();
   }));
   barra();
@@ -154,26 +170,31 @@ function aviso(texto, error = false) {
 }
 
 function pintar() {
-  document.title = `${datos.proveedor} · Pedido pendiente · Pret a Home`;
+  document.title = `${datos.proveedor} · Lo que necesitamos · Pret a Home`;
+  const dias = datos.cobertura || 30, nec = datos.productos.filter(VISTAS.necesito), urg = datos.productos.filter(VISTAS.urgente), ped = datos.productos.filter(VISTAS.pedido);
+  vista.ver ||= nec.length ? 'necesito' : 'todo';
   const cats = [...new Set(datos.productos.map((f) => f.categoria))].sort((a, b) => a.localeCompare(b, 'es'));
-  $('#app').innerHTML = `<div class="cab"><small>Pret a Home · pedido pendiente</small><h1>${esc(datos.proveedor)}</h1>
-    <div class="muted">${datos.productos.length ? `${total(datos.productos)} por entregar · ` : ''}actualizado el ${new Date(datos.ahora).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: ZONA })}</div>
+  $('#app').innerHTML = `<div class="cab"><small>Pret a Home · lo que necesitamos</small><h1>${esc(datos.proveedor)}</h1>
+    ${nec.length ? `<div class="falta"><b>${num(necesario(nec))} u.</b> nos faltan para cubrir los próximos ${dias} días, en ${num(nec.length)} productos${urg.length ? ` · <span class="urgente">${num(urg.length)} urgentes</span>` : ''}</div>` : ''}
+    <div class="muted">${ped.length ? `Pedido y sin entregar: ${total(ped)} · ` : ''}actualizado el ${new Date(datos.ahora).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: ZONA })}</div>
+    <div class="vistas" role="group" aria-label="Qué ver">${[['necesito', `Necesitamos (${nec.length})`], ['urgente', `Urgentes (${urg.length})`], ['pedido', `Pedido sin entregar (${ped.length})`], ['todo', 'Todo']].map(([k, t]) => `<button type="button" data-ver="${k}" aria-pressed="${vista.ver === k}">${t}</button>`).join('')}</div>
     <div class="filtros"><input type="search" id="q" placeholder="Buscar producto, color o código" aria-label="Buscar" value="${esc(vista.q)}">
       <select id="cat" aria-label="Categoría"><option value="">Todas las categorías</option>${cats.map((c) => `<option ${c === vista.cat ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
       <button type="button" id="excel">Descargar Excel</button></div></div><div id="lista"></div>`;
   $('#q').oninput = (e) => { vista.q = e.target.value; pintarLista(); };
   $('#cat').onchange = (e) => { vista.cat = e.target.value; pintarLista(); };
   $('#excel').onclick = descargar;
+  $$('[data-ver]').forEach((x) => (x.onclick = () => { vista.ver = x.dataset.ver; $$('[data-ver]').forEach((y) => y.setAttribute('aria-pressed', String(y === x))); pintarLista(); }));
   pintarLista();
 }
 
 function descargar() {
   const celda = (v) => { let t = String(v ?? ''); if (/^[=+\-@]/.test(t)) t = "'" + t; return `"${t.replace(/"/g, '""')}"`; };
-  const filas = [['Categoría', 'Producto', 'Medida', 'Color', 'SKU', 'Tu código', 'Pendiente (u.)', 'Pendiente (bultos)', 'Pedido desde']];
-  for (const c of segmentar(visibles())) for (const f of c.filas) filas.push([f.categoria, f.grupo, f.medida, f.colorLimpio, f.sku, f.codigo, f.pend_u, f.pend_b, dm(f.desde)]);
+  const filas = [['Categoría', 'Producto', 'Medida', 'Color', 'SKU', 'Tu código', 'Necesitamos (u.)', 'Urgente', 'Pedido sin entregar (u.)', 'Pedido sin entregar (bultos)', 'Pedido desde']];
+  for (const c of segmentar(visibles())) for (const f of c.filas) filas.push([f.categoria, f.grupo, f.medida, f.colorLimpio, f.sku, f.codigo, f.necesito, f.urgente ? 'SÍ' : '', f.pend_u, f.pend_b, f.desde ? dm(f.desde) : '']);
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob(['﻿' + filas.map((f) => f.map(celda).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
-  a.download = `Pendiente Pret a Home ${datos.proveedor} ${hoy()}.csv`;
+  a.download = `Necesidad Pret a Home ${datos.proveedor} ${hoy()}.csv`;
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
