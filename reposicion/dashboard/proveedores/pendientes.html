@@ -6,7 +6,7 @@
   <title>Faltante por proveedor · Reposición</title>
   <link rel="icon" href="icon-192.png">
   <meta name="theme-color" content="#F5F4F0">
-  <link rel="stylesheet" href="estilo.css?v=12">
+  <link rel="stylesheet" href="estilo.css?v=13">
   <style>
     .btn[hidden] { display: none; }
     .filtros { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
@@ -40,7 +40,7 @@
 <dialog id="dlg"></dialog>
 <script type="module">
 import { llegadas } from './llegadas.js?v=20261204';
-import { sb, $, $$, esc, guard, navReposicion, qs, fecha, fechaHora, hoy } from './app.js?v=20261204';
+import { sb, $, $$, esc, guard, navReposicion, qs, fecha, fechaHora, hoy } from './app.js?v=20261204m';
 import { segmentar } from './grupos.js';
 const perfil = await guard(['admin', 'dueno']);
 navReposicion(perfil, 'pendientes');

@@ -79,6 +79,11 @@ body.panel > .wrap { flex: 999 1 560px; min-width: 0; max-width: 1680px; margin:
 .side a.sub { padding: 8px 12px 8px 28px; font-size: 13px; color: var(--side-muted); }
 .side a.sub.on { background: rgba(255,255,255,.1); color: #fff; }
 .side .sp { flex: 1; min-height: 16px; }
+.side[aria-label="Reposición"] button.grupo { margin-top: 0; color: var(--side-ink); font-size: 14px; font-weight: 400; letter-spacing: 0; text-transform: none; }
+.side button.grupo .cuenta { margin-left: auto; padding: 1px 8px; border-radius: 999px; background: var(--brand); color: #fff; font-size: 11px; font-weight: 600; }
+.side button.grupo[aria-expanded="true"] .cuenta { display: none; }
+.side button.grupo:has(.cuenta)::after { margin-left: 4px; }
+.side[aria-label="Reposición"] a.sub.on { background: var(--brand); color: #fff; }
 .side a.reg { background: #fff; color: var(--ink); font-weight: 600; text-align: center; margin: 0 4px 8px; } .side a.reg:hover { background: #E8EDFB; color: var(--ink); }
 .side a.reg.on { box-shadow: 0 0 0 2px var(--brand); }
 .side .usuario { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 12px 0; font-size: 13px; color: var(--side-muted); }
@@ -97,7 +102,7 @@ body.panel > .wrap { flex: 999 1 560px; min-width: 0; max-width: 1680px; margin:
   .side .links::-webkit-scrollbar { display: none; }
   .side .links > *, .side .links .items > * { flex: none; }
   /* En el celular no hay títulos de grupo: se ven siempre todos los links en la fila. */
-  .side button.grupo { display: none; }
+  .side button.grupo, .side[aria-label="Reposición"] button.grupo { display: none; }
   .side .items, .side button.grupo[aria-expanded="false"] + .items { display: contents; }
   .side .links a, .side .links a.sub { display: inline-flex; align-items: center; min-height: 40px; padding: 8px 14px; font-size: 14px; color: var(--side-ink); background: rgba(255,255,255,.07); border-radius: 999px; }
   .side .links a.on, .side .links a.sub.on { background: var(--brand); color: #fff; }

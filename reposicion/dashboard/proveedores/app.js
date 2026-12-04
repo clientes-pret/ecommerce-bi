@@ -207,22 +207,42 @@ function centrarActiva(el) {
 }
 
 // Menú de Reposición para sus pantallas que viven en esta carpeta (usan la sesión y el estilo del panel).
-// Es el mismo listado que NAV_LINKS en ../app.js: si cambia uno, cambiar el otro.
+// Es el mismo menú que NAV_MENU en ../app.js: si cambia uno, cambiar el otro.
+const MENU_REPO = 'repo_menu_abierto';
+function repoAbierto() {
+  try { const v = JSON.parse(localStorage.getItem(MENU_REPO)); return Array.isArray(v) ? v : []; } catch { return []; }
+}
 export function navReposicion(perfil, activa) {
-  const it = (href, txt, k) => `<a href="${href}" class="${activa === k ? 'on' : ''}"${activa === k ? ' aria-current="page"' : ''}>${txt}</a>`;
+  const it = (href, txt, k, cls = '') => `<a href="${href}" class="${[cls, activa === k ? 'on' : ''].filter(Boolean).join(' ')}"${activa === k ? ' aria-current="page"' : ''}>${txt}</a>`;
+  let carrito = 0;
+  try { carrito = JSON.parse(localStorage.getItem('repo_carrito') || '[]').length; } catch { /* sin carrito */ }
+  const abiertos = repoAbierto();
+  const grupo = (id, titulo, items) => {
+    const abierto = abiertos.includes(id) || items.some(([, , k]) => k === activa);
+    const cuenta = carrito && items.some(([, , k]) => k === 'pedido') ? `<span class="cuenta" title="Productos en el carrito">${carrito}</span>` : '';
+    return `<button type="button" class="grupo" data-grupo="${id}" aria-expanded="${abierto}" aria-controls="menu-${id}">${titulo}${cuenta}</button>` +
+      `<div class="items" id="menu-${id}">${items.map(([href, txt, k]) => it(href, txt, k, 'sub')).join('')}</div>`;
+  };
   const el = document.createElement('nav');
   el.className = 'side';
   el.setAttribute('aria-label', 'Reposición');
   el.innerHTML = '<div class="marca"><img src="../assets/logo-white.png" alt="Pret a Home" onerror="this.remove()"><div class="titulo">Reposición</div></div>' +
-    '<div class="links">' + it('../inicio.html', '← Inicio', 'portada') + it('../hoy.html', 'Qué hacer hoy', 'hoy') + it('pendientes.html', 'Faltante por proveedor', 'pendientes') +
-    it('../index.html', 'Tablero', 'tablero') + it('../index.html?vista=estrella', 'Productos estrella', 'estrella') + it('../pedido.html', 'Carrito', 'pedido') +
-    it('../historial_pedidos.html', 'Pedidos', 'pedidos') + it('ingresos.html', 'Ingresos recibidos', 'ingresos') + it('stock.html', 'Análisis de stock', 'stock') +
-    it('../historial_quiebres.html', 'Quiebres', 'quiebres') + it('../analisis_stock.html', 'Stock por categoría', 'analisis') + it('../armado.html', 'Armado de pedidos', 'armado') +
+    '<div class="links">' + it('../inicio.html', '← Inicio', 'portada') + it('../hoy.html', 'Qué hacer hoy', 'hoy') +
+    grupo('tablero', 'Tablero', [['../index.html', 'Todos los productos', 'tablero'], ['../index.html?vista=estrella', 'Productos estrella', 'estrella']]) +
+    grupo('pedidos', 'Pedidos', [['../pedido.html', carrito ? `Carrito (${carrito})` : 'Carrito', 'pedido'], ['../historial_pedidos.html', 'Pedidos hechos', 'pedidos'], ['pendientes.html', 'Faltante por proveedor', 'pendientes']]) +
+    grupo('stock', 'Stock', [['ingresos.html', 'Ingresos recibidos', 'ingresos'], ['stock.html', 'Análisis de stock', 'stock'], ['../analisis_stock.html', 'Stock por categoría', 'analisis'], ['../historial_quiebres.html', 'Quiebres', 'quiebres']]) +
+    it('../armado.html', 'Armado de pedidos', 'armado') +
     '<div class="grupo">Otras plataformas</div>' + it('admin.html', 'Gestión ↗', 'panel') + '<span class="sp"></span></div>' +
     `<div class="usuario"><span>${esc(perfil.nombre)}</span><a href="#" id="salir">Salir</a></div>`;
   document.body.classList.add('panel');
   document.body.prepend(el);
   centrarActiva(el);
+  $$('button[data-grupo]', el).forEach((b) => (b.onclick = () => {
+    const abrir = b.getAttribute('aria-expanded') !== 'true';
+    b.setAttribute('aria-expanded', abrir);
+    const otros = repoAbierto().filter((g) => g !== b.dataset.grupo);
+    try { localStorage.setItem(MENU_REPO, JSON.stringify(abrir ? [...otros, b.dataset.grupo] : otros)); } catch { /* vale solo en esta pantalla */ }
+  }));
   $('#salir').onclick = (e) => { e.preventDefault(); salir(); };
 }
 

@@ -319,19 +319,33 @@ function generarPDF(proveedor, lineas, unidad = "unidades", oc = null, extra = "
   doc.save(`${nombreArchivo}.pdf`);
 }
 
-const NAV_LINKS = [
+// Menú de Reposición: lo de uso diario queda suelto y el resto en grupos que se despliegan.
+// Es el mismo menú que navReposicion() en proveedores/app.js: si cambia uno, cambiar el otro.
+const NAV_MENU = [
   { href: "hoy.html", label: "Qué hacer hoy", key: "hoy" },
-  { href: "proveedores/pendientes.html", label: "Faltante por proveedor", key: "pendientes" },
-  { href: "index.html", label: "Tablero", key: "tablero" },
-  { href: "index.html?vista=estrella", label: "Productos estrella", key: "estrella" },
-  { href: "pedido.html", label: "Carrito", key: "pedido" },
-  { href: "historial_pedidos.html", label: "Pedidos", key: "pedidos" },
-  { href: "proveedores/ingresos.html", label: "Ingresos recibidos", key: "ingresos" },
-  { href: "proveedores/stock.html", label: "Análisis de stock", key: "stock" },
-  { href: "historial_quiebres.html", label: "Quiebres", key: "quiebres" },
-  { href: "analisis_stock.html", label: "Stock por categoría", key: "analisis" },
+  { id: "tablero", label: "Tablero", items: [
+    { href: "index.html", label: "Todos los productos", key: "tablero" },
+    { href: "index.html?vista=estrella", label: "Productos estrella", key: "estrella" },
+  ] },
+  { id: "pedidos", label: "Pedidos", items: [
+    { href: "pedido.html", label: "Carrito", key: "pedido" },
+    { href: "historial_pedidos.html", label: "Pedidos hechos", key: "pedidos" },
+    { href: "proveedores/pendientes.html", label: "Faltante por proveedor", key: "pendientes" },
+  ] },
+  { id: "stock", label: "Stock", items: [
+    { href: "proveedores/ingresos.html", label: "Ingresos recibidos", key: "ingresos" },
+    { href: "proveedores/stock.html", label: "Análisis de stock", key: "stock" },
+    { href: "analisis_stock.html", label: "Stock por categoría", key: "analisis" },
+    { href: "historial_quiebres.html", label: "Quiebres", key: "quiebres" },
+  ] },
   { href: "armado.html", label: "Armado de pedidos", key: "armado" },
 ];
+
+// Grupos que la persona dejó abiertos (se recuerda en este navegador). Arrancan cerrados.
+const MENU_ABIERTO = "repo_menu_abierto";
+function menuAbierto() {
+  try { const v = JSON.parse(localStorage.getItem(MENU_ABIERTO)); return Array.isArray(v) ? v : []; } catch { return []; }
+}
 
 // Menú lateral, igual al del panel (estilos en tema.css; clases propias para no chocar con las de cada pantalla).
 function renderNav(activeKey) {
@@ -339,15 +353,30 @@ function renderNav(activeKey) {
   nav.className = "rm-side";
   nav.setAttribute("aria-label", "Reposición");
   const carritoLen = getCarrito().length;
-  const link = (l) => {
+  const abiertos = menuAbierto();
+  const link = (l, cls) => {
     const texto = l.key === "pedido" && carritoLen ? `${l.label} (${carritoLen})` : l.label;
-    return `<a href="${l.href}"${l.key === activeKey ? ' class="on" aria-current="page"' : ""}>${texto}</a>`;
+    const clases = [cls, l.key === activeKey ? "on" : ""].filter(Boolean).join(" ");
+    return `<a href="${l.href}" class="${clases}"${l.key === activeKey ? ' aria-current="page"' : ""}>${texto}</a>`;
+  };
+  const grupo = (g) => {
+    // El grupo de la pantalla actual arranca abierto.
+    const abierto = abiertos.includes(g.id) || g.items.some((l) => l.key === activeKey);
+    const cuenta = carritoLen && g.items.some((l) => l.key === "pedido") ? `<span class="rm-cuenta" title="Productos en el carrito">${carritoLen}</span>` : "";
+    return `<button type="button" class="rm-grupo" data-grupo="${g.id}" aria-expanded="${abierto}" aria-controls="rm-${g.id}">${g.label}${cuenta}</button>` +
+      `<div class="rm-items" id="rm-${g.id}">${g.items.map((l) => link(l, "rm-sub")).join("")}</div>`;
   };
   nav.innerHTML =
     '<div class="rm-marca"><img src="assets/logo-white.png" alt="Pret a Home"><div class="rm-titulo">Reposición</div></div>' +
-    '<div class="rm-links"><a href="inicio.html">← Inicio</a><div class="rm-sec">Reposición</div>' + NAV_LINKS.map(link).join("") +
+    '<div class="rm-links"><a href="inicio.html">← Inicio</a>' + NAV_MENU.map((x) => (x.items ? grupo(x) : link(x))).join("") +
     '<span class="rm-sp"></span></div>' +
     '<div class="rm-usuario"><span id="rmUsuario"></span><a href="#" id="rmSalir">Salir</a></div>';
+  nav.querySelectorAll("button.rm-grupo").forEach((b) => b.addEventListener("click", () => {
+    const abrir = b.getAttribute("aria-expanded") !== "true";
+    b.setAttribute("aria-expanded", abrir);
+    const otros = menuAbierto().filter((g) => g !== b.dataset.grupo);
+    try { localStorage.setItem(MENU_ABIERTO, JSON.stringify(abrir ? [...otros, b.dataset.grupo] : otros)); } catch { /* vale solo en esta pantalla */ }
+  }));
   document.body.classList.add("con-menu");
   document.body.insertBefore(nav, document.body.firstChild);
   nav.querySelector("#rmSalir").addEventListener("click", (e) => { e.preventDefault(); rmSalirSesion(); });

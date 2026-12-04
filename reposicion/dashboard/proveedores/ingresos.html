@@ -6,7 +6,7 @@
   <title>Ingresos de mercadería · Reposición</title>
   <link rel="icon" href="icon-192.png">
   <meta name="theme-color" content="#F5F4F0">
-  <link rel="stylesheet" href="estilo.css?v=12">
+  <link rel="stylesheet" href="estilo.css?v=13">
   <style>
     tr.dia th { background: var(--ink); color: #fff; font-size: 13px; }
     tr.grupo th { background: var(--line-soft); font-weight: 600; vertical-align: middle; }
@@ -21,7 +21,7 @@
 <body>
 <div class="wrap" id="app"></div>
 <script type="module">
-import { sb, $, $$, esc, guard, navReposicion, peso0, fecha, hoy } from './app.js?v=20261204';
+import { sb, $, $$, esc, guard, navReposicion, peso0, fecha, hoy } from './app.js?v=20261204m';
 import * as S from './stock-lib.js';
 const perfil = await guard(['admin', 'dueno']);
 navReposicion(perfil, 'ingresos');

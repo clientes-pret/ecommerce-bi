@@ -6,7 +6,7 @@
   <title>Análisis de stock · Reposición</title>
   <link rel="icon" href="icon-192.png">
   <meta name="theme-color" content="#F5F4F0">
-  <link rel="stylesheet" href="estilo.css?v=12">
+  <link rel="stylesheet" href="estilo.css?v=13">
   <style>
     .filtros { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; } .filtros select, .filtros input { width: auto; }
     .barras { display: grid; grid-template-columns: minmax(130px, max-content) 1fr max-content; gap: 6px 14px; align-items: center; }
@@ -28,7 +28,7 @@
 <div class="wrap" id="app"></div>
 <div id="tip" role="status"></div>
 <script type="module">
-import { sb, $, $$, esc, guard, navReposicion, peso0, fecha, hoy } from './app.js?v=20261204';
+import { sb, $, $$, esc, guard, navReposicion, peso0, fecha, hoy } from './app.js?v=20261204m';
 import * as S from './stock-lib.js';
 import { segmentar } from './grupos.js';
 const perfil = await guard(['admin', 'dueno']);
