@@ -73,3 +73,8 @@ verify_jwt = false
 # Ventas de revendedores en solo lectura: la función valida la sesión y el permiso en cada pedido.
 [functions.rev-ventas]
 verify_jwt = false
+
+# Paquetes del reparto propio (Logística): la dispara la base con el token de Vault o el panel con su sesión;
+# la función valida ella ambas cosas (ver index.ts).
+[functions.logistica-sync]
+verify_jwt = false
