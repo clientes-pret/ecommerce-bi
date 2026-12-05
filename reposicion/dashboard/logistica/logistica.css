@@ -1,0 +1,46 @@
+/* Sobre el tema del Panel de control (../proveedores/estilo.css). */
+#lg-aviso { position: fixed; right: 16px; bottom: 16px; max-width: min(420px, calc(100vw - 32px)); background: var(--ink); color: #fff; border-radius: 10px; padding: 12px 16px; z-index: 60; box-shadow: 0 6px 20px rgba(0,0,0,.2); }
+#lg-aviso.malo { background: var(--bad); }
+#lg-aviso[hidden] { display: none; }
+.lg-sub { font-size: 13px; color: var(--muted); }
+.lg-grupo { padding: 0; overflow: hidden; }
+.lg-grupo > .lg-cab { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; padding: 14px 18px; }
+.lg-grupo > .lg-cab h2 { margin: 0; }
+.lg-grupo > .lg-cab .grow { min-width: 180px; }
+.lg-grupo select, .lg-grupo input[type=number] { width: auto; min-height: 36px; padding: 4px 10px; }
+.lg-grupo input[type=number] { width: 80px; }
+.lg-lista { border-top: 1px solid var(--line-soft); }
+.lg-lista label { display: flex; gap: 12px; align-items: flex-start; margin: 0; padding: 10px 18px; font-weight: 400; color: var(--ink); border-bottom: 1px solid var(--line-soft); cursor: pointer; }
+.lg-lista label:last-child { border: 0; }
+.lg-lista input { margin-top: 3px; }
+.lg-fecha { width: auto; }
+.lg-chip-x { display: inline-flex; align-items: center; gap: 4px; }
+.lg-chip-x button { border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; padding: 0 0 0 2px; }
+.lg-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.lg-corto { width: 130px !important; min-height: 36px !important; }
+
+/* Menú propio: se contrae entero (compu y celular) y por grupos. */
+.side.lg-menu { position: sticky; }
+.side.lg-menu .lg-toggle { position: absolute; top: 16px; right: 10px; width: 34px; height: 34px; border: 0; border-radius: 8px; background: rgba(255,255,255,.08); color: #fff; font: inherit; font-size: 17px; line-height: 1; cursor: pointer; }
+.side.lg-menu .lg-toggle:hover { background: rgba(255,255,255,.18); }
+.side.lg-menu .marca { padding-right: 40px; }
+.side.lg-menu .marca img { width: 112px; }
+@media (min-width: 761px) {
+  .side.lg-menu.cerrado { flex: 0 0 56px; padding-left: 8px; padding-right: 8px; }
+  .side.lg-menu.cerrado .marca, .side.lg-menu.cerrado .links, .side.lg-menu.cerrado .usuario { display: none; }
+  .side.lg-menu.cerrado .lg-toggle { left: 11px; right: auto; }
+  body.panel:has(.lg-menu.cerrado) > .wrap { flex: 1 1 0; }
+}
+@media (max-width: 760px) {
+  .side.lg-menu { position: static; }
+  .side.lg-menu .marca { padding-right: 4px; }
+  .side.lg-menu .marca img { width: 100px; }
+  .side.lg-menu .lg-toggle { position: static; order: 3; width: 100%; height: 40px; font-size: 14px; }
+  .side.lg-menu .links { order: 4; flex-direction: column; width: 100%; margin: 0; padding: 0; overflow: visible; gap: 4px; }
+  .side.lg-menu.cerrado .links { display: none; }
+  .side.lg-menu button.grupo { display: flex; margin-top: 4px; }
+  .side.lg-menu .items, .side.lg-menu button.grupo + .items { display: flex; flex-direction: column; gap: 4px; }
+  .side.lg-menu button.grupo[aria-expanded="false"] + .items { display: none; }
+  .side.lg-menu .links a, .side.lg-menu .links a.sub { display: flex; border-radius: 8px; }
+  .side.lg-menu .links a.sub { margin-left: 14px; }
+}

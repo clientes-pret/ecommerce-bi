@@ -6,6 +6,7 @@ export const ADMINISTRAN = ["dueno", "admin"];
 /** Permiso extra que se suma al rol: ver las ventas de revendedores, sin poder cambiar nada (función rev-ventas). */
 export const PERMISO_VENTAS = "rev_ventas";
 export const DOMINIO_USUARIOS = "usuarios.revendedores.pretahome.com.ar";
+const DOMINIO_CHOFERES = "choferes.pretahome.invalid";
 
 export type UsuarioAuth = {
   id: string;
@@ -37,7 +38,8 @@ export function armarLista(usuarios: UsuarioAuth[], perfiles: Perfil[], vinculos
   const perfil = new Map(perfiles.map((p) => [p.id, p]));
   const vinculo = new Map(vinculos.map((v) => [v.user_id, v.revendedor_id]));
   const cuenta = new Map(revendedores.map((r) => [r.id, r.nickname]));
-  return usuarios.map((u): Fila => {
+  // Los choferes de Logística se manejan en su propia pantalla: acá no aparecen ni se les puede dar otro acceso.
+  return usuarios.filter((u) => !(u.email ?? "").endsWith("@" + DOMINIO_CHOFERES)).map((u): Fila => {
     const p = perfil.get(u.id), r = p ? undefined : vinculo.get(u.id);
     const email = u.email ?? "";
     return {
@@ -58,6 +60,7 @@ export function armarLista(usuarios: UsuarioAuth[], perfiles: Perfil[], vinculos
 export function emailValido(v: unknown): string {
   const e = String(v ?? "").trim().toLowerCase();
   if (e.length > 120 || !/^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(e)) throw new Error("Escribí un email completo, por ejemplo nombre@gmail.com.");
+  if (e.endsWith("@" + DOMINIO_CHOFERES)) throw new Error("Ese es un chofer: se maneja desde Logística → Choferes.");
   if (e.endsWith("@" + DOMINIO_USUARIOS)) throw new Error("Ese es un usuario sin email: se crea desde Revendedores → Administración.");
   return e;
 }

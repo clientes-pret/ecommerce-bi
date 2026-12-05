@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Choferes · Logística</title>
+  <link rel="icon" href="../proveedores/icon-192.png">
+  <meta name="theme-color" content="#F5F4F0">
+  <link rel="stylesheet" href="../proveedores/estilo.css?v=12">
+  <link rel="stylesheet" href="logistica.css?v=2">
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<script type="module">
+// Alta manual de choferes (usuario y clave). No tienen acceso a ninguna otra parte del sistema.
+import { $, $$, esc, parseMonto } from '../proveedores/app.js';
+import { entrar, choferes, funcion, avisar, fallo } from './comun.js';
+await entrar('lg-choferes');
+
+let C = [], editando = null;
+const num = (v) => (v != null ? String(v).replace('.', ',') : '');
+const monto = (s) => (String(s).trim() ? parseMonto(s) : null);
+
+function pintar() {
+  $('#app').innerHTML = `
+  <div class="cabecera"><div><h1>Choferes</h1><p>Entran a la app de choferes con el usuario y la clave que les des. La app llega en la etapa siguiente.</p></div></div>
+  <form class="card" id="alta"><h2 style="margin-top:0">Agregar chofer</h2>
+    <div class="campos">
+      <div><label for="nombre">Nombre</label><input id="nombre" required autocomplete="off" placeholder="Mauro"></div>
+      <div><label for="usuario">Usuario</label><input id="usuario" required autocomplete="off" autocapitalize="none" placeholder="mauro"></div>
+      <div><label for="clave">Clave (8 caracteres o más)</label><input id="clave" type="password" required minlength="8" autocomplete="new-password"></div>
+    </div><div class="pie"><button class="btn primary">Agregar</button></div></form>
+  <section class="card tabla"><div class="cab"><div><h2>Equipo de reparto</h2><span class="muted">${C.filter((c) => c.activo).length} activos</span></div></div>
+    ${C.length ? `<div class="scroll"><table class="apilar"><thead><tr><th scope="col">Chofer</th><th scope="col">Usuario</th><th scope="col">Estado</th><th scope="col"></th></tr></thead><tbody>
+    ${C.map((c) => `<tr><th scope="row" data-label="Chofer">${esc(c.nombre)}</th><td data-label="Usuario">${esc(c.usuario)}</td>
+      <td data-label="Estado"><span class="chip ${c.activo ? 'ok' : ''}">${c.activo ? 'Activo' : 'Dado de baja'}</span></td>
+      <td class="r"><button class="btn sm" data-editar="${c.id}">Editar</button> <button class="btn sm ${c.activo ? 'danger' : ''}" data-activo="${c.id}">${c.activo ? 'Dar de baja' : 'Reactivar'}</button></td></tr>
+      ${editando === c.id ? `<tr><td colspan="4"><div class="campos">
+        <div><label for="eNombre">Nombre</label><input id="eNombre" value="${esc(c.nombre)}"></div>
+        <div><label for="eDia">Meta diaria en pesos (opcional)</label><input id="eDia" inputmode="decimal" value="${num(c.meta_diaria)}" placeholder="Usa la general"></div>
+        <div><label for="eMes">Meta mensual en pesos (opcional)</label><input id="eMes" inputmode="decimal" value="${num(c.meta_mensual)}" placeholder="Usa la general"></div>
+        <div><label for="eClave">Clave nueva (solo si querés cambiarla)</label><input id="eClave" type="password" minlength="8" autocomplete="new-password"></div>
+      </div><div class="pie"><button class="btn" id="cancelar">Cancelar</button><button class="btn primary" id="guardar">Guardar</button></div></td></tr>` : ''}`).join('')}
+    </tbody></table></div>` : '<p class="muted" style="padding:0 24px 12px">Todavía no hay choferes.</p>'}
+  </section>`;
+  $('#alta').onsubmit = (e) => { e.preventDefault(); hacerAccion({ accion: 'crear', nombre: $('#nombre').value, usuario: $('#usuario').value, clave: $('#clave').value }, 'Chofer agregado.', e.submitter); };
+  $$('[data-editar]').forEach((b) => (b.onclick = () => { editando = Number(b.dataset.editar); pintar(); }));
+  $$('[data-activo]').forEach((b) => (b.onclick = () => {
+    const c = C.find((x) => x.id === Number(b.dataset.activo));
+    if (c.activo && !confirm(`¿Dar de baja a ${c.nombre}? No va a poder entrar a la app. Su historial se conserva.`)) return;
+    hacerAccion({ accion: 'activo', id: c.id, activo: !c.activo }, c.activo ? 'Chofer dado de baja.' : 'Chofer reactivado.', b);
+  }));
+  $('#cancelar')?.addEventListener('click', () => { editando = null; pintar(); });
+  $('#guardar')?.addEventListener('click', async (e) => {
+    const datos = { accion: 'editar', id: editando, nombre: $('#eNombre').value, meta_diaria: monto($('#eDia').value), meta_mensual: monto($('#eMes').value) }, clave = $('#eClave').value;
+    e.target.disabled = true;
+    try {
+      await funcion('logistica-choferes', datos);
+      if (clave) await funcion('logistica-choferes', { accion: 'clave', id: datos.id, clave });
+      editando = null; avisar('Cambios guardados.'); await recargar();
+    } catch (err) { fallo(err); e.target.disabled = false; }
+  });
+}
+
+async function hacerAccion(body, texto, boton) {
+  if (boton) boton.disabled = true;
+  try { await funcion('logistica-choferes', body); avisar(texto); await recargar(); } catch (e) { fallo(e); if (boton) boton.disabled = false; }
+}
+async function recargar() { try { C = await choferes(); pintar(); } catch (e) { fallo(e); } }
+await recargar();
+</script>
+</body>
+</html>

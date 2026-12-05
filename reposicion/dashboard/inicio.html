@@ -36,6 +36,8 @@ const AREAS = [
     atajos: [['Qué hacer hoy', 'hoy.html'], ['Faltante por proveedor', 'proveedores/pendientes.html'], ['Ingresos recibidos', 'proveedores/ingresos.html'], ['Análisis de stock', 'proveedores/stock.html'], ['Tablero', 'index.html'], ['Productos estrella', 'index.html?vista=estrella'], ['Carrito', 'pedido.html'], ['Pedidos', 'historial_pedidos.html'], ['Quiebres', 'historial_quiebres.html']] },
   { nombre: 'Gestión', texto: 'Proveedores, ventas, costos, equipo y resultados.', roles: EQUIPO, ir: 'proveedores/admin.html',
     atajos: [['Cuenta corriente', 'proveedores/proveedores.html'], ['Scorecard', 'proveedores/ventas.html'], ['P&L', 'proveedores/pyl.html']] },
+  { nombre: 'Logística', texto: 'Reparto propio: paquetes armados, asignación a choferes y zonas.', roles: EQUIPO, ir: 'logistica/paquetes.html',
+    atajos: [['Paquetes', 'logistica/paquetes.html'], ['Asignar', 'logistica/asignar.html'], ['Choferes', 'logistica/choferes.html'], ['Zonas', 'logistica/zonas.html']] },
   { nombre: 'Marketing', texto: 'Resultados, publicaciones, publicidad y tareas.', roles: [...EQUIPO, 'marketing'], ir: 'marketing/dashboard.html',
     atajos: [['Scorecard', 'marketing/scorecard.html'], ['Publicaciones', 'marketing/publicaciones.html'], ['Publicidad', 'marketing/publicidad.html'], ['Tareas', 'marketing/tareas.html']] },
   { nombre: 'Operaciones', texto: 'Armado y empaquetado de pedidos, devoluciones y Mercado Libre.', roles: EQUIPO, ir: 'operaciones/empaquetado.html',

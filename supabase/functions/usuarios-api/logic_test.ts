@@ -72,3 +72,8 @@ Deno.test("permiso de ver ventas de revendedores", () => {
   igual(conPermiso(["otro"], "rev_ventas", true), ["otro", "rev_ventas"]);
   igual(conPermiso(["rev_ventas", "otro"], "rev_ventas", false), ["otro"]);
 });
+
+Deno.test("los choferes de Logística no aparecen ni se pueden autorizar acá", () => {
+  igual(armarLista([{ id: "c", email: "mauro@choferes.pretahome.invalid" }], [], [], []), []);
+  falla(() => emailValido("mauro@choferes.pretahome.invalid"), "chofer");
+});

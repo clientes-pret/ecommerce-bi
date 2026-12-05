@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Etiquetas · Logística</title>
+  <link rel="icon" href="../proveedores/icon-192.png">
+  <link rel="stylesheet" href="../proveedores/estilo.css?v=12">
+  <link rel="stylesheet" href="logistica.css?v=2">
+  <style>
+    .et-hoja { display: flex; flex-wrap: wrap; gap: 12px; }
+    .et { width: 100mm; height: 148mm; background: #fff; color: #000; border: 1px solid var(--line-strong); padding: 6mm; display: flex; flex-direction: column; gap: 3mm; overflow: hidden; }
+    .et .marca { font-size: 14pt; font-weight: 700; border-bottom: 0.6mm solid #000; padding-bottom: 2mm; display: flex; justify-content: space-between; gap: 4mm; }
+    .et .zona { font-size: 22pt; font-weight: 700; line-height: 1.1; }
+    .et .dir { font-size: 15pt; font-weight: 600; line-height: 1.2; }
+    .et .txt { font-size: 11pt; }
+    .et .qr { margin: auto auto 0; width: 55mm; height: 55mm; } .et .qr svg { width: 100%; height: 100%; display: block; }
+    .et .pie-et { text-align: center; font-size: 13pt; font-weight: 700; }
+    @media print {
+      @page { size: 100mm 150mm; margin: 0; }
+      html, body { background: #fff; }
+      .no-imprimir, .side, #lg-aviso { display: none !important; }
+      body.panel > .wrap, .wrap { padding: 0; margin: 0; max-width: none; }
+      body.panel { display: block; }
+      .et-hoja { display: block; }
+      .et { border: 0; page-break-after: always; break-after: page; }
+    }
+  </style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<script type="module">
+// Etiquetas propias para los paquetes de Tiendanube que reparten nuestros choferes (Mercado Libre ya trae su código).
+import qrcode from 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/+esm';
+import { $, $$, esc } from '../proveedores/app.js';
+import { entrar, paquetesPendientes, zonas, fallo, datosDe, grupoDe, repartible, MARCA } from './comun.js';
+await entrar('lg-etiquetas');
+
+let lista = [], Z = [];
+const fuera = new Set();
+function svgQR(texto) {
+  const q = qrcode(0, 'M'); q.addData(texto); q.make();
+  return q.createSvgTag({ scalable: true, margin: 0 });
+}
+function pintar() {
+  const van = lista.filter((p) => !fuera.has(p.id));
+  $('#app').innerHTML = `
+  <div class="no-imprimir">
+    <div class="cabecera"><div><h1>Etiquetas Tiendanube</h1><p>Una etiqueta de 10 × 15 cm por paquete. Pegala antes de la salida.</p></div>
+      <div class="row"><a class="btn" href="paquetes.html">Volver</a><button class="btn primary" id="imp" ${van.length ? '' : 'disabled'}>Imprimir ${van.length}</button></div></div>
+    ${lista.length ? `<section class="card lg-grupo"><div class="lg-lista">${lista.map((p) => `<label><input type="checkbox" data-p="${p.id}" ${fuera.has(p.id) ? '' : 'checked'}><span class="grow"><b>${esc(p.orden)}</b> · ${MARCA[p.marca]} · ${esc(datosDe(p)?.direccion || '')}</span></label>`).join('')}</div></section>`
+      : '<div class="card muted">No hay paquetes de Tiendanube para repartir.</div>'}
+  </div>
+  <div class="et-hoja">${van.map((p) => { const d = datosDe(p) || {}; return `<div class="et">
+    <div class="marca"><span>${MARCA[p.marca]}</span><span>#${esc(p.orden)}</span></div>
+    <div class="zona">${esc(grupoDe(p, Z).nombre)}</div>
+    <div class="dir">${esc(d.direccion || '')}</div>
+    <div class="txt">${esc([d.indicaciones, d.localidad, p.cp && `CP ${p.cp}`].filter(Boolean).join(' · '))}</div>
+    <div class="txt"><b>${esc(d.comprador || '')}</b></div>
+    <div class="qr">${svgQR(p.codigo)}</div>
+    <div class="pie-et">Venta ${esc(p.orden)}</div></div>`; }).join('')}</div>`;
+  $('#imp')?.addEventListener('click', () => window.print());
+  $$('[data-p]').forEach((c) => (c.onchange = () => { c.checked ? fuera.delete(Number(c.dataset.p)) : fuera.add(Number(c.dataset.p)); pintar(); }));
+}
+try {
+  const [p, z] = await Promise.all([paquetesPendientes(), zonas()]);
+  Z = z;
+  lista = p.filter((x) => x.canal === 'tn' && repartible(x)).sort((a, b) => grupoDe(a, Z).nombre.localeCompare(grupoDe(b, Z).nombre, 'es') || a.id - b.id);
+  pintar();
+} catch (e) { fallo(e); }
+</script>
+</body>
+</html>

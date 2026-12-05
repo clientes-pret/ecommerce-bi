@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Paquetes · Logística</title>
+  <link rel="icon" href="../proveedores/icon-192.png">
+  <meta name="theme-color" content="#F5F4F0">
+  <link rel="stylesheet" href="../proveedores/estilo.css?v=12">
+  <link rel="stylesheet" href="logistica.css?v=2">
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<script type="module">
+// Paquetes armados del reparto propio: lo que trae la sincronización de Mercado Libre y Tiendanube.
+import { sb, $, $$, esc, fechaHora } from '../proveedores/app.js';
+import { entrar, paquetesPendientes, zonas, ultimaSync, rpc, hacer, funcion, avisar, fallo,
+  MARCA, CANAL, ESTADO_PAQ, datosDe, visitaAbierta, grupoDe, repartible, sinUbicar, dejoDeFigurar, leerPunto, mapaDe, cuantos } from './comun.js';
+await entrar('lg-paquetes');
+
+let paquetes = [], Z = [], tipos = [], sync = null, ver = 'reparto', canal = '', marca = '', busca = '', tope = 100, cargando = false;
+
+async function cargar() {
+  [paquetes, Z, sync, tipos] = await Promise.all([paquetesPendientes(), zonas(), ultimaSync(),
+    hacer(sb.from('logistica_tipos_envio').select('*').order('nombre'))]);
+}
+
+const VISTAS = {
+  reparto: ['Para repartir', repartible],
+  libres: ['Sin asignar', (p) => repartible(p) && p.estado !== 'asignado'],
+  sinubicar: ['Sin ubicar', sinUbicar],
+  nofigura: ['Ya no figuran', (p) => dejoDeFigurar(p, sync?.inicio)],
+  fuera: ['Fuera de CABA/GBA', (p) => p.ambito === 'fuera'],
+};
+
+function filtrados() {
+  const q = busca.trim().toLowerCase();
+  return paquetes.filter(VISTAS[ver][1]).filter((p) => {
+    const d = datosDe(p);
+    return (!canal || p.canal === canal) && (!marca || p.marca === marca) &&
+      (!q || [p.orden, d?.comprador, d?.direccion, d?.localidad, p.barrio, p.cp].join(' ').toLowerCase().includes(q));
+  }).sort((a, b) => grupoDe(a, Z).nombre.localeCompare(grupoDe(b, Z).nombre, 'es') || a.id - b.id);
+}
+
+function fila(p) {
+  const d = datosDe(p), v = visitaAbierta(p), s = v?.logistica_salidas, [et, cl] = ESTADO_PAQ[p.estado];
+  return `<tr>
+    <td data-label="Venta"><b class="num">${esc(p.orden)}</b><div class="lg-sub"><span class="dot" style="background:var(--${p.marca})"></span> ${MARCA[p.marca]} · ${CANAL[p.canal]}</div></td>
+    <td data-label="Comprador">${esc(d?.comprador || '—')}<div class="lg-sub">${d?.telefono ? esc(d.telefono) : 'Sin teléfono'}</div></td>
+    <td data-label="Dirección">${esc(d?.direccion || '—')}${d?.indicaciones ? `<div class="lg-sub">${esc(d.indicaciones)}</div>` : ''}<div class="lg-sub">${esc([grupoDe(p, Z).nombre, p.cp && `CP ${p.cp}`].filter(Boolean).join(' · '))}</div></td>
+    <td data-label="Envío">${esc(p.logistica_tipos_envio?.nombre || '')}</td>
+    <td data-label="Estado"><span class="chip ${cl}">${et}</span>
+      ${s ? `<div class="lg-sub">${esc(s.logistica_choferes?.nombre || '')} · ${s.fecha.slice(8)}/${s.fecha.slice(5, 7)}</div>` : ''}
+      ${sinUbicar(p) ? '<div><span class="chip bad">Sin ubicar</span></div>' : ''}
+      ${dejoDeFigurar(p, sync?.inicio) ? '<div><span class="chip bad" title="No apareció en la última actualización: puede estar cancelado o despachado por otro">Ya no figura</span></div>' : ''}</td>
+    <td data-label="" class="r">
+      ${d ? `<a class="btn sm" href="${esc(mapaDe(d))}" target="_blank" rel="noopener">Mapa</a>` : ''}
+      ${sinUbicar(p) && d ? `<button class="btn sm primary" data-ubicar="${p.id}">Ubicar</button>` : ''}
+      <button class="btn sm" data-reclamo="${p.id}" aria-pressed="${p.reclamo_abierto}" title="Con un reclamo abierto sus datos no se borran">${p.reclamo_abierto ? '⚑ Reclamo abierto' : 'Marcar reclamo'}</button></td></tr>`;
+}
+
+function pintar() {
+  const lista = filtrados(), n = (k) => paquetes.filter(VISTAS[k][1]).length;
+  const afuera = tipos.filter((t) => !t.incluir && t.pendientes > 0), sinRevisar = tipos.filter((t) => !t.revisado);
+  const errores = Object.entries(sync?.resumen?.errores || {});
+  $('#app').innerHTML = `
+  <div class="cabecera"><div><h1>Paquetes</h1><p>Armados y listos: Mercado Libre con etiqueta impresa y Tiendanube empaquetados.</p></div>
+    <div class="row wrapRow"><span class="muted small">${sync ? `Actualizado ${fechaHora(sync.inicio)}` : 'Todavía no se actualizó'}</span>
+      <a class="btn" href="etiquetas.html">Imprimir etiquetas Tiendanube</a>
+      <button class="btn primary" id="act" ${cargando ? 'disabled' : ''}>${cargando ? '<span class="spin"></span> Actualizando…' : 'Actualizar ahora'}</button></div></div>
+  ${errores.length ? `<div class="card cc-card alerta">La última actualización no pudo leer todo: ${errores.map(([k, v]) => `${esc(k)} (${esc(v)})`).join(' · ')}</div>` : ''}
+  <div class="centro-comando compacto">
+    ${['reparto', 'libres', 'sinubicar', 'nofigura'].map((k) => `<div class="cc-card"><div class="cc-label">${VISTAS[k][0]}</div><div class="cc-valor">${n(k)}</div></div>`).join('')}
+  </div>
+  ${afuera.length || sinRevisar.length ? `<p class="small muted">${afuera.length ? `Armados que no entran al reparto: ${afuera.map((t) => `${esc(t.nombre)} (${t.pendientes})`).join(' · ')}. ` : ''}
+    <a href="zonas.html?ver=tipos">${sinRevisar.length ? `Revisar ${cuantos(sinRevisar.length, 'tipo de envío nuevo', 'tipos de envío nuevos')}` : 'Cambiar qué envíos entran'}</a></p>` : ''}
+  <div class="row wrapRow filtros" style="margin:12px 0">
+    <div class="seg" role="group" aria-label="Vista">${Object.entries(VISTAS).map(([k, [t]]) => `<button data-ver="${k}" aria-pressed="${ver === k}">${t}</button>`).join('')}</div>
+    <select id="canal" aria-label="Canal"><option value="">Todos los canales</option>${Object.entries(CANAL).map(([k, t]) => `<option value="${k}" ${canal === k ? 'selected' : ''}>${t}</option>`).join('')}</select>
+    <select id="marca" aria-label="Marca"><option value="">Las dos marcas</option>${Object.entries(MARCA).map(([k, t]) => `<option value="${k}" ${marca === k ? 'selected' : ''}>${t}</option>`).join('')}</select>
+    <input class="busca" id="busca" type="search" placeholder="Buscar venta, comprador o calle" value="${esc(busca)}">
+  </div>
+  <section class="card tabla"><div class="cab"><div><h2>${VISTAS[ver][0]}</h2><span class="muted">${cuantos(lista.length)}</span></div></div>
+    ${lista.length ? `<div class="scroll"><table class="apilar"><thead><tr><th scope="col">Venta</th><th scope="col">Comprador</th><th scope="col">Dirección</th><th scope="col">Envío</th><th scope="col">Estado</th><th scope="col"></th></tr></thead>
+      <tbody>${lista.slice(0, tope).map(fila).join('')}</tbody></table></div>` : '<p class="muted" style="padding:0 24px 12px">No hay paquetes en esta vista.</p>'}
+    ${lista.length > tope ? `<div style="padding:12px 24px"><button class="btn" id="mas">Ver más (${lista.length - tope})</button></div>` : ''}
+  </section>`;
+  $$('[data-ver]').forEach((b) => (b.onclick = () => { ver = b.dataset.ver; tope = 100; pintar(); }));
+  $('#canal').onchange = (e) => { canal = e.target.value; pintar(); };
+  $('#marca').onchange = (e) => { marca = e.target.value; pintar(); };
+  $('#busca').oninput = (e) => { busca = e.target.value; const pos = e.target.selectionStart; pintar(); const i = $('#busca'); i.focus(); try { i.setSelectionRange(pos, pos); } catch { /* campo sin selección */ } };
+  $('#mas')?.addEventListener('click', () => { tope += 200; pintar(); });
+  $('#act').onclick = actualizar;
+  $$('[data-reclamo]').forEach((b) => (b.onclick = async () => {
+    const p = paquetes.find((x) => x.id === Number(b.dataset.reclamo));
+    try { await hacer(sb.from('logistica_paquetes').update({ reclamo_abierto: !p.reclamo_abierto }).eq('id', p.id)); await cargar(); pintar(); } catch (e) { fallo(e); }
+  }));
+  $$('[data-ubicar]').forEach((b) => (b.onclick = async () => {
+    const t = prompt('Buscá la dirección en Google Maps (botón «Mapa»), tocá el punto y pegá acá las coordenadas o el link:');
+    if (t == null) return;
+    const punto = leerPunto(t);
+    if (!punto) return avisar('No encontré coordenadas en lo que pegaste. Ejemplo: -34.60370, -58.38160', true);
+    try { await rpc('logistica_ubicar', { p_paquete: Number(b.dataset.ubicar), p_lat: punto.lat, p_lng: punto.lng }); await cargar(); pintar(); avisar('Ubicación guardada.'); } catch (e) { fallo(e); }
+  }));
+}
+
+async function actualizar() {
+  cargando = true; pintar();
+  try {
+    const r = await funcion('logistica-sync', {});
+    await cargar();
+    avisar(`Listo: ${cuantos(r.incluidos)} para el reparto${r.datos_pendientes ? `. Faltan completar ${r.datos_pendientes}: volvé a actualizar` : ''}.`);
+  } catch (e) { fallo(e); }
+  cargando = false; pintar();
+}
+
+try { await cargar(); pintar(); } catch (e) { fallo(e); }
+</script>
+</body>
+</html>

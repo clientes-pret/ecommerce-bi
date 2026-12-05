@@ -78,3 +78,7 @@ verify_jwt = false
 # la función valida ella ambas cosas (ver index.ts).
 [functions.logistica-sync]
 verify_jwt = false
+
+# Alta y manejo de choferes desde el panel: la función valida ella la sesión y el rol (ver index.ts).
+[functions.logistica-choferes]
+verify_jwt = false

@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Configuración · Logística</title>
+  <link rel="icon" href="../proveedores/icon-192.png">
+  <meta name="theme-color" content="#F5F4F0">
+  <link rel="stylesheet" href="../proveedores/estilo.css?v=12">
+  <link rel="stylesheet" href="logistica.css?v=2">
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<script type="module">
+// Zonas con su extra, qué barrios y códigos postales incluye cada una, qué tipos de envío entran y las reglas de pago.
+import { sb, $, $$, esc, parseMonto } from '../proveedores/app.js';
+import { entrar, paquetesPendientes, zonas, hacer, avisar, fallo, sinZona, AMBITO, CANAL, cuantos } from './comun.js';
+const ver = ['tipos', 'pagos'].includes(new URLSearchParams(location.search).get('ver')) ? new URLSearchParams(location.search).get('ver') : 'zonas';
+const TITULOS = {
+  zonas: ['Zonas', 'El extra de zona se paga una sola vez por salida, no por paquete.'],
+  tipos: ['Envíos que entran', 'Qué tipos de envío reparten nuestros choferes.'],
+  pagos: ['Pagos y operación', 'Cuánto se paga, metas, horarios, mensaje y cuánto se guardan los datos.'],
+};
+await entrar(`lg-${ver}`);
+
+let Z = [], L = [], T = [], cfg = {}, paquetes = [];
+async function cargar() {
+  const [z, l, t, c, p] = await Promise.all([zonas(), hacer(sb.from('logistica_localidades').select('*').order('nombre').order('id')),
+    hacer(sb.from('logistica_tipos_envio').select('*').order('canal').order('nombre')), hacer(sb.from('logistica_config').select('clave,valor')), paquetesPendientes()]);
+  [Z, L, T, paquetes] = [z, l, t, p];
+  cfg = Object.fromEntries(c.map((x) => [x.clave, x.valor]));
+}
+
+const num = (v) => (v == null ? '' : String(v).replace('.', ','));
+// Un texto de 4 dígitos es un código postal; cualquier otra cosa, un barrio o localidad.
+const comoLocalidad = (zona_id, texto) => (/^\d{4}$/.test(texto.trim()) ? { zona_id, cp: texto.trim() } : { zona_id, nombre: texto });
+
+function pintar() {
+  const sueltos = sinZona(paquetes), v = cfg.ventana_horaria || {}, logros = cfg.logros || {};
+  const campo = (id, rotulo, valor, extra = '') => `<div><label for="${id}">${rotulo}</label><input id="${id}" value="${esc(valor)}" ${extra}></div>`;
+  $('#app').innerHTML = `
+  <div class="cabecera"><div><h1>${TITULOS[ver][0]}</h1><p>${TITULOS[ver][1]}</p></div></div>
+  ${cfg.tarifa_base == null && ver !== 'tipos' ? `<div class="card cc-card alerta">Falta definir la <b>tarifa base por paquete</b>${ver === 'zonas' ? ' en <a href="zonas.html?ver=pagos">Pagos y operación</a>' : ''}.</div>` : ''}
+  ${ver === 'zonas' ? `<section class="card tabla"><div class="cab"><div><h2>Zonas</h2><span class="muted">Agregá barrios, localidades o códigos postales de 4 números</span></div></div>
+    ${Z.length ? `<div class="scroll"><table class="apilar"><thead><tr><th scope="col">Zona</th><th scope="col">Extra</th><th scope="col">Incluye</th><th scope="col"></th></tr></thead><tbody>
+    ${Z.map((z) => `<tr data-z="${z.id}"><th scope="row" data-label="Zona">${esc(z.nombre)}</th>
+      <td data-label="Extra"><input class="lg-corto" data-extra inputmode="decimal" value="${num(z.extra)}" aria-label="Extra de ${esc(z.nombre)}"></td>
+      <td data-label="Incluye"><div class="lg-chips">${L.filter((l) => l.zona_id === z.id).map((l) => `<span class="chip lg-chip-x">${esc(l.cp ? `CP ${l.cp}` : l.nombre)}<button data-sacar="${l.id}" aria-label="Sacar ${esc(l.cp || l.nombre)}">✕</button></span>`).join('') || '<span class="muted small">Nada todavía</span>'}</div>
+        <form class="row" data-agregar style="margin-top:8px"><input class="lg-corto" placeholder="Barrio o CP" aria-label="Agregar a ${esc(z.nombre)}"><button class="btn sm">Agregar</button></form></td>
+      <td class="r"><button class="btn sm danger" data-borrar>Borrar zona</button></td></tr>`).join('')}
+    </tbody></table></div>` : '<p class="muted" style="padding:0 24px">Todavía no hay zonas. Los paquetes se agrupan por barrio o código postal.</p>'}
+    <form class="row wrapRow" id="nueva" style="padding:12px 24px"><input class="lg-corto" id="zNombre" placeholder="Nueva zona" aria-label="Nombre de la zona" required><input class="lg-corto" id="zExtra" inputmode="decimal" placeholder="Extra $ (0)" aria-label="Extra"><button class="btn sm primary">Crear zona</button></form>
+  </section>` : ''}
+  ${ver === 'zonas' && sueltos.length ? `<section class="card tabla"><div class="cab"><div><h2>Pendientes sin zona</h2><span class="muted">Barrios y códigos postales de los paquetes de hoy que no están en ninguna zona</span></div></div>
+    <div class="scroll"><table><tbody>${sueltos.map((s, i) => `<tr data-s="${i}"><th scope="row">${esc(s.nombre || `CP ${s.cp}`)}<div class="lg-sub">${AMBITO[s.ambito]} · ${cuantos(s.n)}</div></th>
+      <td class="r">${Z.length ? `<select class="lg-corto" data-a aria-label="Sumar a una zona"><option value="">Sumar a…</option>${Z.map((z) => `<option value="${z.id}">${esc(z.nombre)}</option>`).join('')}</select> ` : ''}<button class="btn sm" data-propia>Crear zona propia</button></td></tr>`).join('')}</tbody></table></div></section>` : ''}
+  ${ver === 'tipos' ? `<section class="card tabla"><div class="cab"><div><h2>Qué envíos entran al reparto</h2><span class="muted">Se aplica desde la próxima actualización de paquetes</span></div></div>
+    <div class="scroll"><table><tbody>${T.map((t) => `<tr><th scope="row">${esc(t.nombre)}<div class="lg-sub">${CANAL[t.canal]} · ${cuantos(t.pendientes, 'armado', 'armados')} en la última actualización ${t.revisado ? '' : '<span class="chip warn">Sin revisar</span>'}</div></th>
+      <td class="r"><div class="seg" role="group" aria-label="${esc(t.nombre)}"><button data-t="${t.id}" data-v="1" aria-pressed="${t.incluir}">Entra</button><button data-t="${t.id}" data-v="0" aria-pressed="${!t.incluir}">No entra</button></div></td></tr>`).join('')}</tbody></table></div></section>` : ''}
+  ${ver === 'pagos' ? `<form class="card" id="reglas"><h2 style="margin-top:0">Reglas de pago</h2><div class="campos">
+    ${campo('tarifa', 'Tarifa base por paquete entregado ($)', num(cfg.tarifa_base), 'inputmode="decimal" placeholder="Sin definir"')}
+    <div><label for="multi">Salida con varias zonas con extra</label><select id="multi"><option value="mayor" ${cfg.extra_multizona !== 'suma' ? 'selected' : ''}>Se paga el mayor extra</option><option value="suma" ${cfg.extra_multizona === 'suma' ? 'selected' : ''}>Se suman los extras</option></select></div>
+    ${campo('pct', 'Pago de un reintento entregado (% de la base)', cfg.reintento_pct ?? '', 'type="number" min="0" max="100"')}
+    ${campo('max', 'Reintentos antes de devolver', cfg.reintentos_max ?? '', 'type="number" min="0" max="10"')}
+    ${campo('metaDia', 'Meta diaria general ($, opcional)', num(cfg.meta_diaria), 'inputmode="decimal"')}
+    ${campo('metaMes', 'Meta mensual general ($, opcional)', num(cfg.meta_mensual), 'inputmode="decimal"')}
+    ${campo('racha', 'Insignia de racha: entregas seguidas', logros.racha ?? 10, 'type="number" min="1"')}
+    ${campo('mesA', 'Primera insignia del mes: entregas', logros.mes_a ?? 50, 'type="number" min="1"')}
+    ${campo('mesB', 'Segunda insignia del mes: entregas', logros.mes_b ?? 100, 'type="number" min="1"')}
+  </div><h2>Operación y privacidad</h2><div class="campos">
+    ${campo('hora', 'Hora de la salida', cfg.salida_hora ?? '12:00', 'type="time"')}
+    ${campo('desde', 'Entregas desde (mensaje)', v.desde ?? '12:00', 'type="time"')}
+    ${campo('hasta', 'Entregas hasta (mensaje)', v.hasta ?? '20:00', 'type="time"')}
+    ${campo('dias', 'Días que se guardan datos personales y fotos', cfg.retencion_dias ?? 30, 'type="number" min="7" max="365"')}
+    <div class="ancho"><label for="msg">Mensaje de WhatsApp</label><textarea id="msg" rows="3">${esc(cfg.mensaje_whatsapp ?? '')}</textarea><div class="lg-sub">Se completan solos: {nombre} {chofer} {marca} {desde} {hasta}. Solo hay teléfono en las compras de Tiendanube.</div></div>
+  </div><div class="pie"><button class="btn primary">Guardar parámetros</button></div></form>` : ''}`;
+
+  const guardar = (consulta, texto) => accion(async () => hacer(consulta), texto);
+  if (ver === 'zonas') $('#nueva').onsubmit = (e) => { e.preventDefault(); const extra = $('#zExtra').value.trim() ? parseMonto($('#zExtra').value) : 0; if (!(extra >= 0)) return avisar('El extra tiene que ser un número.', true);
+    guardar(sb.from('logistica_zonas').insert({ nombre: $('#zNombre').value.trim(), extra }), 'Zona creada.'); };
+  $$('[data-z]').forEach((tr) => {
+    const id = Number(tr.dataset.z), z = Z.find((x) => x.id === id);
+    $('[data-extra]', tr).onchange = (e) => { const extra = e.target.value.trim() ? parseMonto(e.target.value) : 0; if (!(extra >= 0)) return avisar('El extra tiene que ser un número.', true); guardar(sb.from('logistica_zonas').update({ extra }).eq('id', id), 'Extra guardado.'); };
+    $('[data-agregar]', tr).onsubmit = (e) => { e.preventDefault(); const t = e.target.querySelector('input').value.trim(); if (t) guardar(sb.from('logistica_localidades').insert(comoLocalidad(id, t)), 'Agregado.'); };
+    $('[data-borrar]', tr).onclick = () => { if (confirm(`¿Borrar la zona ${z.nombre}?`)) guardar(sb.from('logistica_zonas').delete().eq('id', id), 'Zona borrada.'); };
+  });
+  $$('[data-sacar]').forEach((b) => (b.onclick = () => guardar(sb.from('logistica_localidades').delete().eq('id', Number(b.dataset.sacar)), 'Quitado.')));
+  $$('[data-s]').forEach((tr) => {
+    const s = sueltos[Number(tr.dataset.s)], texto = s.nombre || s.cp;
+    $('[data-a]', tr)?.addEventListener('change', (e) => e.target.value && guardar(sb.from('logistica_localidades').insert(comoLocalidad(Number(e.target.value), texto)), 'Sumado a la zona.'));
+    $('[data-propia]', tr).onclick = () => accion(async () => {
+      const nombre = s.nombre || `CP ${s.cp}`;
+      const z = await hacer(sb.from('logistica_zonas').upsert({ nombre }, { onConflict: 'nombre' }).select('id').single());
+      await hacer(sb.from('logistica_localidades').insert(comoLocalidad(z.id, texto)));
+    }, 'Zona creada.');
+  });
+  $$('[data-t]').forEach((b) => (b.onclick = () => guardar(sb.from('logistica_tipos_envio').update({ incluir: b.dataset.v === '1', revisado: true }).eq('id', Number(b.dataset.t)), 'Guardado.')));
+  if (ver === 'pagos') $('#reglas').onsubmit = (e) => {
+    e.preventDefault();
+    const opcional = (id) => ($('#' + id).value.trim() ? parseMonto($('#' + id).value) : null);
+    const n = (id) => Number($('#' + id).value);
+    const valores = { tarifa_base: opcional('tarifa'), extra_multizona: $('#multi').value, reintento_pct: n('pct'), reintentos_max: n('max'), meta_diaria: opcional('metaDia'), meta_mensual: opcional('metaMes'),
+      logros: { racha: n('racha'), mes_a: n('mesA'), mes_b: n('mesB') }, salida_hora: $('#hora').value, ventana_horaria: { desde: $('#desde').value, hasta: $('#hasta').value }, retencion_dias: n('dias'), mensaje_whatsapp: $('#msg').value.trim() };
+    for (const k of ['tarifa_base', 'meta_diaria', 'meta_mensual']) if (valores[k] != null && !(valores[k] > 0)) return avisar('Los montos tienen que ser números mayores que cero.', true);
+    if ($('#pct').value === '' || !(valores.reintento_pct >= 0 && valores.reintento_pct <= 100)) return avisar('El pago del reintento va de 0 a 100.', true);
+    if (!(valores.retencion_dias >= 7)) return avisar('Los datos se guardan como mínimo 7 días.', true);
+    accion(async () => { for (const [clave, valor] of Object.entries(valores)) await hacer(sb.from('logistica_config').update({ valor }).eq('clave', clave)); }, 'Parámetros guardados.');
+  };
+}
+
+async function accion(fn, texto) {
+  try { await fn(); avisar(texto); } catch (e) { fallo(/duplicate key/.test(e.message) ? new Error('Ya está cargado (en esta zona o en otra).') : e); }
+  await recargar();
+}
+async function recargar() { try { await cargar(); pintar(); } catch (e) { fallo(e); } }
+await recargar();
+</script>
+</body>
+</html>

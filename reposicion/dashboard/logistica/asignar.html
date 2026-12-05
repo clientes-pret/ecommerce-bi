@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Asignar · Logística</title>
+  <link rel="icon" href="../proveedores/icon-192.png">
+  <meta name="theme-color" content="#F5F4F0">
+  <link rel="stylesheet" href="../proveedores/estilo.css?v=12">
+  <link rel="stylesheet" href="logistica.css?v=2">
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<script type="module">
+// Repartir los paquetes del día: por zona o barrio entero, o partiendo un grupo entre varios choferes.
+import { sb, $, $$, esc, peso0, hoy } from '../proveedores/app.js';
+import { entrar, paquetesPendientes, zonas, choferes, ultimaSync, rpc, hacer, avisar, fallo,
+  MARCA, datosDe, visitaAbierta, agrupar, repartible, dejoDeFigurar, cuantos } from './comun.js';
+await entrar('lg-asignar');
+
+let paquetes = [], Z = [], C = [], sync = null, salidas = [], salidaHora = '12:00', dia = hoy(), abierto = null;
+const elegidos = new Set(), elegido = {}; // chofer elegido en cada grupo
+
+async function cargar() {
+  const [p, z, c, s, sal, cfg] = await Promise.all([paquetesPendientes(), zonas(), choferes(), ultimaSync(),
+    rpc('logistica_salidas_del_dia', { p_fecha: dia }), hacer(sb.from('logistica_config').select('valor').eq('clave', 'salida_hora').maybeSingle())]);
+  [paquetes, Z, C, sync, salidas] = [p.filter(repartible), z, c.filter((x) => x.activo), s, sal];
+  salidaHora = cfg?.valor || salidaHora;
+}
+
+const asignadoA = (p) => visitaAbierta(p)?.logistica_salidas || null;
+const opciones = (sel) => `<option value="">Elegir chofer…</option>${C.map((c) => `<option value="${c.id}" ${String(sel) === String(c.id) ? 'selected' : ''}>${esc(c.nombre)}</option>`).join('')}`;
+const ordenar = (ps) => [...ps].sort((a, b) => (a.cp || '').localeCompare(b.cp || '') || (datosDe(a)?.direccion || '').localeCompare(datosDe(b)?.direccion || '', 'es') || a.id - b.id);
+
+function grupo(g) {
+  const libres = g.paquetes.filter((p) => !asignadoA(p));
+  const porChofer = {};
+  for (const p of g.paquetes) { const s = asignadoA(p); if (s) { const k = `${s.logistica_choferes?.nombre}${s.fecha === dia ? '' : ` (${s.fecha.slice(8)}/${s.fecha.slice(5, 7)})`}`; porChofer[k] = (porChofer[k] || 0) + 1; } }
+  const ab = abierto === g.clave, marcados = g.paquetes.filter((p) => elegidos.has(p.id)).length;
+  return `<section class="card lg-grupo" data-g="${esc(g.clave)}">
+    <div class="lg-cab">
+      <div class="grow"><h2>${esc(g.nombre)} ${g.zona ? (Number(g.zona.extra) > 0 ? `<span class="chip warn">Extra ${peso0(g.zona.extra)}</span>` : '<span class="chip">Sin extra</span>') : '<span class="chip">Sin zona</span>'}</h2>
+        <div class="lg-sub">${cuantos(g.paquetes.length)} · ${libres.length} sin asignar${Object.entries(porChofer).map(([k, n]) => ` · ${esc(k)}: ${n}`).join('')}</div></div>
+      <select data-chofer aria-label="Chofer para ${esc(g.nombre)}">${opciones(elegido[g.clave])}</select>
+      <button class="btn sm primary" data-todos ${libres.length ? '' : 'disabled'}>${libres.length === 1 ? 'Asignar el que falta' : `Asignar los ${libres.length} sin asignar`}</button>
+      <button class="btn sm" data-abrir aria-expanded="${ab}">${ab ? 'Cerrar' : 'Partir / elegir'}</button>
+    </div>
+    ${ab ? `<div class="lg-cab" style="border-top:1px solid var(--line-soft)">
+        <span class="lg-sub">Marcar los primeros</span><input type="number" data-n min="1" max="${libres.length}" value="${Math.ceil(libres.length / 2) || ''}" aria-label="Cantidad a marcar">
+        <button class="btn sm" data-primeros>Marcar</button><span class="grow lg-sub">${marcados} marcados</span>
+        <button class="btn sm primary" data-asignar ${marcados ? '' : 'disabled'}>Asignar marcados</button>
+        <button class="btn sm danger" data-quitar ${marcados ? '' : 'disabled'}>Quitar asignación</button></div>
+      <div class="lg-lista">${ordenar(g.paquetes).map((p) => { const d = datosDe(p), s = asignadoA(p); return `<label>
+        <input type="checkbox" data-p="${p.id}" ${elegidos.has(p.id) ? 'checked' : ''}>
+        <span class="grow"><b>${esc(d?.direccion || 'Sin dirección')}</b><div class="lg-sub">${esc(p.orden)} · ${MARCA[p.marca]} · ${esc(d?.comprador || '—')}${p.cp ? ` · CP ${esc(p.cp)}` : ''}${p.intentos ? ` · reintento ${p.intentos}` : ''}</div></span>
+        ${dejoDeFigurar(p, sync?.inicio) ? '<span class="chip bad">Ya no figura</span>' : ''}
+        ${s ? `<span class="chip info">${esc(s.logistica_choferes?.nombre || '')}</span>` : '<span class="chip warn">Libre</span>'}</label>`; }).join('')}</div>` : ''}
+  </section>`;
+}
+
+function pintar() {
+  const grupos = agrupar(paquetes, Z), libres = paquetes.filter((p) => !asignadoA(p)).length;
+  $('#app').innerHTML = `
+  <div class="cabecera"><div><h1>Asignar</h1><p>${cuantos(paquetes.length)} para repartir · ${libres} sin asignar · salida a las ${esc(salidaHora)}</p></div>
+    <div><label for="dia" style="margin-top:0">Día de la salida</label><input type="date" class="lg-fecha" id="dia" min="${hoy()}" value="${dia}"></div></div>
+  ${!C.length ? '<div class="card">Todavía no hay choferes activos. <a href="choferes.html">Dar de alta el primero</a></div>' : ''}
+  ${salidas.length ? `<div class="grid kpis">${salidas.map((s) => `<div class="cc-card"><div class="cc-label">${esc(s.chofer)}${s.estado === 'armando' ? '' : ` · ${s.estado === 'cerrada' ? 'cerrada' : 'en reparto'}`}</div>
+      <div class="cc-valor md">${cuantos(s.paquetes)}</div>
+      <div class="cc-sub">${esc((s.zonas || []).join(' · '))}</div>
+      <div class="cc-sub">Extra de zona: <b>${peso0(s.extra)}</b></div>
+      ${s.estado === 'armando' ? `<div style="margin-top:10px"><button class="btn sm danger" data-vaciar="${s.salida_id}">Quitar todo</button></div>` : ''}</div>`).join('')}</div>` : ''}
+  ${grupos.map(grupo).join('') || '<div class="card muted">No hay paquetes para repartir. Mirá <a href="paquetes.html">Paquetes</a> y actualizá.</div>'}`;
+
+  $('#dia').onchange = (e) => { dia = e.target.value || hoy(); recargar(); };
+  $$('[data-vaciar]').forEach((b) => (b.onclick = () => {
+    const ids = paquetes.filter((p) => visitaAbierta(p)?.salida_id === Number(b.dataset.vaciar)).map((p) => p.id);
+    if (confirm(`¿Quitar la asignación de ${cuantos(ids.length)} de este chofer?`)) mover(ids, null);
+  }));
+  $$('.lg-grupo').forEach((el) => {
+    const g = grupos.find((x) => x.clave === el.dataset.g), libresG = ordenar(g.paquetes.filter((p) => !asignadoA(p)));
+    const marcados = () => g.paquetes.filter((p) => elegidos.has(p.id)).map((p) => p.id);
+    const chofer = () => { const v = Number($('[data-chofer]', el).value); if (!v) avisar('Primero elegí el chofer.', true); return v; };
+    $('[data-chofer]', el).onchange = (e) => (elegido[g.clave] = e.target.value);
+    $('[data-todos]', el).onclick = () => { const c = chofer(); if (c) mover(libresG.map((p) => p.id), c); };
+    $('[data-abrir]', el).onclick = () => { abierto = abierto === g.clave ? null : g.clave; elegidos.clear(); pintar(); };
+    $('[data-primeros]', el)?.addEventListener('click', () => { elegidos.clear(); libresG.slice(0, Math.max(0, Number($('[data-n]', el).value) || 0)).forEach((p) => elegidos.add(p.id)); pintar(); });
+    $$('[data-p]', el).forEach((c) => (c.onchange = () => { c.checked ? elegidos.add(Number(c.dataset.p)) : elegidos.delete(Number(c.dataset.p)); pintar(); }));
+    $('[data-asignar]', el)?.addEventListener('click', () => { const c = chofer(); if (c) mover(marcados(), c); });
+    $('[data-quitar]', el)?.addEventListener('click', () => mover(marcados(), null));
+  });
+}
+
+let ocupado = false;
+async function mover(ids, chofer) {
+  if (ocupado || !ids.length) return;
+  ocupado = true;
+  try {
+    const n = chofer ? await rpc('logistica_asignar', { p_paquetes: ids, p_chofer: chofer, p_fecha: dia }) : await rpc('logistica_quitar', { p_paquetes: ids });
+    elegidos.clear();
+    avisar(chofer ? cuantos(n, 'paquete asignado', 'paquetes asignados') + '.' : cuantos(n, 'paquete liberado', 'paquetes liberados') + '.');
+  } catch (e) { fallo(e); }
+  ocupado = false;
+  await recargar();
+}
+async function recargar() { try { await cargar(); pintar(); } catch (e) { fallo(e); } }
+await recargar();
+</script>
+</body>
+</html>
