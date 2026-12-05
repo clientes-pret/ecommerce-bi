@@ -7,7 +7,7 @@
   <link rel="icon" href="../proveedores/icon-192.png">
   <meta name="theme-color" content="#F5F4F0">
   <link rel="stylesheet" href="../proveedores/estilo.css?v=12">
-  <link rel="stylesheet" href="logistica.css?v=2">
+  <link rel="stylesheet" href="logistica.css?v=4">
 </head>
 <body>
 <div class="wrap" id="app"></div>
@@ -18,13 +18,17 @@ import { entrar, paquetesPendientes, zonas, choferes, ultimaSync, rpc, hacer, av
   MARCA, datosDe, visitaAbierta, agrupar, repartible, dejoDeFigurar, cuantos } from './comun.js';
 await entrar('lg-asignar');
 
-let paquetes = [], Z = [], C = [], sync = null, salidas = [], salidaHora = '12:00', dia = hoy(), abierto = null;
+let paquetes = [], Z = [], C = [], sync = null, salidas = [], detalle = [], salidaHora = '12:00', dia = hoy(), abierto = null;
 const elegidos = new Set(), elegido = {}; // chofer elegido en cada grupo
 
 async function cargar() {
-  const [p, z, c, s, sal, cfg] = await Promise.all([paquetesPendientes(), zonas(), choferes(), ultimaSync(),
-    rpc('logistica_salidas_del_dia', { p_fecha: dia }), hacer(sb.from('logistica_config').select('valor').eq('clave', 'salida_hora').maybeSingle())]);
+  const cols = 'id,fecha,estado,faltantes,logistica_choferes(nombre),logistica_visitas(resultado),logistica_escaneos_ajenos(codigo)';
+  const [p, z, c, s, sal, cfg, delDia, abiertas] = await Promise.all([paquetesPendientes(), zonas(), choferes(), ultimaSync(),
+    rpc('logistica_salidas_del_dia', { p_fecha: dia }), hacer(sb.from('logistica_config').select('valor').eq('clave', 'salida_hora').maybeSingle()),
+    hacer(sb.from('logistica_salidas').select(cols).eq('fecha', dia).order('id')), hacer(sb.from('logistica_salidas').select(cols).eq('estado', 'en_reparto').order('id'))]);
   [paquetes, Z, C, sync, salidas] = [p.filter(repartible), z, c.filter((x) => x.activo), s, sal];
+  // Los recorridos de otros días que siguen en la calle también se muestran: hay que cerrarlos.
+  detalle = [...delDia, ...abiertas.filter((a) => a.fecha !== dia)];
   salidaHora = cfg?.valor || salidaHora;
 }
 
@@ -58,23 +62,39 @@ function grupo(g) {
   </section>`;
 }
 
+function tarjeta(d) {
+  const s = salidas.find((x) => x.salida_id === d.id), v = d.logistica_visitas || [];
+  const ok = v.filter((x) => x.resultado === 'entregado').length, mal = v.filter((x) => x.resultado === 'fallido').length;
+  const ajenos = (d.logistica_escaneos_ajenos || []).map((x) => x.codigo), faltan = d.faltantes || [];
+  const estado = { armando: '', en_reparto: ' · en reparto', cerrada: ' · cerrado' }[d.estado];
+  return `<div class="cc-card"><div class="cc-label">${esc(d.logistica_choferes?.nombre || '')}${estado}${d.fecha === dia ? '' : ` · del ${d.fecha.slice(8)}/${d.fecha.slice(5, 7)}`}</div>
+    <div class="cc-valor md">${d.estado === 'armando' ? cuantos(v.length) : `${ok} de ${v.length} entregados`}</div>
+    ${s ? `<div class="cc-sub">${esc((s.zonas || []).join(' · '))}</div><div class="cc-sub">Extra de zona: <b>${peso0(s.extra)}</b></div>` : ''}
+    ${mal ? `<div class="cc-sub">${mal} sin entregar (a reintentar)</div>` : ''}
+    ${faltan.length ? `<div class="cc-sub lg-mal">Faltaron al retirar: ${esc(faltan.join(', '))}</div>` : ''}
+    ${ajenos.length ? `<div class="cc-sub lg-mal">Escaneó que no eran suyos: ${esc(ajenos.join(', '))}</div>` : ''}
+    ${d.estado === 'armando' ? `<div style="margin-top:10px"><button class="btn sm danger" data-vaciar="${d.id}">Quitar todo</button></div>` : ''}
+    ${d.estado === 'en_reparto' ? `<div style="margin-top:10px"><button class="btn sm" data-cerrar="${d.id}" data-quedan="${v.length - ok - mal}">Cerrar recorrido</button></div>` : ''}</div>`;
+}
+
 function pintar() {
   const grupos = agrupar(paquetes, Z), libres = paquetes.filter((p) => !asignadoA(p)).length;
   $('#app').innerHTML = `
   <div class="cabecera"><div><h1>Asignar</h1><p>${cuantos(paquetes.length)} para repartir · ${libres} sin asignar · salida a las ${esc(salidaHora)}</p></div>
     <div><label for="dia" style="margin-top:0">Día de la salida</label><input type="date" class="lg-fecha" id="dia" min="${hoy()}" value="${dia}"></div></div>
   ${!C.length ? '<div class="card">Todavía no hay choferes activos. <a href="choferes.html">Dar de alta el primero</a></div>' : ''}
-  ${salidas.length ? `<div class="grid kpis">${salidas.map((s) => `<div class="cc-card"><div class="cc-label">${esc(s.chofer)}${s.estado === 'armando' ? '' : ` · ${s.estado === 'cerrada' ? 'cerrada' : 'en reparto'}`}</div>
-      <div class="cc-valor md">${cuantos(s.paquetes)}</div>
-      <div class="cc-sub">${esc((s.zonas || []).join(' · '))}</div>
-      <div class="cc-sub">Extra de zona: <b>${peso0(s.extra)}</b></div>
-      ${s.estado === 'armando' ? `<div style="margin-top:10px"><button class="btn sm danger" data-vaciar="${s.salida_id}">Quitar todo</button></div>` : ''}</div>`).join('')}</div>` : ''}
+  ${detalle.length ? `<div class="grid kpis">${detalle.map(tarjeta).join('')}</div>` : ''}
   ${grupos.map(grupo).join('') || '<div class="card muted">No hay paquetes para repartir. Mirá <a href="paquetes.html">Paquetes</a> y actualizá.</div>'}`;
 
   $('#dia').onchange = (e) => { dia = e.target.value || hoy(); recargar(); };
   $$('[data-vaciar]').forEach((b) => (b.onclick = () => {
     const ids = paquetes.filter((p) => visitaAbierta(p)?.salida_id === Number(b.dataset.vaciar)).map((p) => p.id);
     if (confirm(`¿Quitar la asignación de ${cuantos(ids.length)} de este chofer?`)) mover(ids, null);
+  }));
+  $$('[data-cerrar]').forEach((b) => (b.onclick = async () => {
+    if (!confirm(`¿Cerrar este recorrido? ${cuantos(Number(b.dataset.quedan), 'paquete sin cargar vuelve', 'paquetes sin cargar vuelven')} a estar para asignar.`)) return;
+    try { await rpc('logistica_cerrar_salida', { p_salida: Number(b.dataset.cerrar) }); avisar('Recorrido cerrado.'); } catch (e) { fallo(e); }
+    await recargar();
   }));
   $$('.lg-grupo').forEach((el) => {
     const g = grupos.find((x) => x.clave === el.dataset.g), libresG = ordenar(g.paquetes.filter((p) => !asignadoA(p)));

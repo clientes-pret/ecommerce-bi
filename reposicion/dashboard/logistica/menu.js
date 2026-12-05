@@ -2,7 +2,7 @@
 const GRUPOS = [
   ['reparto', 'Reparto', [['paquetes.html', 'Paquetes', 'lg-paquetes'], ['asignar.html', 'Asignar', 'lg-asignar'], ['etiquetas.html', 'Etiquetas Tiendanube', 'lg-etiquetas']]],
   ['equipo', 'Equipo', [['choferes.html', 'Choferes', 'lg-choferes']]],
-  ['config', 'Configuración', [['zonas.html', 'Zonas', 'lg-zonas'], ['zonas.html?ver=tipos', 'Envíos que entran', 'lg-tipos'], ['zonas.html?ver=pagos', 'Pagos y operación', 'lg-pagos']]],
+  ['config', 'Configuración', [['zonas.html', 'Zonas', 'lg-zonas'], ['zonas.html?ver=cp', 'Códigos postales', 'lg-cp'], ['zonas.html?ver=tipos', 'Envíos que entran', 'lg-tipos'], ['zonas.html?ver=pagos', 'Pagos y operación', 'lg-pagos']]],
 ];
 // Lo que la persona dejó cerrado se recuerda en este navegador.
 const PLEGADOS = 'logistica_menu_plegado', CERRADO = 'logistica_menu_cerrado';

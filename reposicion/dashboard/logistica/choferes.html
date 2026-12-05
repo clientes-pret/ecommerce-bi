@@ -7,7 +7,7 @@
   <link rel="icon" href="../proveedores/icon-192.png">
   <meta name="theme-color" content="#F5F4F0">
   <link rel="stylesheet" href="../proveedores/estilo.css?v=12">
-  <link rel="stylesheet" href="logistica.css?v=2">
+  <link rel="stylesheet" href="logistica.css?v=4">
 </head>
 <body>
 <div class="wrap" id="app"></div>
@@ -23,7 +23,7 @@ const monto = (s) => (String(s).trim() ? parseMonto(s) : null);
 
 function pintar() {
   $('#app').innerHTML = `
-  <div class="cabecera"><div><h1>Choferes</h1><p>Entran a la app de choferes con el usuario y la clave que les des. La app llega en la etapa siguiente.</p></div></div>
+  <div class="cabecera"><div><h1>Choferes</h1><p>Entran a la app de choferes con el usuario y la clave que les des. Dirección de la app: <a href="../chofer/" target="_blank" rel="noopener">${esc(new URL('../chofer/', location.href).href)}</a></p></div></div>
   <form class="card" id="alta"><h2 style="margin-top:0">Agregar chofer</h2>
     <div class="campos">
       <div><label for="nombre">Nombre</label><input id="nombre" required autocomplete="off" placeholder="Mauro"></div>

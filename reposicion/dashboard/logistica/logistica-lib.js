@@ -8,6 +8,11 @@ export const ESTADO_PAQ = {
   entregado: ['Entregado', 'ok'], fallido: ['A reintentar', 'warn'], devuelto: ['Devuelto', 'bad'], fuera: ['Ya no está pendiente', ''],
 };
 
+// Los 48 barrios oficiales (los mismos de supabase/functions/logistica-sync/barrios_caba.json).
+export const BARRIOS_CABA = ['Agronomía', 'Almagro', 'Balvanera', 'Barracas', 'Belgrano', 'Boedo', 'Caballito', 'Chacarita', 'Coghlan', 'Colegiales', 'Constitución', 'Flores', 'Floresta', 'La Boca', 'La Paternal', 'Liniers', 'Mataderos', 'Monserrat', 'Monte Castro', 'Nueva Pompeya', 'Núñez', 'Palermo', 'Parque Avellaneda', 'Parque Chacabuco', 'Parque Chas', 'Parque Patricios', 'Puerto Madero', 'Recoleta', 'Retiro', 'Saavedra', 'San Cristóbal', 'San Nicolás', 'San Telmo', 'Versalles', 'Villa Crespo', 'Villa Devoto', 'Villa General Mitre', 'Villa Lugano', 'Villa Luro', 'Villa Ortúzar', 'Villa Pueyrredón', 'Villa Real', 'Villa Riachuelo', 'Villa Santa Rita', 'Villa Soldati', 'Villa Urquiza', 'Villa del Parque', 'Vélez Sarsfield'];
+/** Por debajo de esto un código postal está repartido entre barrios y no se usa solo (ver barrios.ts). */
+export const SEGURIDAD_MINIMA = 60;
+
 /** "1 paquete", "3 paquetes". */
 export const cuantos = (n, uno = 'paquete', varios = `${uno}s`) => `${n} ${n === 1 ? uno : varios}`;
 
@@ -34,8 +39,15 @@ export function agrupar(paquetes, zonas) {
   return [...g.values()].sort((a, b) => b.paquetes.length - a.paquetes.length || a.nombre.localeCompare(b.nombre, 'es'));
 }
 
-/** Lo que entra en el reparto: dentro de CABA/GBA (o sin identificar) y todavía en el depósito. */
-export const repartible = (p) => p.ambito !== 'fuera' && ['listo', 'asignado', 'fallido'].includes(p.estado);
+// Dónde repartimos (config ambitos_reparto). Se carga al entrar a cada pantalla.
+let ambitos = ['caba'];
+export const setAmbitos = (a) => { ambitos = Array.isArray(a) && a.length ? a : ['caba']; };
+export const dondeRepartimos = () => ambitos.map((a) => AMBITO[a]).join(' y ');
+
+/** Lo que entra en el reparto: donde repartimos (o sin identificar) y todavía en el depósito. */
+export const repartible = (p) => (p.ambito === 'desconocido' || (p.ambito !== 'fuera' && ambitos.includes(p.ambito))) && ['listo', 'asignado', 'fallido'].includes(p.estado);
+/** Gran Buenos Aires mientras no repartimos ahí: se ve aparte, sin datos del comprador. */
+export const gbaEnEspera = (p) => p.ambito === 'gba' && !ambitos.includes('gba') && ['listo', 'fallido'].includes(p.estado);
 
 /** true si el paquete no apareció en la última sincronización (cancelado o despachado por otro). */
 export const dejoDeFigurar = (p, ultimaSync) => !!ultimaSync && ['listo', 'asignado'].includes(p.estado) && Date.parse(p.visto_at) < Date.parse(ultimaSync);

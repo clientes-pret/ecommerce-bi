@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Reparto · Pret a Home</title>
+  <meta name="theme-color" content="#1B1D21">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Reparto">
+  <meta name="referrer" content="no-referrer">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="chofer.css?v=1">
+</head>
+<body>
+<header class="barra"><img src="../assets/logo-white.png" alt="Pret a Home"><div><span id="quien"></span><button id="salir" class="plano" hidden>Salir</button></div></header>
+<main id="app"><p class="gris">Cargando…</p></main>
+<div id="aviso" role="status" hidden></div>
+<div id="camara" hidden>
+  <div class="cam-cab"><b id="camTitulo"></b><button id="camCerrar" class="btn">Cerrar</button></div>
+  <div class="cam-visor"><video id="video" playsinline muted></video><div class="mira"></div></div>
+  <p id="camMsg" class="cam-msg" role="status"></p>
+  <form id="camManual" class="cam-manual"><input id="camNumero" placeholder="O escribí el número de venta" inputmode="numeric" autocomplete="off" aria-label="Número de venta"><button class="btn primario">OK</button></form>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+<script type="module" src="chofer.js?v=1"></script>
+</body>
+</html>

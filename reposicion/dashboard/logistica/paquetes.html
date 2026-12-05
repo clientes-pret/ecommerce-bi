@@ -7,7 +7,7 @@
   <link rel="icon" href="../proveedores/icon-192.png">
   <meta name="theme-color" content="#F5F4F0">
   <link rel="stylesheet" href="../proveedores/estilo.css?v=12">
-  <link rel="stylesheet" href="logistica.css?v=2">
+  <link rel="stylesheet" href="logistica.css?v=4">
 </head>
 <body>
 <div class="wrap" id="app"></div>
@@ -15,7 +15,7 @@
 // Paquetes armados del reparto propio: lo que trae la sincronización de Mercado Libre y Tiendanube.
 import { sb, $, $$, esc, fechaHora } from '../proveedores/app.js';
 import { entrar, paquetesPendientes, zonas, ultimaSync, rpc, hacer, funcion, avisar, fallo,
-  MARCA, CANAL, ESTADO_PAQ, datosDe, visitaAbierta, grupoDe, repartible, sinUbicar, dejoDeFigurar, leerPunto, mapaDe, cuantos } from './comun.js';
+  MARCA, CANAL, ESTADO_PAQ, datosDe, visitaAbierta, grupoDe, repartible, gbaEnEspera, dondeRepartimos, sinUbicar, dejoDeFigurar, leerPunto, mapaDe, cuantos } from './comun.js';
 await entrar('lg-paquetes');
 
 let paquetes = [], Z = [], tipos = [], sync = null, ver = 'reparto', canal = '', marca = '', busca = '', tope = 100, cargando = false;
@@ -30,6 +30,7 @@ const VISTAS = {
   libres: ['Sin asignar', (p) => repartible(p) && p.estado !== 'asignado'],
   sinubicar: ['Sin ubicar', sinUbicar],
   nofigura: ['Ya no figuran', (p) => dejoDeFigurar(p, sync?.inicio)],
+  gba: ['Gran Buenos Aires', gbaEnEspera],
   fuera: ['Fuera de CABA/GBA', (p) => p.ambito === 'fuera'],
 };
 
@@ -47,7 +48,7 @@ function fila(p) {
   return `<tr>
     <td data-label="Venta"><b class="num">${esc(p.orden)}</b><div class="lg-sub"><span class="dot" style="background:var(--${p.marca})"></span> ${MARCA[p.marca]} · ${CANAL[p.canal]}</div></td>
     <td data-label="Comprador">${esc(d?.comprador || '—')}<div class="lg-sub">${d?.telefono ? esc(d.telefono) : 'Sin teléfono'}</div></td>
-    <td data-label="Dirección">${esc(d?.direccion || '—')}${d?.indicaciones ? `<div class="lg-sub">${esc(d.indicaciones)}</div>` : ''}<div class="lg-sub">${esc([grupoDe(p, Z).nombre, p.cp && `CP ${p.cp}`].filter(Boolean).join(' · '))}</div></td>
+    <td data-label="Dirección">${esc(d?.direccion || '—')}${d?.indicaciones ? `<div class="lg-sub">${esc(d.indicaciones)}</div>` : ''}<div class="lg-sub">${esc([...new Set([grupoDe(p, Z).nombre, p.cp && `CP ${p.cp}`].filter(Boolean))].join(' · '))}</div></td>
     <td data-label="Envío">${esc(p.logistica_tipos_envio?.nombre || '')}</td>
     <td data-label="Estado"><span class="chip ${cl}">${et}</span>
       ${s ? `<div class="lg-sub">${esc(s.logistica_choferes?.nombre || '')} · ${s.fecha.slice(8)}/${s.fecha.slice(5, 7)}</div>` : ''}
@@ -64,7 +65,7 @@ function pintar() {
   const afuera = tipos.filter((t) => !t.incluir && t.pendientes > 0), sinRevisar = tipos.filter((t) => !t.revisado);
   const errores = Object.entries(sync?.resumen?.errores || {});
   $('#app').innerHTML = `
-  <div class="cabecera"><div><h1>Paquetes</h1><p>Armados y listos: Mercado Libre con etiqueta impresa y Tiendanube empaquetados.</p></div>
+  <div class="cabecera"><div><h1>Paquetes</h1><p>Armados y listos: Mercado Libre con etiqueta impresa y Tiendanube empaquetados. Repartimos en ${dondeRepartimos()}.</p></div>
     <div class="row wrapRow"><span class="muted small">${sync ? `Actualizado ${fechaHora(sync.inicio)}` : 'Todavía no se actualizó'}</span>
       <a class="btn" href="etiquetas.html">Imprimir etiquetas Tiendanube</a>
       <button class="btn primary" id="act" ${cargando ? 'disabled' : ''}>${cargando ? '<span class="spin"></span> Actualizando…' : 'Actualizar ahora'}</button></div></div>
@@ -75,12 +76,12 @@ function pintar() {
   ${afuera.length || sinRevisar.length ? `<p class="small muted">${afuera.length ? `Armados que no entran al reparto: ${afuera.map((t) => `${esc(t.nombre)} (${t.pendientes})`).join(' · ')}. ` : ''}
     <a href="zonas.html?ver=tipos">${sinRevisar.length ? `Revisar ${cuantos(sinRevisar.length, 'tipo de envío nuevo', 'tipos de envío nuevos')}` : 'Cambiar qué envíos entran'}</a></p>` : ''}
   <div class="row wrapRow filtros" style="margin:12px 0">
-    <div class="seg" role="group" aria-label="Vista">${Object.entries(VISTAS).map(([k, [t]]) => `<button data-ver="${k}" aria-pressed="${ver === k}">${t}</button>`).join('')}</div>
+    <div class="seg" role="group" aria-label="Vista">${Object.entries(VISTAS).filter(([k]) => k !== 'gba' || n('gba') || ver === 'gba').map(([k, [t]]) => `<button data-ver="${k}" aria-pressed="${ver === k}">${t}</button>`).join('')}</div>
     <select id="canal" aria-label="Canal"><option value="">Todos los canales</option>${Object.entries(CANAL).map(([k, t]) => `<option value="${k}" ${canal === k ? 'selected' : ''}>${t}</option>`).join('')}</select>
     <select id="marca" aria-label="Marca"><option value="">Las dos marcas</option>${Object.entries(MARCA).map(([k, t]) => `<option value="${k}" ${marca === k ? 'selected' : ''}>${t}</option>`).join('')}</select>
     <input class="busca" id="busca" type="search" placeholder="Buscar venta, comprador o calle" value="${esc(busca)}">
   </div>
-  <section class="card tabla"><div class="cab"><div><h2>${VISTAS[ver][0]}</h2><span class="muted">${cuantos(lista.length)}</span></div></div>
+  <section class="card tabla"><div class="cab"><div><h2>${VISTAS[ver][0]}</h2><span class="muted">${cuantos(lista.length)}${ver === 'gba' ? ' · todavía no repartimos acá: no se asignan ni se guardan datos del comprador' : ''}</span></div></div>
     ${lista.length ? `<div class="scroll"><table class="apilar"><thead><tr><th scope="col">Venta</th><th scope="col">Comprador</th><th scope="col">Dirección</th><th scope="col">Envío</th><th scope="col">Estado</th><th scope="col"></th></tr></thead>
       <tbody>${lista.slice(0, tope).map(fila).join('')}</tbody></table></div>` : '<p class="muted" style="padding:0 24px 12px">No hay paquetes en esta vista.</p>'}
     ${lista.length > tope ? `<div style="padding:12px 24px"><button class="btn" id="mas">Ver más (${lista.length - tope})</button></div>` : ''}

@@ -1,7 +1,7 @@
 // deno test supabase/functions/logistica-sync/logic_test.ts   (datos inventados)
 import {
-  ambitoDe, candidatoML, candidatoTN, coordsDeGeoref, cp4, dniDeFacturacion, incluirTNPorDefecto, presencia, reconciliar,
-  telefonoUtil, urlGeoref, zonaDe,
+  type Ambito, ambitoDe, candidatoML, candidatoTN, coordsDeGeoref, cp4, dniDeFacturacion, incluirTNPorDefecto, presencia, reconciliar,
+  seReparte, telefonoUtil, urlGeoref, zonaDe,
 } from "./logic.ts";
 
 function igual(a: unknown, b: unknown) {
@@ -100,4 +100,10 @@ Deno.test("diagnóstico: solo cantidades", () => {
   const r = presencia([candidatoTN("pret", ordenTN(), GBA)!]);
   igual([r.total, r.dni, r.coordenadas, r.ambito], [1, 1, 0, { caba: 1 }]);
   igual(JSON.stringify(r).includes("Ana"), false);
+});
+
+Deno.test("dónde repartimos: arrancando por CABA, GBA queda afuera y lo no identificado se revisa", () => {
+  const soloCaba = ["caba"];
+  igual(["caba", "gba", "fuera", "desconocido"].map((a) => seReparte(a as Ambito, soloCaba)), [true, false, false, true]);
+  igual(["gba", "fuera"].map((a) => seReparte(a as Ambito, ["caba", "gba"])), [true, false]);
 });

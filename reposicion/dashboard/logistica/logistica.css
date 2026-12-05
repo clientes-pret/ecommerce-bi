@@ -44,3 +44,5 @@
   .side.lg-menu .links a, .side.lg-menu .links a.sub { display: flex; border-radius: 8px; }
   .side.lg-menu .links a.sub { margin-left: 14px; }
 }
+.lg-mal { color: var(--bad); }
+[data-cp] select { width: 100%; min-width: 130px; max-width: 220px; } [data-cp] .btn { white-space: nowrap; }

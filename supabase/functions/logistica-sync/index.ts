@@ -4,7 +4,7 @@
 //   Tiendanube: pedidos empaquetados de las dos tiendas, sin "retira en el local".
 //
 // Solo LEE en Mercado Libre y Tiendanube. Guarda datos personales únicamente de los paquetes de un tipo de envío
-// incluido y dentro de CABA/GBA, en logistica_paquete_datos (se borran solos, ver logistica_limpiar()).
+// incluido y de una zona donde repartimos (config ambitos_reparto), en logistica_paquete_datos (se borran solos).
 //
 //   POST            → sincroniza
 //   POST ?diagnostico=1 → NO guarda nada: devuelve solo cantidades (qué datos trae cada fuente)
@@ -17,8 +17,9 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 import { leerPaginado } from "../_shared/paginar.ts";
 import {
   candidatoML, candidatoTN, type Candidato, coordsDeGeoref, dniDeFacturacion, envioArmado, type Existente, incluirTNPorDefecto,
-  type Localidad, type Marca, presencia, reconciliar, telefonoUtil, urlGeoref, zonaDe,
+  type Localidad, type Marca, presencia, reconciliar, seReparte, telefonoUtil, urlGeoref, zonaDe,
 } from "./logic.ts";
+import { barrioDe, barrioPorPunto, type CpBarrio } from "./barrios.ts";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 const CORS = {
@@ -226,6 +227,15 @@ async function diagnostico() {
 }
 
 // ── Sincronización ──────────────────────────────────────────────────────────
+/** Barrio de CABA apenas se conoce la ubicación; de paso completa la zona si todavía no tenía. */
+async function ponerBarrio(paquete: number, ambito: string, lat: number | null, lng: number | null, localidades: Localidad[]) {
+  const barrio = ambito === "caba" ? barrioPorPunto(lat, lng) : null;
+  if (!barrio) return;
+  const p = ok<{ cp: string | null; zona_id: number | null }>(await db.from("logistica_paquetes").update({ barrio }).eq("id", paquete).select("cp,zona_id").single());
+  const zona = p.zona_id ? null : zonaDe(barrio, p.cp, localidades);
+  if (zona) ok(await db.from("logistica_paquetes").update({ zona_id: zona }).eq("id", paquete));
+}
+
 async function sincronizar() {
   const t0 = Date.now();
   const config = Object.fromEntries(ok<any[]>(await db.from("logistica_config").select("clave,valor")).map((r) => [r.clave, r.valor]));
@@ -252,6 +262,12 @@ async function sincronizar() {
   // 2) Paquetes. Un tipo excluido no se guarda (ni sus datos).
   const incluidos = f.candidatos.filter((c) => tipoDe(c).incluir);
   const localidades = ok<Localidad[]>(await db.from("logistica_localidades").select("zona_id,cp,nombre").order("id"));
+  const tablaCp = new Map(ok<CpBarrio[]>(await db.from("logistica_cp_barrios").select("cp,barrio,seguridad,fuente").order("cp").limit(1000)).map((x) => [x.cp, x]));
+  // Ubicaciones ya conocidas (Georef o puestas a mano): con ellas se saca el barrio de CABA.
+  const ubicados = await leerPaginado<any>((a, b) =>
+    db.from("logistica_paquetes").select("id,codigo,logistica_paquete_datos(lat,lng)").in("estado", ["listo", "asignado", "en_reparto", "fallido"]).order("id").range(a, b));
+  const puntos = new Map(ubicados.map((p) => [p.codigo, Array.isArray(p.logistica_paquete_datos) ? p.logistica_paquete_datos[0] : p.logistica_paquete_datos]));
+  for (const c of incluidos) c.barrio = barrioDe(c, puntos.get(c.codigo) ?? undefined, tablaCp);
   // Los "fuera" viejos no vuelven: alcanza con mirar los cerrados en los últimos 45 días.
   const hace45 = new Date(Date.now() - 45 * 86400_000).toISOString();
   const existentes = await leerPaginado<Existente>((a, b) =>
@@ -287,10 +303,11 @@ async function sincronizar() {
     ok(await db.from("logistica_paquetes").update({ estado: "listo", cerrado_at: null }).in("id", reabrir.slice(i, i + 200)).eq("estado", "fuera"));
   }
 
-  // 4) Datos personales de los que están en CABA/GBA y todavía no los tienen completos.
+  // 4) Datos personales de los que están donde repartimos y todavía no los tienen completos.
   const abiertos = await leerPaginado<any>((a, b) =>
     db.from("logistica_paquetes").select("id,codigo,logistica_paquete_datos(paquete_id,dni,geo_fuente)").eq("estado", "listo").order("id").range(a, b));
-  const porCodigo = new Map(incluidos.filter((c) => c.ambito !== "fuera").map((c) => [c.codigo, c]));
+  const ambitos: string[] = config.ambitos_reparto ?? ["caba"];
+  const porCodigo = new Map(incluidos.filter((c) => seReparte(c.ambito, ambitos)).map((c) => [c.codigo, c]));
   const faltan = abiertos.filter((p) => porCodigo.has(p.codigo) && !p.logistica_paquete_datos);
   let datos = 0;
   await enParalelo(faltan, 6, async (p) => {
@@ -310,6 +327,7 @@ async function sincronizar() {
       }
     }
     ok(await db.from("logistica_paquete_datos").upsert({ paquete_id: p.id, ...d }, { onConflict: "paquete_id" }));
+    if (d.geo_fuente === "georef") await ponerBarrio(p.id, c.ambito, d.lat, d.lng, localidades);
     datos++;
   });
 
@@ -324,6 +342,7 @@ async function sincronizar() {
     if (!r?.body) return;
     const geo = coordsDeGeoref(r.body);
     ok(await db.from("logistica_paquete_datos").update(geo ? { ...geo, geo_fuente: "georef" } : { geo_fuente: "sin_ubicar" }).eq("paquete_id", s.paquete_id));
+    if (geo) await ponerBarrio(s.paquete_id, s.logistica_paquetes.ambito, geo.lat, geo.lng, localidades);
   });
 
   return {

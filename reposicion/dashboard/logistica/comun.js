@@ -1,13 +1,15 @@
 // comun.js — lo que comparten las pantallas de Logística. El ingreso y los roles son los mismos del resto del sistema; el menú es propio.
 import { sb, $, $$, esc, leerTodo, guard, salir } from '../proveedores/app.js';
 import { navLogistica } from './menu.js';
-import { datosDe } from './logistica-lib.js';
+import { datosDe, setAmbitos } from './logistica-lib.js';
 export * from './logistica-lib.js';
 export { datosDe };
 
 export async function entrar(pantalla) {
   const perfil = await guard(['admin', 'dueno']);
   navLogistica(perfil, pantalla, { $, $$, esc, salir });
+  const { data } = await sb.from('logistica_config').select('valor').eq('clave', 'ambitos_reparto').maybeSingle();
+  setAmbitos(data?.valor);
   return perfil;
 }
 

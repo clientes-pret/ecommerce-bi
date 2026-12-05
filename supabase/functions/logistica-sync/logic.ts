@@ -64,6 +64,9 @@ export function ambitoDe(provincia: unknown, cp: string | null, rangosGba: [numb
   return "fuera";
 }
 
+/** Si la zona está entre las que repartimos. Lo que no se pudo identificar se muestra igual, para revisarlo a mano. */
+export const seReparte = (ambito: Ambito, ambitos: string[]): boolean => ambito === "desconocido" || (ambito !== "fuera" && ambitos.includes(ambito));
+
 export type Localidad = { zona_id: number; cp: string | null; nombre: string | null };
 
 /** Zona configurada para un paquete: manda el barrio/localidad; si no está, el código postal. */
