@@ -12,7 +12,7 @@ export async function publicacionesDeOrden(supabase: any, revendedorId: number, 
   if (!items.length) return [];
   try {
     return await leerPaginado<PublicacionRev>((desde, hasta) =>
-      supabase.from("rev_publicaciones").select("ml_item_id,ml_variation_id,sku")
+      supabase.from("rev_publicaciones").select("ml_item_id,ml_variation_id,sku,vinculo")
         .eq("revendedor_id", revendedorId).in("ml_item_id", items).order("id").range(desde, hasta)
     );
   } catch (e) {

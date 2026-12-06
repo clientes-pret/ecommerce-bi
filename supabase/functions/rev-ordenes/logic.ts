@@ -150,7 +150,7 @@ export function reclamoCambio(c: ReclamoML, guardado: { reclamos?: ReclamoGuarda
 // ───────────────────────── Revendedores en «Sistema mixto» (3/12/2026) ─────────────────────────
 // Venden también productos propios: solo es venta del sistema la línea de una publicación suya vinculada a un SKU.
 
-export interface PublicacionRev { ml_item_id: string; ml_variation_id: number | null; sku: string | null }
+export interface PublicacionRev { ml_item_id: string; ml_variation_id: number | null; sku: string | null; vinculo?: string | null }
 
 /** SKU al que está vinculada la publicación (ítem + variación). Un vínculo cargado sin variación (a mano) vale para
  *  todas las variaciones que no tengan fila propia. null = sin vincular. */
@@ -192,4 +192,16 @@ export function clasificarCancelada(
 /** SKU de la publicación vinculada exactamente a ese ítem y variación (sin variación = 0). null = sin vincular. */
 export function skuExacto(pubs: PublicacionRev[], itemId: string, variationId: number | null): string | null {
   return pubs.find((p) => p.ml_item_id === itemId && (p.ml_variation_id ?? 0) === (variationId ?? 0))?.sku ?? null;
+}
+
+/** La orden sin las líneas de publicaciones desvinculadas a propósito (sin SKU y marcadas a mano): esas ventas no son del
+ *  sistema, aunque el SKU escrito en la publicación esté en el catálogo. Vale la fila de la variación o, si no tiene, la
+ *  de la publicación entera. */
+export function sinDesvinculadas(o: OrdenML, pubs: PublicacionRev[]): OrdenML {
+  const desvinculada = (itemId: string, variationId: number | null) => {
+    const delItem = pubs.filter((p) => p.ml_item_id === itemId);
+    const fila = delItem.find((p) => (p.ml_variation_id ?? 0) === (variationId ?? 0)) ?? delItem.find((p) => !p.ml_variation_id);
+    return !!fila && !fila.sku && fila.vinculo === "manual";
+  };
+  return { ...o, order_items: (o.order_items ?? []).filter((l) => !desvinculada(l.item.id, l.item.variation_id ?? null)) };
 }

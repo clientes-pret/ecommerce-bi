@@ -27,7 +27,7 @@ import { COLUMNAS_REVENDEDOR, mlGet, type Revendedor, tokenValido } from "../_sh
 import { procesarDescuentos } from "../_shared/descuento.ts";
 import {
   clasificarCancelada, type DevolucionML, type EnvioML, esAnteriorALaConexion, estadoDeOrden, fueDespachada, lineasDeOrden, lineasMixto,
-  MARCA_DEVOLUCION_AUTOMATICA, nuevoEstadoParaExistente, type OrdenML, type ReclamoML, resumenReclamo, skuExacto, skuVinculado,
+  MARCA_DEVOLUCION_AUTOMATICA, nuevoEstadoParaExistente, type OrdenML, type ReclamoML, resumenReclamo, sinDesvinculadas, skuExacto, skuVinculado,
 } from "./logic.ts";
 import { publicacionesDeOrden } from "./publicaciones.ts";
 
@@ -129,7 +129,7 @@ async function procesar(): Promise<Json> {
       const lineas = rev.sistema_mixto
         ? lineasMixto(orden, (item, variacion) => skuVinculado(propias, item, variacion))
         : lineasDeOrden(
-          orden,
+          sinDesvinculadas(orden, propias),
           (item, variacion) => skuExacto(propias, item, variacion),
           (skuMl) => catalogo.get(norm(skuMl)) ?? null,
         );
@@ -165,8 +165,8 @@ async function procesar(): Promise<Json> {
           }
         }
       }
-      // Sistema mixto: si la publicación se desvinculó después de vender, la cancelación igual se tiene que anotar.
-      if (rev.sistema_mixto && nuevo === "cancelada") {
+      // Si la publicación se desvinculó después de vender, la cancelación igual se tiene que anotar.
+      if (nuevo === "cancelada") {
         for (const [sku, ex] of existentes) {
           const cambio = lineas.some((l) => norm(l.sku) === sku) ? null : nuevoEstadoParaExistente(ex.estado, nuevo);
           if (!cambio) continue;

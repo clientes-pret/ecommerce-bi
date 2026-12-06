@@ -31,6 +31,8 @@ const hace = (t) => { const m = Math.round((Date.now() - new Date(t)) / 60000);
   return m < 1 ? 'recién' : m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.round(m / 60)} h` : fechaHora(t); };
 // Fecha y hora cortas (dd/mm hh:mm, 24 h) para que entren en una línea.
 const corta = (t) => new Date(t).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).replace(',', '');
+// Desvinculada a propósito (por vos o por el administrador): el sistema no la vuelve a vincular sola.
+const desvinculada = (p) => !p.sku && p.vinculo === 'manual';
 const linkML = (id) => `https://articulo.mercadolibre.com.ar/${String(id).replace(/^([A-Z]{3})(\d+)$/, '$1-$2')}`;
 
 const sesion = await guardRev();
@@ -89,7 +91,7 @@ function pintar() {
     const ok = vinculada(p);
     const vin = ok
       ? `<span class="vin"><span class="pto si"></span>Vinculada</span><div class="muted small">${p.vinculo === 'manual' ? 'a mano' : 'automático'}</div>`
-      : `<span class="vin"><span class="pto no"></span>Sin vincular</span><div class="muted small">${p.sku ? 'el SKU no está en el catálogo' : 'no tiene SKU del catálogo'}</div>`;
+      : `<span class="vin"><span class="pto no"></span>${desvinculada(p) ? 'Desvinculada' : 'Sin vincular'}</span><div class="muted small">${desvinculada(p) ? 'no se le actualiza el stock' : p.sku ? 'el SKU no está en el catálogo' : 'no tiene SKU del catálogo'}</div>`;
     const stock = !ok ? '<span class="muted">—</span>'
       : `<b>${p.ofrecido != null ? num.format(p.ofrecido) : '—'}</b>`
         + `<div class="muted small" title="El stock sale del depósito (Ecomm-App) y se vuelve a leer cada 5 minutos">${p.stock_consultado_at ? 'Last check: ' + corta(p.stock_consultado_at) : 'Last check: —'}</div>`
@@ -102,7 +104,7 @@ function pintar() {
     <td class="r num" data-label="Tu precio">${p.precio != null ? peso0(p.precio) : '—'}${p.bajo_minimo ? `<div class="small bad-t" style="font-weight:600">mínimo ${peso0(p.precio_minimo)}</div>` : ''}</td>
     <td class="r num" data-label="Stock">${stock}</td>
     <td class="full"><div class="acc"><input class="sku-in" list="skus" placeholder="SKU correcto" value="${esc(p.sku || '')}" aria-label="SKU de ${esc(p.ml_item_id)}" autocomplete="off">
-      <button class="btn sm primary" data-g>Guardar</button>${p.vinculo === 'manual' ? '<button class="btn sm danger" data-q>Quitar</button>' : ''}<span class="small err" data-e></span></div></td></tr>`;
+      <button class="btn sm primary" data-g>Guardar</button>${p.sku ? '<button class="btn sm danger" data-d>Desvincular</button>' : ''}${p.vinculo === 'manual' && !p.estado_ml ? '<button class="btn sm" data-q>Quitar</button>' : ''}<span class="small err" data-e></span></div></td></tr>`;
   }).join('') || `<tr><td colspan="7" class="muted">${pubs.length ? (tk.length ? 'Ninguna publicación coincide con la búsqueda.' : 'No hay publicaciones con ese filtro.') : 'Todavía no hay publicaciones vinculadas. Cuando publiques con el SKU en el campo "SKU / código de vendedor", aparecen acá solas; si no, agregalas a mano arriba.'}</td></tr>`;
 }
 
@@ -113,6 +115,13 @@ $('#tb').onclick = async (e) => {
     const sku = $('.sku-in', tr).value.trim();
     msg.textContent = '';
     const { error } = await sb.rpc('rev_vincular_publicacion', { p_id: id, p_sku: sku });
+    if (error) { msg.textContent = error.message; return; }
+    await cargar();
+  } else if (e.target.closest('[data-d]')) {
+    const p = pubs.find((x) => x.id === id);
+    if (!confirm(`¿Desvincular ${p.ml_item_id}?\n\nDeja de actualizarse su stock y sus ventas ya no se registran. En Mercado Libre queda como está, con el stock que tenga ahora: si no la vas a seguir vendiendo, pausala allá.\n\nPara volver a vincularla, escribí el SKU y tocá Guardar.`)) return;
+    msg.textContent = '';
+    const { error } = await sb.rpc('rev_desvincular_publicacion', { p_id: id });
     if (error) { msg.textContent = error.message; return; }
     await cargar();
   } else if (e.target.closest('[data-q]')) {

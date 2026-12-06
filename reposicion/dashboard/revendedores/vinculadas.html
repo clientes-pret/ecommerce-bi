@@ -10,6 +10,7 @@
   <style>
     .foto { width: 44px; height: 44px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); background: var(--line-soft); display: block; }
     tr.bajomin td, tr.bajomin th { background: var(--warn-bg); }
+    tr.desv td:not(:last-child), tr.desv th { opacity: .5; }
   </style>
 </head>
 <body>
@@ -18,7 +19,7 @@
 // Publicaciones vinculadas (portal de ADMINISTRADOR, 19/11/2026): todas las publicaciones de los revendedores que
 // están vinculadas a un SKU del catálogo (así se les mantiene el stock), con filtros y el link a cada una en
 // Mercado Libre. Datos de rev-publicar /admin/publicaciones.
-import { $, $$, esc, peso0, num, guardRev, navRev, apiPublicar, quitarAcentos } from './app.js';
+import { sb, $, $$, esc, peso0, num, guardRev, navRev, apiPublicar, quitarAcentos } from './app.js';
 
 const sesion = await guardRev(['admin']);
 navRev(sesion, 'vinculadas');
@@ -44,7 +45,7 @@ $('#app').innerHTML = `<div class="cabecera"><div><h1>Publicaciones vinculadas</
     <select id="ord" aria-label="Ordenar"><option value="nuevas">Más nuevas primero</option><option value="revendedor">Revendedor</option><option value="producto">Producto A→Z</option><option value="precio">Precio de mayor a menor</option></select>
     <label style="margin:0;font-weight:500"><input type="checkbox" id="min"> Solo bajo el precio mínimo</label>
   </div></div>
-  <div class="scroll"><table class="apilar" style="min-width:980px"><thead><tr><th scope="col" style="width:56px"></th><th scope="col">Publicación</th><th scope="col">Revendedor</th><th scope="col">SKU</th><th scope="col">Estado</th><th scope="col" class="r">Precio</th><th scope="col" class="r">Stock ofrecido</th><th scope="col">Vínculo</th></tr></thead><tbody id="tb"></tbody></table></div>
+  <div class="scroll"><table class="apilar" style="min-width:1080px"><thead><tr><th scope="col" style="width:56px"></th><th scope="col">Publicación</th><th scope="col">Revendedor</th><th scope="col">SKU</th><th scope="col">Estado</th><th scope="col" class="r">Precio</th><th scope="col" class="r">Stock ofrecido</th><th scope="col">Vínculo</th><th scope="col"><span class="muted small">Acción</span></th></tr></thead><tbody id="tb"></tbody></table></div>
   <div class="row between pager" style="padding:12px 24px;flex-wrap:wrap"><span class="muted small" id="pagInfo"></span><div class="row"><button class="btn sm" id="ant">← Anterior</button><button class="btn sm" id="sig">Siguiente →</button></div></div>
 </section>`;
 
@@ -75,7 +76,7 @@ function pintar() {
   $('#ant').disabled = pag === 0; $('#sig').disabled = ini + POR_PAG >= vista.length;
   $('#tb').innerHTML = fil.map((p) => {
     const [et, ec] = ESTADO[p.estado_ml] || [p.estado_ml || '—', ''];
-    return `<tr class="${p.bajo_minimo ? 'bajomin' : ''}">
+    return `<tr class="${p.desvinculada ? 'desv' : p.bajo_minimo ? 'bajomin' : ''}" data-id="${p.id}">
       <td class="ft">${p.foto ? `<img class="foto" loading="lazy" src="${esc(p.foto)}" alt="">` : '<div class="foto"></div>'}</td>
       <th scope="row" class="tit" style="font-weight:500"><a href="${linkML(p.ml_item_id)}" target="_blank" rel="noopener"><b>${esc(p.ml_item_id)}</b> ↗</a>${p.ml_variation_id ? ` <span class="muted small">var. ${p.ml_variation_id}</span>` : ''}<div class="muted small">${esc(p.titulo || '')}</div></th>
       <td data-label="Revendedor"><b>${esc(p.revendedor || '—')}</b></td>
@@ -83,9 +84,23 @@ function pintar() {
       <td data-label="Estado"><span class="chip ${ec}">${esc(et)}</span></td>
       <td class="r num" data-label="Precio">${p.precio != null ? peso0(p.precio) : '—'}${p.precio_minimo != null ? `<div class="small ${p.bajo_minimo ? 'bad-t' : 'muted'}" style="${p.bajo_minimo ? 'font-weight:600' : ''}">mínimo ${peso0(p.precio_minimo)}</div>` : ''}</td>
       <td class="r num" data-label="Stock ofrecido">${p.ofrecido != null ? num.format(p.ofrecido) : '—'}</td>
-      <td data-label="Vínculo">${p.vinculo === 'manual' ? '<span class="chip info">a mano</span>' : '<span class="chip">automático</span>'}</td></tr>`;
-  }).join('') || `<tr><td colspan="8" class="muted">${pubs.length ? 'No hay publicaciones con esos filtros.' : 'Todavía no hay publicaciones vinculadas.'}</td></tr>`;
+      <td data-label="Vínculo">${p.desvinculada ? '<span class="chip warn">desvinculada</span>' : p.vinculo === 'manual' ? '<span class="chip info">a mano</span>' : '<span class="chip">automático</span>'}</td>
+      <td class="full">${p.desvinculada ? '<button class="btn sm" data-v>Deshacer</button>' : '<button class="btn sm danger" data-d>Desvincular</button>'}<div class="small err" data-e></div></td></tr>`;
+  }).join('') || `<tr><td colspan="9" class="muted">${pubs.length ? 'No hay publicaciones con esos filtros.' : 'Todavía no hay publicaciones vinculadas.'}</td></tr>`;
 }
+
+// Desvincular / deshacer. La fila queda a la vista hasta recargar la página, para poder arrepentirse.
+$('#tb').onclick = async (e) => {
+  const b = e.target.closest('[data-d], [data-v]'); if (!b) return;
+  const tr = b.closest('tr[data-id]'), p = pubs.find((x) => String(x.id) === tr.dataset.id), quitar = b.hasAttribute('data-d');
+  if (quitar && !confirm(`¿Desvincular ${p.ml_item_id} de ${p.revendedor || 'este revendedor'} (${p.sku})?\n\nDeja de actualizarse su stock y sus ventas ya no se registran. En Mercado Libre queda como está, con el stock que tenga ahora: hay que pausarla allá si no se va a seguir vendiendo.`)) return;
+  b.disabled = true;
+  const { error } = quitar ? await sb.rpc('rev_desvincular_publicacion', { p_id: p.id }) : await sb.rpc('rev_vincular_publicacion', { p_id: p.id, p_sku: p.sku });
+  if (error) { b.disabled = false; $('[data-e]', tr).textContent = error.message; return; }
+  p.desvinculada = quitar;
+  if (!quitar) p.vinculo = 'manual';
+  pintar();
+};
 
 let t; $('#q').oninput = () => { clearTimeout(t); t = setTimeout(filtrar, 200); };
 ['rev', 'est', 'ord', 'min'].forEach((id) => ($('#' + id).onchange = filtrar));

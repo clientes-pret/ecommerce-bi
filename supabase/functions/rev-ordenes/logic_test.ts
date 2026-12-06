@@ -1,6 +1,6 @@
 // Pruebas del registro de ventas de revendedores. Correr con: deno test supabase/functions/rev-ordenes/logic_test.ts
 import { assertEquals } from "jsr:@std/assert@1";
-import { clasificarCancelada, debeReavisar, esAnteriorALaConexion, estadoDeOrden, lineasDeOrden, lineasMixto, nuevoEstadoParaExistente, type OrdenML, type PublicacionRev, skuVinculado } from "./logic.ts";
+import { sinDesvinculadas, clasificarCancelada, debeReavisar, esAnteriorALaConexion, estadoDeOrden, lineasDeOrden, lineasMixto, nuevoEstadoParaExistente, type OrdenML, type PublicacionRev, skuVinculado } from "./logic.ts";
 
 Deno.test("debeReavisar: venta paga en ML que no está en la base → sí", () => {
   assertEquals(debeReavisar("sombra", undefined), true);
@@ -225,4 +225,24 @@ Deno.test("cancelada ya entregada al revendedor mixto: vuelve sola a los 7 días
   assertEquals(clasificarCancelada(e, true, true, true, ahora), { despachada: true, reposicion: "al_recibir" });
   assertEquals(clasificarCancelada(e, null, true, false, ahora), { despachada: null, reposicion: "al_recibir" }); // no se pudo leer
   assertEquals(clasificarCancelada(e, null, true, true, ahora), { despachada: null, reposicion: "al_recibir" }); // estado desconocido
+});
+
+Deno.test("sinDesvinculadas: saca solo lo desvinculado a mano", () => {
+  const orden = {
+    id: 1,
+    order_items: [
+      { item: { id: "MLA1", variation_id: 10 }, quantity: 1 },
+      { item: { id: "MLA1", variation_id: 11 }, quantity: 1 },
+      { item: { id: "MLA2" }, quantity: 1 },
+      { item: { id: "MLA3" }, quantity: 1 },
+    ],
+  } as unknown as Parameters<typeof sinDesvinculadas>[0];
+  const r = sinDesvinculadas(orden, [
+    { ml_item_id: "MLA1", ml_variation_id: 10, sku: null, vinculo: "manual" },
+    { ml_item_id: "MLA1", ml_variation_id: 11, sku: "A", vinculo: "auto" },
+    { ml_item_id: "MLA2", ml_variation_id: null, sku: null, vinculo: "manual" },
+    { ml_item_id: "MLA3", ml_variation_id: null, sku: null, vinculo: "auto" }, // sin reconocer: no es desvinculada
+  ]);
+  const quedan = (r.order_items ?? []).map((l) => `${l.item.id}:${l.item.variation_id ?? ""}`);
+  if (quedan.join(",") !== "MLA1:11,MLA3:") throw new Error(quedan.join(","));
 });
