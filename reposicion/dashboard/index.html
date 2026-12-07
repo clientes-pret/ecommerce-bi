@@ -31,11 +31,11 @@
   th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
   td.col-producto { max-width: 280px; overflow: hidden; text-overflow: ellipsis; cursor: help; }
   th { color: var(--muted); font-weight: 600; }
-  th.ordenable { cursor: pointer; user-select: none; }
-  th.ordenable:hover { color: var(--text); }
-  th.ordenable:not([data-dir])::after { content: " ↕"; opacity: 0.3; }
-  th.ordenable[data-dir="asc"]::after { content: " ▲"; color: var(--accent); }
-  th.ordenable[data-dir="desc"]::after { content: " ▼"; color: var(--accent); }
+  .ordenable { cursor: pointer; user-select: none; }
+  .ordenable:hover { color: var(--text); }
+  .ordenable:not([data-dir])::after { content: " ↕"; opacity: 0.3; }
+  .ordenable[data-dir="asc"]::after { content: " ▲"; color: var(--accent); }
+  .ordenable[data-dir="desc"]::after { content: " ▼"; color: var(--accent); }
   tbody tr.fila-producto { cursor: pointer; }
   tbody tr.fila-producto:hover { background: #FAF9F6; }
   .badge { padding: 2px 8px; border-radius: 999px; font-size: 12px; display: inline-block; }
@@ -84,6 +84,31 @@
   #estrellaPreview .warn { color: #e5b567; }
 </style>
 <link rel="stylesheet" href="tema.css?v=2">
+<style>
+  /* Tarjetas largas: cada producto separado, con una franja del color de su estado */
+  #tabla { border-collapse: separate; border-spacing: 0; }
+  #tabla thead th { border-bottom: 0; vertical-align: bottom; padding-bottom: 2px; }
+  #tabla thead tr:first-child th.zona { text-align: center; border-bottom: 1px solid var(--borde-fuerte); padding-bottom: 3px; }
+  #tabla th.z-stock, #tabla th.z-reponer, #tabla td.z-stock, #tabla td.z-reponer { text-align: center; }
+  #tabla thead th.z-reponer { color: #0C447C; }
+  /* La separación entre tarjetas es una fila vacía: así el detalle abierto queda pegado a la suya */
+  #tabla tr.separador td { height: 7px; padding: 0; border: 0; }
+  #tabla tr.fila-producto td { background: #fff; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); padding-top: 9px; padding-bottom: 9px; }
+  #tabla tr.fila-producto td:first-child { border-left: 5px solid var(--franja); border-radius: 8px 0 0 8px; }
+  #tabla tr.fila-producto td:last-child { border-right: 1px solid var(--border); border-radius: 0 8px 8px 0; }
+  #tabla tr.fila-producto:hover td { background: #FFF9E8; border-color: var(--borde-fuerte); }
+  #tabla tr.fila-producto:hover td:first-child { border-left-color: var(--franja); }
+  #tabla tr.fila-producto.abierta td { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+  #tabla tr.fila-detalle td { border: 1px solid var(--border); border-top: 0; border-left: 5px solid var(--franja); border-radius: 0 0 8px 8px; }
+  #tabla td.col-producto { max-width: 330px; }
+  #tabla .nombre, #tabla .sku { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #tabla .nombre { font-weight: 600; }
+  #tabla .sku { font-size: 12px; color: var(--muted); }
+  #tabla .cero { color: var(--bad-t); font-weight: 700; }
+  #tabla .pedir { display: inline-block; min-width: 40px; padding: 3px 9px; border-radius: 6px; background: #E6F1FB; color: #0C447C; font-weight: 700; }
+  #tabla .nada { color: #A5A29A; }
+  #tabla .badge.suave { white-space: nowrap; }
+</style>
 </head>
 <body>
 <div class="toppanel">
@@ -159,18 +184,21 @@
   <table id="tabla" style="display:none">
     <thead>
       <tr>
-        <th><input type="checkbox" id="chkTodos" title="Seleccionar todos los que cumplen el filtro actual"></th>
-        <th></th>
-        <th class="ordenable" data-orden="sku" title="Click para ordenar">SKU</th>
-        <th class="ordenable" data-orden="producto" title="Click para ordenar">Producto</th>
-        <th class="ordenable" data-orden="proveedor" title="Click para ordenar">Proveedor</th>
-        <th class="ordenable" data-orden="stock_dep" title="Click para ordenar">Stock Depósito</th>
-        <th class="ordenable" data-orden="stock_full" title="Click para ordenar">Stock Full PAH</th>
-        <th class="ordenable" data-orden="vel" title="Click para ordenar">Vel/Sem</th>
-        <th class="ordenable" data-orden="rep_dep" id="thReponerDeposito" title="Click para ordenar">Reponer Depósito</th>
-        <th class="ordenable" data-orden="rep_full" id="thReponerFull" title="Click para ordenar">Reponer Full</th>
-        <th class="ordenable" data-orden="estado" title="Click para ordenar (de más a menos grave)">Estado</th>
-        <th class="ordenable" data-orden="quiebre" title="Click para ordenar">Quiebre depósito</th>
+        <th rowspan="2"><input type="checkbox" id="chkTodos" title="Seleccionar todos los que cumplen el filtro actual"></th>
+        <th rowspan="2"></th>
+        <th rowspan="2"><span class="ordenable" data-orden="producto" title="Click para ordenar">Producto</span> · <span class="ordenable" data-orden="sku" title="Click para ordenar">SKU</span></th>
+        <th rowspan="2" class="ordenable" data-orden="proveedor" title="Click para ordenar">Proveedor</th>
+        <th colspan="2" class="zona z-stock">Stock</th>
+        <th rowspan="2" class="ordenable" data-orden="vel" title="Click para ordenar">Vel/Sem</th>
+        <th colspan="2" class="zona z-reponer" id="thReponer">Reponer</th>
+        <th rowspan="2" class="ordenable" data-orden="estado" title="Click para ordenar (de más a menos grave)">Estado</th>
+        <th rowspan="2" class="ordenable" data-orden="quiebre" title="Click para ordenar">Quiebre depósito</th>
+      </tr>
+      <tr>
+        <th class="ordenable z-stock" data-orden="stock_dep" title="Click para ordenar">Depósito</th>
+        <th class="ordenable z-stock" data-orden="stock_full" title="Click para ordenar">Full</th>
+        <th class="ordenable z-reponer" data-orden="rep_dep" title="Click para ordenar">Depósito</th>
+        <th class="ordenable z-reponer" data-orden="rep_full" title="Click para ordenar">Full</th>
       </tr>
     </thead>
     <tbody id="filas"></tbody>
@@ -253,6 +281,37 @@ function alertaClass(alerta) {
   if (alerta.includes("OK")) return "background:var(--ok)";
   if (alerta.includes("Sin stock +60 d")) return "background:#4a3f5c";
   return "background:#333";
+}
+
+// Celdas de la tabla: el stock en 0 salta en rojo y lo que hay que reponer, en un recuadro.
+function stockCeldaHTML(n) {
+  return n === 0 ? '<span class="cero">0</span>' : fmtNum(n);
+}
+
+function reponerCeldaHTML(n) {
+  return n > 0 ? `<span class="pedir">${fmtNum(n)}</span>` : '<span class="nada">—</span>';
+}
+
+// Etiqueta de estado de la tabla: fondo suave y sin el círculo emoji, que repetía el color.
+function estadoSuaveStyle(alerta) {
+  if (!alerta) return "";
+  if (alerta.includes("Mover stock")) return "background:#E6F1FB;color:#0C447C";
+  if (alerta.includes("SIN STOCK")) return "background:#7A1F2B;color:#fff";
+  if (alerta.includes("CRÍTICO")) return "background:#FCE3E1;color:#9B1C12";
+  if (alerta.includes("BAJO")) return "background:#FCEFD3;color:#6E4B00";
+  if (alerta.includes("OK")) return "background:#E2F1E7;color:#1B5E39";
+  return "background:#E7E5E0;color:#45474C";
+}
+
+// Color de la franja izquierda de cada tarjeta, según el estado.
+function franjaEstado(alerta) {
+  if (!alerta) return "#B4B2A9";
+  if (alerta.includes("Mover stock")) return "#378ADD";
+  if (alerta.includes("SIN STOCK")) return "#7A1F2B";
+  if (alerta.includes("CRÍTICO")) return "#E0522F";
+  if (alerta.includes("BAJO")) return "#E2A21A";
+  if (alerta.includes("OK")) return "#2E8B57";
+  return "#B4B2A9";
 }
 
 function velSemanalTotal(p) {
@@ -506,7 +565,7 @@ function ordenarPorColumna(rows, clave, dir) {
 }
 
 function actualizarIndicadoresOrden() {
-  document.querySelectorAll("th.ordenable").forEach((th) => {
+  document.querySelectorAll("#tabla .ordenable").forEach((th) => {
     if (ordenColumna && th.dataset.orden === ordenColumna.clave) th.dataset.dir = ordenColumna.dir;
     else delete th.dataset.dir;
   });
@@ -673,7 +732,7 @@ function renderDetalle(p) {
   const tr = document.createElement("tr");
   tr.className = "fila-detalle";
   const td = document.createElement("td");
-  td.colSpan = 10;
+  td.colSpan = 11;
 
   const destinos = document.createElement("div");
   destinos.className = "destinos";
@@ -762,21 +821,24 @@ function render() {
 
   for (const p of rowsPagina) {
     const tr = document.createElement("tr");
-    tr.className = "fila-producto";
     const abierta = EXPANDIDAS.has(p.sku);
     const alertaResumen = estadoGeneral(p);
+    tr.className = "fila-producto" + (abierta ? " abierta" : "");
+    tr.style.setProperty("--franja", franjaEstado(alertaResumen));
     tr.innerHTML = `
       <td><input type="checkbox" class="chk-fila" ${SELECTED.has(p.sku) ? "checked" : ""}></td>
       <td><span class="flecha ${abierta ? "abierta" : ""}">▸</span></td>
-      <td>${puntoPedidoHTML(p)}${p.sku}</td>
-      <td class="col-producto" title="${(p.nombre || "").replace(/"/g, "&quot;")}">${p.fuera_de_temporada ? '<span title="Fuera de temporada">🍂 </span>' : ""}${p.nombre || "<span class=muted>(sin nombre)</span>"}</td>
+      <td class="col-producto" title="${(p.nombre || "").replace(/"/g, "&quot;")}">
+        <span class="nombre">${p.fuera_de_temporada ? '<span title="Fuera de temporada">🍂 </span>' : ""}${p.nombre || "<span class=muted>(sin nombre)</span>"}</span>
+        <span class="sku">${puntoPedidoHTML(p)}${p.sku}</span>
+      </td>
       <td></td>
-      <td>${fmtNum(DESTINOS.deposito.stock(p))}</td>
-      <td>${fmtNum(DESTINOS.full_pret.stock(p))}</td>
+      <td class="z-stock">${stockCeldaHTML(DESTINOS.deposito.stock(p))}</td>
+      <td class="z-stock">${stockCeldaHTML(DESTINOS.full_pret.stock(p))}</td>
       <td>${fmtNum(velSemanalTotal(p))}</td>
-      <td>${fmtNum(p.a_reponer_deposito)}</td>
-      <td>${fmtNum(p.a_reponer_full_pret)}</td>
-      <td><span class="badge" style="${alertaClass(alertaResumen)}" title="${((peorEvaluacion(p) || {}).detalle || "").replace(/"/g, "&quot;")}">${alertaResumen || "—"}</span></td>
+      <td class="z-reponer">${reponerCeldaHTML(p.a_reponer_deposito)}</td>
+      <td class="z-reponer">${reponerCeldaHTML(p.a_reponer_full_pret)}</td>
+      <td><span class="badge suave" style="${estadoSuaveStyle(alertaResumen)}" title="${((peorEvaluacion(p) || {}).detalle || "").replace(/"/g, "&quot;")}">${(alertaResumen || "—").replace(/^(🔴|🟡|🟢|⚫)\s*/u, "")}</span></td>
       <td>${quiebreDestinoHTML(p, DESTINOS.deposito)}</td>
     `;
 
@@ -788,7 +850,7 @@ function render() {
       actualizarBotonesMasivos();
     });
 
-    const tdProveedor = tr.children[4];
+    const tdProveedor = tr.children[3];
     const select = document.createElement("select");
     select.className = "proveedor-select";
     for (const prov of listaProveedores()) {
@@ -839,8 +901,15 @@ function render() {
       render();
     });
 
-    tbody.appendChild(tr);
-    if (abierta) tbody.appendChild(renderDetalle(p));
+    const separador = document.createElement("tr");
+    separador.className = "separador";
+    separador.innerHTML = '<td colspan="11"></td>';
+    tbody.append(separador, tr);
+    if (abierta) {
+      const detalle = renderDetalle(p);
+      detalle.style.setProperty("--franja", franjaEstado(alertaResumen));
+      tbody.appendChild(detalle);
+    }
   }
 
   renderPaginacion(rows.length, totalPaginas);
@@ -1178,8 +1247,7 @@ function etiquetaCobertura() {
 
 function actualizarEtiquetasCobertura() {
   const etq = etiquetaCobertura();
-  document.getElementById("thReponerDeposito").textContent = `Reponer Depósito${etq}`;
-  document.getElementById("thReponerFull").textContent = `Reponer Full${etq}`;
+  document.getElementById("thReponer").textContent = `Reponer${etq}`;
 }
 
 // Cambiar un filtro (búsqueda, proveedor, categoría, orden, alertas, etc.)
@@ -1353,7 +1421,7 @@ document.getElementById("ordenarPor").addEventListener("change", () => {
   actualizarIndicadoresOrden();
   filtrar();
 });
-document.querySelectorAll("th.ordenable").forEach((th) => {
+document.querySelectorAll("#tabla .ordenable").forEach((th) => {
   th.addEventListener("click", () => {
     const clave = th.dataset.orden;
     if (ordenColumna && ordenColumna.clave === clave) ordenColumna.dir = ordenColumna.dir === "asc" ? "desc" : "asc";
