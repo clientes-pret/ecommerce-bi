@@ -4,10 +4,11 @@
 /** Permiso que se suma al rol (se guarda en app_metadata.permisos: solo lo puede escribir el servidor). */
 export const PERMISO = "rev_ventas";
 
-/** Dueño y admin ya ven todo; el resto del equipo, solo con el permiso. Sin rol en el equipo no ve nadie. */
-export function puedeVer(rol: string | null | undefined, appMetadata: unknown): boolean {
+/** Dueño y admin ya ven todo, igual que quien tiene el sistema Revendedores; el resto del equipo, solo con el permiso.
+ *  Sin rol en el equipo no ve nadie. */
+export function puedeVer(rol: string | null | undefined, appMetadata: unknown, sistemas?: string[] | null): boolean {
   if (!rol) return false;
-  if (rol === "dueno" || rol === "admin") return true;
+  if (rol === "dueno" || rol === "admin" || sistemas?.includes("revendedores")) return true;
   const permisos = (appMetadata as { permisos?: unknown } | null | undefined)?.permisos;
   return Array.isArray(permisos) && permisos.includes(PERMISO);
 }

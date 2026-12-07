@@ -35,7 +35,6 @@
 <script type="module">
 import { sb, $, qs, rutaPara, rutaVolver, SUPABASE_ANON_KEY, LINK_RECUPERO } from './app.js';
 import { ingresoGoogle } from './google.js';
-import { administraRevendedores } from '../revendedores/permiso.js';
 
 const volverGoogle = ingresoGoogle({ form: $('#f'), err: $('#err'), volver: qs('volver') });
 
@@ -45,8 +44,7 @@ async function entrar(uid) {
   const { data: p } = await sb.from('cc_perfiles').select('rol').eq('id', uid).maybeSingle();
   if (!p) { await sb.auth.signOut(); $('#err').textContent = 'Tu usuario todavía no tiene un rol asignado. Avisale a Matías.'; $('#ok').disabled = false; return; }
   // Si vino de una pantalla, vuelve ahí; cada pantalla revisa por su cuenta si el usuario puede verla.
-  // Con un panel extra, primero elige a dónde ir.
-  location.replace(rutaVolver(qs('volver') || volverGoogle) || (await administraRevendedores(sb) ? '../inicio.html' : rutaPara(p.rol)));
+  location.replace(rutaVolver(qs('volver') || volverGoogle) || rutaPara());
 }
 
 // Vino del link del mail para cambiar la contraseña: en vez de entrar directo, pedir la nueva.

@@ -35,7 +35,7 @@ function json(body: unknown, status = 200) {
 
 const consultas: Consultas = {
   usuario: async (token) => (await supabase.auth.getUser(token)).data.user?.id ?? null,
-  rol: async (id) => (await supabase.from("cc_perfiles").select("rol").eq("id", id).maybeSingle()).data?.rol ?? null,
+  perfil: async (id) => (await supabase.from("cc_perfiles").select("rol,sistemas").eq("id", id).maybeSingle()).data,
 };
 
 // ─── Helpers de agregación ──────────────────────────────────────────────────

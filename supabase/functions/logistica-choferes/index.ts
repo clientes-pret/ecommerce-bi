@@ -7,6 +7,7 @@
 //   POST {accion: "activo", id, activo}
 //   POST {accion: "editar", id, nombre, meta_diaria, meta_mensual}
 // deno-lint-ignore-file no-explicit-any
+import { tieneSistema } from "../_shared/acceso.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { emailDe, validarClave, validarNombre, validarUsuario } from "./logic.ts";
 
@@ -28,8 +29,8 @@ async function esAdmin(req: Request): Promise<boolean> {
   if (!token) return false;
   const { data, error } = await db.auth.getUser(token);
   if (error || !data.user) return false;
-  const p = ok(await db.from("cc_perfiles").select("rol").eq("id", data.user.id).maybeSingle()) as { rol: string } | null;
-  return !!p && ["admin", "dueno"].includes(p.rol);
+  const p = ok(await db.from("cc_perfiles").select("rol,sistemas").eq("id", data.user.id).maybeSingle()) as { rol: string; sistemas: string[] } | null;
+  return tieneSistema(p, "logistica");
 }
 
 async function chofer(id: unknown) {

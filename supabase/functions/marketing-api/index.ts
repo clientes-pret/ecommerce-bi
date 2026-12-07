@@ -10,6 +10,7 @@
 //
 // precios-calc.js es copia de reposicion/dashboard/marketing/precios-calc.js (nucleo_test.ts controla que sean iguales).
 // deno-lint-ignore-file no-explicit-any
+import { tieneSistema } from "../_shared/acceso.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { aplicar, deshacer, Pedido, revisar } from "./nucleo.ts";
 import { deps } from "./tienda.ts";
@@ -32,8 +33,8 @@ Deno.serve(async (req) => {
     const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
     const { data: u } = token ? await servicio.auth.getUser(token) : { data: { user: null } };
     if (!u.user) return json({ error: "Tenés que volver a entrar." }, 401);
-    const { data: perfil } = await servicio.from("cc_perfiles").select("nombre,rol").eq("id", u.user.id).maybeSingle();
-    if (!perfil || !["marketing", "admin", "dueno"].includes(perfil.rol)) return json({ error: "Tu usuario no puede cambiar precios." }, 403);
+    const { data: perfil } = await servicio.from("cc_perfiles").select("nombre,rol,sistemas").eq("id", u.user.id).maybeSingle();
+    if (!perfil || !tieneSistema(perfil, "marketing")) return json({ error: "Tu usuario no puede cambiar precios." }, 403);
 
     const usuario = createClient(URL_SB, Deno.env.get("SUPABASE_ANON_KEY")!, { auth: { persistSession: false }, global: { headers: { Authorization: auth } } });
     const body = await req.json();

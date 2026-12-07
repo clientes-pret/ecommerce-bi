@@ -1,4 +1,5 @@
 // reposicion/dashboard/proveedores/app.js — helpers compartidos por todas las pantallas de Proveedores.
+import { puede, sistemaDePagina } from '../sistemas.js';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY, LECTURA_IA } from './config.js';
 
@@ -31,24 +32,26 @@ export const chipEstado = (e) => `<span class="chip ${ESTADO[e]?.[1] || ''}">${e
 
 // Las rutas se resuelven contra esta carpeta (proveedores/) para que anden igual desde operaciones/.
 const aca = (p) => new URL(p, import.meta.url).href;
-export const rutaPara = (rol) => aca(rol === 'deposito' ? 'recibir.html' : rol === 'marketing' ? '../marketing/dashboard.html' : rol === 'mercadolibre' ? '../operaciones/mercadolibre.html' : '../inicio.html');
+// Todos entran por Inicio y desde ahí van a sus sistemas.
+export const rutaPara = () => aca('../inicio.html');
 // Pantalla a la que volver después de ingresar (?volver=). Solo páginas de este tablero: nunca otro sitio.
 export function rutaVolver(volver) {
   if (!/^([a-z_]+\/)?[a-z_]+\.html(\?[A-Za-z0-9_=&%.-]*)?$/.test(volver || '') || /^proveedores\/index\.html/.test(volver)) return null;
   return aca('../' + volver);
 }
 
-// Verifica sesión y rol. Si no corresponde, redirige. Devuelve el perfil.
-export async function guard(roles) {
+// Verifica sesión y que la persona tenga el sistema de esta página (ver ../sistemas.js). Si no, va a Inicio.
+// Devuelve el perfil.
+export async function guard() {
   if (SUPABASE_ANON_KEY.startsWith('PEGAR')) {
     document.body.innerHTML = '<div class="narrow"><h1>Falta configurar</h1><p>Pegá la anon key de Supabase en <code>config.js</code>.</p></div>';
     throw new Error('anon key sin configurar');
   }
   const { data } = await sb.auth.getSession();
   if (!data.session) { location.replace(aca('index.html')); throw new Error('sin sesión'); }
-  const { data: p } = await sb.from('cc_perfiles').select('id,nombre,rol').eq('id', data.session.user.id).maybeSingle();
+  const { data: p } = await sb.from('cc_perfiles').select('id,nombre,rol,sistemas').eq('id', data.session.user.id).maybeSingle();
   if (!p) { await sb.auth.signOut(); location.replace(aca('index.html')); throw new Error('sin perfil'); }
-  if (!roles.includes(p.rol)) { location.replace(rutaPara(p.rol)); throw new Error('rol incorrecto'); }
+  if (!puede(p, sistemaDePagina(location.pathname))) { location.replace(rutaPara()); throw new Error('sin ese sistema'); }
   return p;
 }
 
@@ -179,7 +182,7 @@ export function nav(perfil, activa) {
     grupo('ventas', 'Ventas', [['ventas.html', 'Scorecard', 'scorecard'], ['ventas-dashboard.html', 'Dashboard', 'dashboard']]) +
     grupo('proveedores', 'Proveedores', [['proveedores.html', 'Cuenta corriente', 'prov'], ['ordenes.html', 'Órdenes de compra', 'ordenes'], ['agenda.html', 'Agenda de pagos', 'agenda']]) +
     grupo('gestion', 'Gestión', [['costos.html', 'Costos', 'costos'], ['equipo.html', 'Equipo', 'equipo'], ['cashflow.html', 'Cashflow', 'cashflow'], ['pyl.html', 'P&amp;L', 'pyl']]) +
-    '<div class="grupo">Otras plataformas</div>' + it('../operaciones/empaquetado.html', 'Operaciones Pret a Home ↗', 'operaciones') + it('../marketing/dashboard.html', 'Marketing ↗', 'marketing') +
+    (puede(perfil, 'operaciones') || puede(perfil, 'marketing') ? '<div class="grupo">Otras plataformas</div>' : '') + (puede(perfil, 'operaciones') ? it('../operaciones/empaquetado.html', 'Operaciones Pret a Home ↗', 'operaciones') : '') + (puede(perfil, 'marketing') ? it('../marketing/dashboard.html', 'Marketing ↗', 'marketing') : '') +
     `<span class="sp"></span><a href="nuevo.html" class="reg ${activa === 'nuevo' ? 'on' : ''}">＋ Registrar</a></div>` +
     `<div class="usuario"><span>${esc(perfil.nombre)}</span><a href="#" id="salir">Salir</a></div>`;
   document.body.classList.add('panel');
@@ -232,7 +235,7 @@ export function navReposicion(perfil, activa) {
     grupo('pedidos', 'Pedidos', [['../pedido.html', carrito ? `Carrito (${carrito})` : 'Carrito', 'pedido'], ['../historial_pedidos.html', 'Pedidos hechos', 'pedidos'], ['pendientes.html', 'Faltante por proveedor', 'pendientes'], ['fechas.html', 'Fechas de entrega', 'fechas']]) +
     grupo('stock', 'Stock', [['ingresos.html', 'Ingresos recibidos', 'ingresos'], ['stock.html', 'Análisis de stock', 'stock'], ['../analisis_stock.html', 'Stock por categoría', 'analisis'], ['../historial_quiebres.html', 'Quiebres', 'quiebres']]) +
     it('../armado.html', 'Armado de pedidos', 'armado') +
-    '<div class="grupo">Otras plataformas</div>' + it('admin.html', 'Gestión ↗', 'panel') + '<span class="sp"></span></div>' +
+    (puede(perfil, 'gestion') ? '<div class="grupo">Otras plataformas</div>' + it('admin.html', 'Gestión ↗', 'panel') : '') + '<span class="sp"></span></div>' +
     `<div class="usuario"><span>${esc(perfil.nombre)}</span><a href="#" id="salir">Salir</a></div>`;
   document.body.classList.add('panel');
   document.body.prepend(el);
@@ -247,17 +250,16 @@ export function navReposicion(perfil, activa) {
 }
 
 // Menú de la plataforma Operaciones Pret a Home. Misma sesión y mismo estilo que el panel de control.
-// El rol "mercadolibre" solo ve su pantalla: sin links a las demás ni a otras plataformas.
+// Mercado Libre y Operaciones son dos permisos distintos: cada uno muestra lo suyo.
 export function navOperaciones(perfil, activa) {
-  const soloMl = perfil.rol === 'mercadolibre';
   const it = (href, txt, k) => `<a href="${href}" class="${activa === k ? 'on' : ''}"${activa === k ? ' aria-current="page"' : ''}>${txt}</a>`;
   const el = document.createElement('nav');
   el.className = 'side';
   el.setAttribute('aria-label', 'Operaciones Pret a Home');
   el.innerHTML = '<div class="marca"><img src="../assets/logo-white.png" alt="Pret a Home" onerror="this.remove()"><div class="titulo">Operaciones</div></div>' +
-    '<div class="links">' + (soloMl ? '' : it('../inicio.html', '← Inicio', 'portada')) + it('mercadolibre.html', 'Mercado Libre', 'mercadolibre') + (soloMl ? '' : it('empaquetado.html', 'Empaquetado', 'empaquetado') +
-      it('perdido.html', 'Stock perdido', 'perdido') + it('devoluciones.html', 'Devoluciones', 'devoluciones') +
-      '<div class="grupo">Otras plataformas</div>' + it('../proveedores/admin.html', 'Panel de control ↗', 'panel')) + '<span class="sp"></span></div>' +
+    '<div class="links">' + it('../inicio.html', '← Inicio', 'portada') + (puede(perfil, 'mercadolibre') ? it('mercadolibre.html', 'Mercado Libre', 'mercadolibre') : '') +
+      (puede(perfil, 'operaciones') ? it('empaquetado.html', 'Empaquetado', 'empaquetado') + it('perdido.html', 'Stock perdido', 'perdido') + it('devoluciones.html', 'Devoluciones', 'devoluciones') : '') +
+      (puede(perfil, 'gestion') ? '<div class="grupo">Otras plataformas</div>' + it('../proveedores/admin.html', 'Panel de control ↗', 'panel') : '') + '<span class="sp"></span></div>' +
     `<div class="usuario"><span>${esc(perfil.nombre)}</span><a href="#" id="salir">Salir</a></div>`;
   document.body.classList.add('panel');
   document.body.prepend(el);
@@ -266,14 +268,14 @@ export function navOperaciones(perfil, activa) {
 }
 
 // Menú de la plataforma de Marketing (Tienda Nube). Mismo estilo y sesión que el resto, pero SIN links a otras plataformas:
-// el rol "marketing" no tiene acceso a Operaciones ni al panel de control.
+// para cambiar de sistema se pasa por Inicio.
 export function navMarketing(perfil, activa) {
   const it = (href, txt, k) => `<a href="${href}" class="${activa === k ? 'on' : ''}"${activa === k ? ' aria-current="page"' : ''}>${txt}</a>`;
   const el = document.createElement('nav');
   el.className = 'side';
   el.setAttribute('aria-label', 'Marketing');
   el.innerHTML = '<div class="marca"><img src="../assets/logo-white.png" alt="Pret a Home" onerror="this.remove()"><div class="titulo">Marketing</div></div>' +
-    '<div class="links">' + (['admin', 'dueno'].includes(perfil.rol) ? it('../inicio.html', '← Inicio', 'portada') : '') + it('dashboard.html', 'Dashboard', 'dashboard') + it('scorecard.html', 'Scorecard', 'scorecard') + it('publicaciones.html', 'Publicaciones', 'publicaciones') + it('reposicion.html', 'Reposición', 'reposicion') + it('estrategias.html', 'Estrategias', 'estrategias') + it('tareas.html', 'Tareas', 'tareas') + it('publicidad.html', 'Publicidad', 'publicidad') + it('trafico.html', 'Tráfico', 'trafico') + '<span class="sp"></span></div>' +
+    '<div class="links">' + it('../inicio.html', '← Inicio', 'portada') + it('dashboard.html', 'Dashboard', 'dashboard') + it('scorecard.html', 'Scorecard', 'scorecard') + it('publicaciones.html', 'Publicaciones', 'publicaciones') + it('reposicion.html', 'Reposición', 'reposicion') + it('estrategias.html', 'Estrategias', 'estrategias') + it('tareas.html', 'Tareas', 'tareas') + it('publicidad.html', 'Publicidad', 'publicidad') + it('trafico.html', 'Tráfico', 'trafico') + '<span class="sp"></span></div>' +
     `<div class="usuario"><span>${esc(perfil.nombre)}</span><a href="#" id="salir">Salir</a></div>`;
   document.body.classList.add('panel');
   document.body.prepend(el);

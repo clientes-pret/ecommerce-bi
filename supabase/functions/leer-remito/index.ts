@@ -3,7 +3,7 @@
 // Lee con IA (Claude) las fotos de un remito de proveedor y devuelve los datos estructurados.
 // La llama la pantalla de recepción (reposicion/dashboard/proveedores/recibir.html) con el
 // token del usuario logueado (Supabase Auth). verify_jwt queda en true (default): la plataforma
-// rechaza requests sin sesión; además acá se exige que el usuario tenga rol en cc_perfiles.
+// rechaza requests sin sesión; además acá se exige que el usuario tenga Recepción o Gestión.
 // Secrets: ANTHROPIC_API_KEY (obligatorio), ANTHROPIC_MODEL (opcional).
 
 const CORS = {
@@ -49,10 +49,12 @@ Deno.serve(async (req) => {
   const auth = req.headers.get("authorization") ?? "";
   const url = Deno.env.get("SUPABASE_URL")!;
   const anon = Deno.env.get("SUPABASE_ANON_KEY")!;
-  const perfil = await fetch(`${url}/rest/v1/cc_perfiles?select=rol`, { headers: { apikey: anon, Authorization: auth } })
-    .then((r) => (r.ok ? r.json() : []))
-    .catch(() => []);
-  if (!Array.isArray(perfil) || perfil.length === 0) return json({ error: "Usuario sin permiso" }, 403);
+  const permitido = await fetch(`${url}/rest/v1/rpc/tiene_sistema`, {
+    method: "POST",
+    headers: { apikey: anon, Authorization: auth, "Content-Type": "application/json" },
+    body: JSON.stringify({ p_sistemas: ["recepcion", "gestion"] }),
+  }).then((r) => (r.ok ? r.json() : false)).catch(() => false);
+  if (permitido !== true) return json({ error: "Usuario sin permiso" }, 403);
 
   const key = Deno.env.get("ANTHROPIC_API_KEY");
   if (!key) return json({ error: "Falta el secret ANTHROPIC_API_KEY en Supabase" }, 500);

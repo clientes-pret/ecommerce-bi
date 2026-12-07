@@ -13,6 +13,7 @@
 // Credenciales: las mismas de Armado de pedidos (secrets ARMADO_CREDENCIALES, TN_*_TOKEN, ML_REV_CLIENT_*).
 // deno-lint-ignore-file no-explicit-any
 
+import { tieneSistema } from "../_shared/acceso.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { leerPaginado } from "../_shared/paginar.ts";
 import {
@@ -362,8 +363,8 @@ async function autorizado(req: Request, url: URL): Promise<boolean> {
   if (!jwt) return false;
   const { data, error } = await db.auth.getUser(jwt);
   if (error || !data.user) return false;
-  const p = ok<{ rol: string } | null>(await db.from("cc_perfiles").select("rol").eq("id", data.user.id).maybeSingle());
-  return !!p && ["admin", "dueno"].includes(p.rol);
+  const p = ok<{ rol: string; sistemas: string[] } | null>(await db.from("cc_perfiles").select("rol,sistemas").eq("id", data.user.id).maybeSingle());
+  return tieneSistema(p, "logistica");
 }
 
 Deno.serve(async (req) => {

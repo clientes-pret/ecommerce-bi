@@ -34,20 +34,18 @@
 <script type="module">
 import { sb, $, LINK_RECUPERO, qs, emailDeUsuario, esUsuarioSinEmail } from './app.js';
 import { ingresoGoogle } from '../proveedores/google.js';
-import { veVentasRevendedores, administraRevendedores } from './permiso.js';
 
 ingresoGoogle({ form: $('#f'), err: $('#err') });
 
 if (qs('sinacceso')) $('#err').textContent = 'Tu usuario todavía no está habilitado como revendedor. Avisale a Pret a Home.';
 if (qs('vencida')) $('#err').textContent = 'Tu sesión se cerró. Volvé a entrar con tu usuario y contraseña.';
 
-// Revendedor → catálogo. Alguien del equipo (admin/dueño) → administración. Cualquier otro usuario → sin acceso.
+// Revendedor → catálogo. Alguien del equipo → Inicio. Cualquier otro usuario → sin acceso.
 async function entrar(uid) {
   const { data: cu } = await sb.rpc('rev_mi_cuenta');
   if (cu?.length) { location.replace('catalogo.html'); return; }
   const { data: p } = await sb.from('cc_perfiles').select('rol').eq('id', uid).maybeSingle();
-  if (p && (['admin', 'dueno'].includes(p.rol) || await administraRevendedores(sb))) { location.replace('dashboard.html'); return; }
-  if (p && await veVentasRevendedores(sb)) { location.replace('consolidado.html'); return; }
+  if (p) { location.replace('../inicio.html'); return; } // alguien del equipo entra por Inicio
   await sb.auth.signOut({ scope: 'local' });
   $('#err').textContent = 'Tu usuario todavía no está habilitado como revendedor. Avisale a Pret a Home.';
   $('#ok').disabled = false;

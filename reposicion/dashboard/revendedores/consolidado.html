@@ -23,9 +23,8 @@ function menu(perfil) {
   const el = document.createElement('nav');
   el.className = 'side';
   el.setAttribute('aria-label', 'Ventas de revendedores');
-  const vuelta = perfil.rol === 'deposito' ? '← Recepción' : '← Inicio';
   el.innerHTML = '<div class="marca"><img src="../assets/logo-white.png" alt="Pret a Home" onerror="this.remove()"><div class="titulo">Revendedores</div></div>' +
-    `<div class="links"><a href="${rutaPara(perfil.rol)}">${vuelta}</a><a href="consolidado.html" class="on" aria-current="page">Ventas</a><span class="sp"></span></div>` +
+    `<div class="links"><a href="${rutaPara()}">← Inicio</a><a href="consolidado.html" class="on" aria-current="page">Ventas</a><span class="sp"></span></div>` +
     `<div class="usuario"><span>${esc(perfil.nombre)}</span><a href="#" id="salir">Salir</a></div>`;
   document.body.classList.add('panel');
   document.body.prepend(el);

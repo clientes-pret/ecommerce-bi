@@ -1,13 +1,15 @@
 // Reglas de la plataforma Usuarios y accesos (puras, sin red): quién puede dar o quitar qué.
 // Tests: deno test supabase/functions/usuarios-api/logic_test.ts
 
-export const ROLES_EQUIPO = ["dueno", "admin", "marketing", "mercadolibre", "deposito"];
+/** Dueño y admin entran a todo; "equipo" solo a los sistemas tildados. Los roles viejos (marketing, mercadolibre,
+ *  deposito) siguen guardados en quien ya los tenía, pero no dan acceso por sí solos. */
+export const ROLES_EQUIPO = ["dueno", "admin", "equipo"];
 export const ADMINISTRAN = ["dueno", "admin"];
 /** Permiso extra que se suma al rol: ver las ventas de revendedores, sin poder cambiar nada (función rev-ventas). */
 export const PERMISO_VENTAS = "rev_ventas";
-/** Paneles que se pueden sumar a un rol, con los mismos poderes que un administrador dentro de ese panel.
- *  Para agregar uno, primero tiene que respetarlo la base y las funciones de ese panel. "Usuarios y accesos" nunca. */
-export const PANELES: Record<string, string> = { panel_revendedores: "Revendedores" };
+/** Sistemas que se pueden tildar (mismas claves que la base y reposicion/dashboard/sistemas.js). "Usuarios y
+ *  accesos" no está: queda solo para dueños y administradores. */
+export const SISTEMAS = ["reposicion", "gestion", "logistica", "marketing", "operaciones", "mercadolibre", "recepcion", "kits", "revendedores"];
 export const DOMINIO_USUARIOS = "usuarios.revendedores.pretahome.com.ar";
 const DOMINIO_CHOFERES = "choferes.pretahome.invalid";
 
@@ -18,7 +20,7 @@ export type UsuarioAuth = {
   banned_until?: string | null;
   app_metadata?: { providers?: string[]; permisos?: unknown } | null;
 };
-export type Perfil = { id: string; nombre: string | null; rol: string | null };
+export type Perfil = { id: string; nombre: string | null; rol: string | null; sistemas?: string[] | null };
 export type Vinculo = { user_id: string; revendedor_id: number };
 export type Revendedor = { id: number; nickname: string | null };
 export type Quien = { id: string; rol: string };
@@ -34,7 +36,7 @@ export type Fila = {
   cuenta: string | null;
   google: boolean;
   ve_ventas: boolean;
-  paneles: string[];
+  sistemas: string[];
   ultimo_ingreso: string | null;
 };
 
@@ -56,7 +58,7 @@ export function armarLista(usuarios: UsuarioAuth[], perfiles: Perfil[], vinculos
       cuenta: r != null ? cuenta.get(r) ?? `Cuenta ${r}` : null,
       google: u.app_metadata?.providers?.includes("google") ?? false,
       ve_ventas: !!p && permisosDe(u.app_metadata).includes(PERMISO_VENTAS),
-      paneles: p ? permisosDe(u.app_metadata).filter((x) => Object.hasOwn(PANELES, x)) : [],
+      sistemas: (p?.sistemas ?? []).filter((x) => SISTEMAS.includes(x)),
       ultimo_ingreso: u.last_sign_in_at ?? null,
     };
   });
@@ -71,7 +73,7 @@ export function emailValido(v: unknown): string {
 }
 
 export type Alta =
-  | { email: string; tipo: "equipo"; nombre: string; rol: string }
+  | { email: string; tipo: "equipo"; nombre: string; rol: string; sistemas: string[] }
   | { email: string; tipo: "revendedor"; revendedor_id: number };
 
 export function validarAlta(quien: Quien, b: Record<string, unknown>, revendedores: Revendedor[]): Alta {
@@ -84,7 +86,10 @@ export function validarAlta(quien: Quien, b: Record<string, unknown>, revendedor
   if (b.tipo !== "equipo") throw new Error("Elegí si es del equipo o un revendedor.");
   const nombre = String(b.nombre ?? "").trim();
   if (!nombre || nombre.length > 60) throw new Error("Escribí el nombre de la persona (hasta 60 letras).");
-  return { email, tipo: "equipo", nombre, rol: validarRol(quien, b.rol) };
+  const rol = validarRol(quien, b.rol);
+  const sistemas = ADMINISTRAN.includes(rol) ? [] : SISTEMAS.filter((x) => Array.isArray(b.sistemas) && b.sistemas.includes(x));
+  if (!ADMINISTRAN.includes(rol) && !sistemas.length) throw new Error("Tildá al menos un sistema.");
+  return { email, tipo: "equipo", nombre, rol, sistemas };
 }
 
 export function validarRol(quien: Quien, v: unknown): string {
@@ -114,14 +119,14 @@ export function validarVentas(quien: Quien, destino: Fila, valor: unknown): bool
   return valor;
 }
 
-/** Dar o sacar un panel extra. Dueño y admin ya entran a todos por su rol. */
-export function validarPanel(quien: Quien, destino: Fila, panel: unknown, valor: unknown): { panel: string; dar: boolean } {
+/** Tildar o destildar un sistema. Dueño y admin ya entran a todos por su rol. */
+export function validarSistema(quien: Quien, destino: Fila, sistema: unknown, valor: unknown): { sistemas: string[]; sistema: string; dar: boolean } {
   puedeTocar(quien, destino);
-  if (destino.tipo !== "equipo") throw new Error("Los paneles son solo para alguien del equipo.");
+  if (destino.tipo !== "equipo") throw new Error("Los sistemas son solo para alguien del equipo.");
   if (ADMINISTRAN.includes(destino.rol ?? "")) throw new Error("Dueños y administradores ya entran a todo por su rol.");
-  if (typeof panel !== "string" || !Object.hasOwn(PANELES, panel)) throw new Error("Ese panel no se puede dar.");
-  if (typeof valor !== "boolean") throw new Error("Falta decir si se da o se saca el panel.");
-  return { panel, dar: valor };
+  if (typeof sistema !== "string" || !SISTEMAS.includes(sistema)) throw new Error("Ese sistema no se puede dar.");
+  if (typeof valor !== "boolean") throw new Error("Falta decir si se da o se saca.");
+  return { sistema, dar: valor, sistemas: conPermiso(destino.sistemas, sistema, valor) };
 }
 
 /** La lista de permisos que queda al dar o sacar uno, sin tocar los demás. */

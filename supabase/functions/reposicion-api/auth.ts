@@ -1,14 +1,14 @@
 // Quién puede usar la API de Reposición:
-//   * un usuario del panel (sesión de Supabase) con rol dueño o administrador, o
+//   * un usuario del panel (sesión de Supabase) dueño, administrador o con el sistema Reposición, o
 //   * la contraseña compartida (header X-App-Password), mientras dure la transición (27/11/2026).
 
-export const ROLES = ["admin", "dueno"];
+import { type PerfilAcceso, tieneSistema } from "../_shared/acceso.ts";
 
 export type Consultas = {
   /** id del usuario dueño del token, o null si el token no es de una sesión válida. */
   usuario: (token: string) => Promise<string | null>;
-  /** rol en cc_perfiles, o null. */
-  rol: (id: string) => Promise<string | null>;
+  /** perfil en cc_perfiles, o null. */
+  perfil: (id: string) => Promise<PerfilAcceso>;
 };
 
 export async function autorizado(req: Request, consultas: Consultas, password: string): Promise<boolean> {
@@ -17,7 +17,7 @@ export async function autorizado(req: Request, consultas: Consultas, password: s
   if (token) {
     try {
       const id = await consultas.usuario(token);
-      if (id && ROLES.includes((await consultas.rol(id)) ?? "")) return true;
+      if (id && tieneSistema(await consultas.perfil(id), "reposicion")) return true;
     } catch (e) {
       console.error("No se pudo validar la sesión", e);
     }

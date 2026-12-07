@@ -27,57 +27,52 @@
 <header class="barra"><img src="assets/logo-white.png" alt="Pret a Home"><div><span id="quien"></span><a href="#" id="salir" hidden>Salir</a></div></header>
 <div class="wrap" id="app"></div>
 <script type="module">
-import { sb, $, esc, rutaPara, salir } from './proveedores/app.js';
-import { administraRevendedores } from './revendedores/permiso.js';
+import { sb, $, esc, salir } from './proveedores/app.js';
+import { veVentasRevendedores } from './revendedores/permiso.js';
+import { esTotal, puede } from './sistemas.js';
 
-// Cada área con quién la puede abrir: los mismos roles que exige cada pantalla.
-const EQUIPO = ['admin', 'dueno'];
+// Cada tarjeta con el sistema que la habilita (ver sistemas.js). sis: null = solo dueño y administradores.
 const AREAS = [
-  { nombre: 'Reposición', texto: 'Qué pedir y qué mandar a Full, faltante por proveedor, ingresos y pedidos.', roles: EQUIPO, ir: 'hoy.html',
+  { sis: 'reposicion', nombre: 'Reposición', texto: 'Qué pedir y qué mandar a Full, faltante por proveedor, ingresos y pedidos.', ir: 'hoy.html',
     atajos: [['Qué hacer hoy', 'hoy.html'], ['Faltante por proveedor', 'proveedores/pendientes.html'], ['Ingresos recibidos', 'proveedores/ingresos.html'], ['Análisis de stock', 'proveedores/stock.html'], ['Tablero', 'index.html'], ['Productos estrella', 'index.html?vista=estrella'], ['Carrito', 'pedido.html'], ['Pedidos', 'historial_pedidos.html'], ['Quiebres', 'historial_quiebres.html']] },
-  { nombre: 'Gestión', texto: 'Proveedores, ventas, costos, equipo y resultados.', roles: EQUIPO, ir: 'proveedores/admin.html',
+  { sis: 'gestion', nombre: 'Gestión', texto: 'Proveedores, ventas, costos, equipo y resultados.', ir: 'proveedores/admin.html',
     atajos: [['Cuenta corriente', 'proveedores/proveedores.html'], ['Scorecard', 'proveedores/ventas.html'], ['P&L', 'proveedores/pyl.html']] },
-  { nombre: 'Logística', texto: 'Reparto propio: paquetes armados, asignación a choferes y zonas.', roles: EQUIPO, ir: 'logistica/paquetes.html',
+  { sis: 'logistica', nombre: 'Logística', texto: 'Reparto propio: paquetes armados, asignación a choferes y zonas.', ir: 'logistica/paquetes.html',
     atajos: [['Paquetes', 'logistica/paquetes.html'], ['Asignar', 'logistica/asignar.html'], ['Choferes', 'logistica/choferes.html'], ['Zonas', 'logistica/zonas.html']] },
-  { nombre: 'Marketing', texto: 'Resultados, publicaciones, publicidad y tareas.', roles: [...EQUIPO, 'marketing'], ir: 'marketing/dashboard.html',
+  { sis: 'marketing', nombre: 'Marketing', texto: 'Resultados, publicaciones, publicidad y tareas.', ir: 'marketing/dashboard.html',
     atajos: [['Scorecard', 'marketing/scorecard.html'], ['Publicaciones', 'marketing/publicaciones.html'], ['Publicidad', 'marketing/publicidad.html'], ['Tareas', 'marketing/tareas.html']] },
-  { nombre: 'Operaciones', texto: 'Armado y empaquetado de pedidos, devoluciones y Mercado Libre.', roles: EQUIPO, ir: 'operaciones/empaquetado.html',
-    atajos: [['Armado de pedidos', 'armado.html'], ['Empaquetado', 'operaciones/empaquetado.html'], ['Devoluciones', 'operaciones/devoluciones.html'], ['Stock perdido', 'operaciones/perdido.html'], ['Mercado Libre', 'operaciones/mercadolibre.html']] },
-  { nombre: 'Kits Mercado Libre', texto: 'Kits propuestos para Pret a Home: revisarlos, publicarlos y ponerles imagen.', roles: EQUIPO, ir: 'kits/index.html',
+  { sis: 'operaciones', nombre: 'Operaciones', texto: 'Armado y empaquetado de pedidos, devoluciones y stock perdido.', ir: 'operaciones/empaquetado.html',
+    atajos: [['Armado de pedidos', 'armado.html'], ['Empaquetado', 'operaciones/empaquetado.html'], ['Devoluciones', 'operaciones/devoluciones.html'], ['Stock perdido', 'operaciones/perdido.html']] },
+  { sis: 'mercadolibre', nombre: 'Mercado Libre', texto: 'Control diario: reclamos, envíos y medidas.', ir: 'operaciones/mercadolibre.html', atajos: [] },
+  { sis: 'recepcion', nombre: 'Recepción de mercadería', texto: 'Controlar lo que llega de los proveedores.', ir: 'proveedores/recibir.html', atajos: [] },
+  { sis: 'kits', nombre: 'Kits Mercado Libre', texto: 'Kits propuestos para Pret a Home: revisarlos, publicarlos y ponerles imagen.', ir: 'kits/index.html',
     atajos: [['Propuestas', 'kits/index.html'], ['Publicados', 'kits/index.html?vista=publicada'], ['Descartados', 'kits/index.html?vista=descartada']] },
-  { nombre: 'Revendedores', texto: 'Sus ventas, publicaciones vinculadas y cuentas.', roles: EQUIPO, ir: 'revendedores/dashboard.html',
+  { sis: 'revendedores', nombre: 'Revendedores', texto: 'Sus ventas, publicaciones vinculadas y cuentas.', ir: 'revendedores/dashboard.html',
     atajos: [['Publicaciones vinculadas', 'revendedores/vinculadas.html'], ['Ventas', 'revendedores/ventas.html'], ['Administración', 'revendedores/admin.html']] },
-  { nombre: 'Usuarios y accesos', texto: 'Quién puede entrar a la plataforma y a qué: autorizar y quitar emails.', roles: EQUIPO, ir: 'usuarios/index.html',
+  { sis: null, nombre: 'Usuarios y accesos', texto: 'Quién puede entrar a la plataforma y a qué: autorizar y quitar emails.', ir: 'usuarios/index.html',
     atajos: [['Usuarios', 'usuarios/index.html']] },
 ];
-
-// Pantalla propia de cada rol, para quien además tiene un panel extra.
-const PROPIA = { deposito: ['Recepción de mercadería', 'Controlar lo que llega de los proveedores.'], marketing: ['Marketing', 'Resultados, publicaciones, publicidad y tareas.'], mercadolibre: ['Mercado Libre', 'Control diario de Mercado Libre.'] };
 
 const alIngreso = () => location.replace('proveedores/index.html?volver=inicio.html');
 const { data } = await sb.auth.getSession();
 if (!data.session) alIngreso();
 else {
-  const { data: p, error } = await sb.from('cc_perfiles').select('nombre,rol').eq('id', data.session.user.id).maybeSingle();
+  const { data: p, error } = await sb.from('cc_perfiles').select('nombre,rol,sistemas').eq('id', data.session.user.id).maybeSingle();
   if (error) $('#app').innerHTML = `<p class="err">No pude revisar tu usuario: ${esc(error.message)}. Probá recargar.</p>`;
   else if (!p) { await sb.auth.signOut({ scope: 'local' }); alIngreso(); }
   else {
-    let mias = AREAS.filter((a) => a.roles.includes(p.rol));
-    if (!EQUIPO.includes(p.rol) && await administraRevendedores(sb)) {
-      const [nombre, texto] = PROPIA[p.rol] || ['Mi pantalla', ''];
-      mias = [{ nombre, texto, ir: rutaPara(p.rol), atajos: [] }, AREAS.find((a) => a.nombre === 'Revendedores')];
-    }
-    // Quien tiene una sola pantalla (depósito, Mercado Libre, marketing) va directo, como antes.
-    if (!EQUIPO.includes(p.rol) && mias.length < 2) location.replace(rutaPara(p.rol));
-    else {
+      const mias = AREAS.filter((a) => puede(p, a.sis));
+      // Permiso aparte de solo lectura, para quien no administra Revendedores.
+      if (!esTotal(p) && !puede(p, 'revendedores') && await veVentasRevendedores(sb))
+        mias.push({ nombre: 'Ventas de revendedores', texto: 'Cuánto vendió cada uno. Solo para mirar.', ir: 'revendedores/consolidado.html', atajos: [] });
       $('#quien').textContent = p.nombre;
       $('#salir').hidden = false;
       $('#salir').onclick = (e) => { e.preventDefault(); salir(); };
       $('#app').innerHTML = `<h1>Inicio</h1><p class="muted" style="margin:0">¿A dónde querés ir?</p><div class="areas">${mias.map((a) => `<section class="area">
         <div><h2>${a.nombre}</h2><p>${a.texto}</p></div>
         <nav class="atajos" aria-label="Atajos de ${a.nombre}">${a.atajos.map(([t, h]) => `<a href="${h}">${esc(t)}</a>`).join('')}</nav>
-        <a class="btn primary" href="${a.ir}">Entrar a ${a.nombre}</a></section>`).join('')}</div>`;
-    }
+        <a class="btn primary" href="${a.ir}">Entrar a ${a.nombre}</a></section>`).join('')}</div>` +
+        (mias.length ? '' : '<p>Todavía no tenés ningún sistema activado. Pedile a Pret a Home que te lo active.</p>');
   }
 }
 </script>

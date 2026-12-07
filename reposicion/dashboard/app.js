@@ -12,9 +12,8 @@ function getUser() {
 }
 
 // ─── Ingreso ────────────────────────────────────────────────────────────────
-// Se entra con el usuario del panel (el mismo de Proveedores; solo dueño y administradores). La contraseña
+// Se entra con el usuario del panel (dueño, administradores o quien tenga el sistema Reposición). La contraseña
 // compartida sigue sirviendo hasta que se confirme que todos entran bien (27/11/2026); después se saca.
-const RM_ROLES = ["admin", "dueno"];
 let rmPanelPromise = null;
 let rmPerfil = null;     // {id, nombre, email, permitido}
 let rmLoginPromise = null;
@@ -29,8 +28,8 @@ async function rmSesion() {
     if (!data.session) return null;
     const u = data.session.user;
     if (!rmPerfil || rmPerfil.id !== u.id) {
-      const { data: p } = await sb.from("cc_perfiles").select("nombre,rol").eq("id", u.id).maybeSingle();
-      rmPerfil = { id: u.id, nombre: p?.nombre || u.email, email: u.email, permitido: !!p && RM_ROLES.includes(p.rol) };
+      const { data: p } = await sb.from("cc_perfiles").select("nombre,rol,sistemas").eq("id", u.id).maybeSingle();
+      rmPerfil = { id: u.id, nombre: p?.nombre || u.email, email: u.email, permitido: (await import("./sistemas.js")).puede(p, "reposicion") };
       if (rmPerfil.permitido) localStorage.setItem(USER_KEY, u.email); // queda como autor de pedidos y cambios
     }
     rmPintarUsuario();
@@ -63,7 +62,7 @@ function ensureLoginOverlay(sesion) {
   overlay.className = "rm-login";
   const volver = (location.pathname.split("/").pop() || "index.html") + location.search;
   const aviso = sesion && !sesion.permitido
-    ? "Tu usuario no tiene acceso a Reposición. Entrá con uno de administrador."
+    ? "Tu usuario no tiene activado Reposición."
     : "Entrá con tu usuario del panel, el mismo de Proveedores.";
   overlay.innerHTML = `
     <div class="rm-caja">

@@ -12,6 +12,7 @@
 // Y el proceso por detrás: la base lo dispara cada minuto con ?t=<token> (pg_cron → disparar_rev_funcion) y publica lo
 // pendiente de la cola. Todo lo que manda el navegador se vuelve a controlar acá (ver nucleo.ts y logic.ts).
 
+import { tieneSistema } from "../_shared/acceso.ts";
 import { COLUMNAS_REVENDEDOR, type Revendedor, tokenValido } from "../_shared/rev_ml.ts";
 import { esMarcaPropia, GANANCIA_NETA_POR_DEFECTO, leerMedidas, leerOpcionesMasivas, leerPedido, MAX_PRODUCTOS_POR_LOTE, TIPOS_VENTA, type TipoVenta } from "./logic.ts";
 import {
@@ -64,10 +65,8 @@ async function quienLlama(req: Request): Promise<Quien | Response> {
     if (!rev) return fallo("No encontré tu cuenta.", 403);
     return { rev: rev as Revendedor, admin: false };
   }
-  const { data: perfil } = await supabase.from("cc_perfiles").select("rol").eq("id", u.user.id).maybeSingle();
-  // También quien tiene el panel Revendedores tildado en Usuarios y accesos (app_metadata recién leído del servidor).
-  const permisos = u.user.app_metadata?.permisos;
-  if (perfil && (["admin", "dueno"].includes(String(perfil.rol)) || (Array.isArray(permisos) && permisos.includes("panel_revendedores")))) return { rev: null, admin: true };
+  const { data: perfil } = await supabase.from("cc_perfiles").select("rol,sistemas").eq("id", u.user.id).maybeSingle();
+  if (tieneSistema(perfil, "revendedores")) return { rev: null, admin: true };
   return fallo("Tu usuario no tiene acceso.", 403);
 }
 

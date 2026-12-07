@@ -9,6 +9,7 @@
 //   POST {accion: "foto", id} + "foto" (multipart)                  → pone la imagen en un kit publicado
 //   POST {accion: "descartar" | "restaurar" | "liberar", id}
 // deno-lint-ignore-file no-explicit-any
+import { tieneSistema } from "../_shared/acceso.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { type Deps, type Foto, marcar, Pedido, publicar, revisar, subirImagen } from "./nucleo.ts";
 
@@ -107,8 +108,8 @@ Deno.serve(async (req) => {
     const jwt = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
     const { data: u } = jwt ? await servicio.auth.getUser(jwt) : { data: { user: null } };
     if (!u.user) return json({ error: "Tenés que volver a entrar." }, 401);
-    const { data: perfil } = await servicio.from("cc_perfiles").select("nombre,rol").eq("id", u.user.id).maybeSingle();
-    if (!perfil || !["admin", "dueno"].includes(perfil.rol)) return json({ error: "Tu usuario no puede publicar kits." }, 403);
+    const { data: perfil } = await servicio.from("cc_perfiles").select("nombre,rol,sistemas").eq("id", u.user.id).maybeSingle();
+    if (!perfil || !tieneSistema(perfil, "kits")) return json({ error: "Tu usuario no puede publicar kits." }, 403);
 
     const { body, foto } = await entrada(req);
     const quien = { nombre: perfil.nombre };

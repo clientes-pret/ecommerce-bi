@@ -1,4 +1,4 @@
-import { armarLista, conPermiso, emailValido, puedeTocar, validarAlta, validarPanel, validarRol, validarVentas, yaTieneAcceso } from "./logic.ts";
+import { armarLista, conPermiso, emailValido, puedeTocar, validarAlta, validarSistema, validarRol, validarVentas, yaTieneAcceso } from "./logic.ts";
 
 function igual(a: unknown, b: unknown) {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${JSON.stringify(a)} ≠ ${JSON.stringify(b)}`);
@@ -37,7 +37,9 @@ Deno.test("email", () => {
 });
 
 Deno.test("alta de equipo y de revendedor", () => {
-  igual(validarAlta(admin, { email: "a@x.com", tipo: "equipo", nombre: " Ana ", rol: "marketing" }, REVS), { email: "a@x.com", tipo: "equipo", nombre: "Ana", rol: "marketing" });
+  igual(validarAlta(admin, { email: "a@x.com", tipo: "equipo", nombre: " Ana ", rol: "equipo", sistemas: ["marketing", "x"] }, REVS), { email: "a@x.com", tipo: "equipo", nombre: "Ana", rol: "equipo", sistemas: ["marketing"] });
+  falla(() => validarAlta(admin, { email: "a@x.com", tipo: "equipo", nombre: "Ana", rol: "equipo" }, REVS), "al menos un sistema");
+  falla(() => validarRol(admin, "marketing"), "Elegí un rol");
   igual(validarAlta(admin, { email: "a@x.com", tipo: "revendedor", revendedor_id: "4" }, REVS), { email: "a@x.com", tipo: "revendedor", revendedor_id: 4 });
   falla(() => validarAlta(admin, { email: "a@x.com", tipo: "revendedor", revendedor_id: 9 }, REVS), "cuenta del revendedor");
   falla(() => validarAlta(admin, { email: "a@x.com", tipo: "equipo", nombre: "", rol: "admin" }, REVS), "nombre");
@@ -78,17 +80,18 @@ Deno.test("los choferes de Logística no aparecen ni se pueden autorizar acá", 
   falla(() => emailValido("mauro@choferes.pretahome.invalid"), "chofer");
 });
 
-Deno.test("paneles extra: solo equipo sin rol total, y solo los que existen", () => {
-  const [dep, adm] = armarLista(
-    [{ id: "m", email: "m@x.com", app_metadata: { permisos: ["panel_revendedores", "rev_ventas", "panel_inventado"] } }, { id: "a2", email: "a@x.com" }],
-    [{ id: "m", nombre: "M", rol: "deposito" }, { id: "a2", nombre: "A", rol: "admin" }],
+Deno.test("sistemas: solo equipo sin rol total, y solo los que existen", () => {
+  const [m, adm] = armarLista(
+    [{ id: "m", email: "m@x.com" }, { id: "a2", email: "a@x.com" }],
+    [{ id: "m", nombre: "M", rol: "mercadolibre", sistemas: ["mercadolibre", "inventado"] }, { id: "a2", nombre: "A", rol: "admin" }],
     [],
     [],
   );
-  igual(dep.paneles, ["panel_revendedores"]);
-  igual(validarPanel(admin, dep, "panel_revendedores", false), { panel: "panel_revendedores", dar: false });
-  falla(() => validarPanel(admin, dep, "panel_usuarios", true), "no se puede dar");
-  falla(() => validarPanel(admin, adm, "panel_revendedores", true), "por su rol");
-  falla(() => validarPanel(admin, lista[1], "panel_revendedores", true), "alguien del equipo");
-  falla(() => validarPanel({ id: "m", rol: "admin" }, dep, "panel_revendedores", true), "tu propio acceso");
+  igual(m.sistemas, ["mercadolibre"]);
+  igual(validarSistema(admin, m, "revendedores", true).sistemas, ["mercadolibre", "revendedores"]);
+  igual(validarSistema(admin, m, "mercadolibre", false).sistemas, []);
+  falla(() => validarSistema(admin, m, "usuarios", true), "no se puede dar");
+  falla(() => validarSistema(admin, adm, "kits", true), "por su rol");
+  falla(() => validarSistema(admin, lista[1], "kits", true), "alguien del equipo");
+  falla(() => validarSistema({ id: "m", rol: "admin" }, m, "kits", true), "tu propio acceso");
 });

@@ -29,8 +29,8 @@ async function autorizado(req: Request): Promise<boolean> {
   if (!token) return false;
   const { data, error } = await db.auth.getUser(token);
   if (error || !data.user) return false;
-  const p = ok(await db.from("cc_perfiles").select("rol").eq("id", data.user.id).maybeSingle()) as { rol: string } | null;
-  return puedeVer(p?.rol, data.user.app_metadata);
+  const p = ok(await db.from("cc_perfiles").select("rol,sistemas").eq("id", data.user.id).maybeSingle()) as { rol: string; sistemas: string[] } | null;
+  return puedeVer(p?.rol, data.user.app_metadata, p?.sistemas);
 }
 
 /** Paginado de a 1000 con orden fijo (sin orden se repiten y se pierden filas). */

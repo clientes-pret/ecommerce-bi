@@ -7,14 +7,14 @@
 //   POST {accion: "autorizar", email, tipo, nombre?, rol?, revendedor_id?}
 //   POST {accion: "rol", id, rol}                               → cambia el rol de alguien del equipo
 //   POST {accion: "ventas", id, ver}                            → da o saca "ver ventas de revendedores" (solo lectura)
-//   POST {accion: "panel", id, panel, dar}                      → suma o saca un panel entero (ver PANELES)
+//   POST {accion: "sistema", id, sistema, dar}                  → tilda o destilda un sistema (ver SISTEMAS)
 //   POST {accion: "quitar", id}                                 → le saca todo acceso y bloquea el usuario
 //
 // El usuario nunca se borra (lo que cargó queda a su nombre): quitar = sin rol ni cuenta, y bloqueado.
 // Al autorizar se pone una contraseña al azar que nadie conoce: se entra con Google.
 // deno-lint-ignore-file no-explicit-any
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
-import { ADMINISTRAN, armarLista, conPermiso, type Fila, PERMISO_VENTAS, permisosDe, puedeTocar, type Quien, validarAlta, validarPanel, validarRol, validarVentas, yaTieneAcceso, type UsuarioAuth } from "./logic.ts";
+import { ADMINISTRAN, armarLista, conPermiso, type Fila, PERMISO_VENTAS, permisosDe, puedeTocar, type Quien, validarAlta, validarSistema, validarRol, validarVentas, yaTieneAcceso, type UsuarioAuth } from "./logic.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -47,7 +47,7 @@ async function leer() {
     if (d.users.length < 200) break;
   }
   const [perfiles, vinculos, revendedores] = await Promise.all([
-    db.from("cc_perfiles").select("id,nombre,rol").order("id").then(ok),
+    db.from("cc_perfiles").select("id,nombre,rol,sistemas").order("id").then(ok),
     db.from("rev_usuarios").select("user_id,revendedor_id").order("user_id").then(ok),
     db.from("rev_revendedores").select("id,nickname").order("id").then(ok),
   ]) as [any[], any[], any[]];
@@ -71,7 +71,7 @@ async function autorizar(quien: Quien, b: Record<string, unknown>) {
     const d = ok(await db.auth.admin.createUser({ email: alta.email, password: claveAlAzar(), email_confirm: true })) as { user: { id: string } };
     id = d.user.id;
   }
-  if (alta.tipo === "equipo") ok(await db.from("cc_perfiles").insert({ id, nombre: alta.nombre, rol: alta.rol }));
+  if (alta.tipo === "equipo") ok(await db.from("cc_perfiles").insert({ id, nombre: alta.nombre, rol: alta.rol, sistemas: alta.sistemas }));
   else ok(await db.from("rev_usuarios").insert({ user_id: id, revendedor_id: alta.revendedor_id }));
   console.log(`acceso dado: ${id} (${alta.tipo}) por ${quien.id}`);
 }
@@ -99,12 +99,11 @@ async function darVentas(quien: Quien, b: Record<string, unknown>) {
   console.log(`ventas de revendedores ${ver ? "dado" : "sacado"}: ${f.id} por ${quien.id}`);
 }
 
-async function darPanel(quien: Quien, b: Record<string, unknown>) {
+async function darSistema(quien: Quien, b: Record<string, unknown>) {
   const f = await destino(quien, b.id);
-  const { panel, dar } = validarPanel(quien, f, b.panel, b.dar);
-  const d = ok(await db.auth.admin.getUserById(f.id)) as { user: UsuarioAuth };
-  ok(await db.auth.admin.updateUserById(f.id, { app_metadata: { permisos: conPermiso(permisosDe(d.user.app_metadata), panel, dar) } }));
-  console.log(`${panel} ${dar ? "dado" : "sacado"}: ${f.id} por ${quien.id}`);
+  const { sistema, dar, sistemas } = validarSistema(quien, f, b.sistema, b.dar);
+  ok(await db.from("cc_perfiles").update({ sistemas }).eq("id", f.id));
+  console.log(`sistema ${sistema} ${dar ? "dado" : "sacado"}: ${f.id} por ${quien.id}`);
 }
 
 async function quitar(quien: Quien, b: Record<string, unknown>) {
@@ -123,7 +122,7 @@ Deno.serve(async (req) => {
     const quien = await quienLlama(req);
     if (!quien) return json({ error: "Solo dueño o administrador." }, 403);
     const b = await req.json().catch(() => ({}));
-    const acciones: Record<string, (q: Quien, b: Record<string, unknown>) => Promise<void>> = { autorizar, rol: cambiarRol, ventas: darVentas, panel: darPanel, quitar };
+    const acciones: Record<string, (q: Quien, b: Record<string, unknown>) => Promise<void>> = { autorizar, rol: cambiarRol, ventas: darVentas, sistema: darSistema, quitar };
     if (b.accion !== "listar") {
       if (!Object.hasOwn(acciones, b.accion)) return json({ error: "Acción desconocida." }, 400);
       await acciones[b.accion](quien, b);

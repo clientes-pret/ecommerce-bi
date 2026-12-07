@@ -129,7 +129,7 @@ function celdaRevision(item, cta, desde) {
   const r = ultimaRevision(item);
   const vigente = r && (!desde || new Date(r.created_at) > new Date(desde));
   const previa = r ? `<div class="small muted">${vigente ? '✓ ' : 'Antes: '}${esc(r.autor_nombre || '')} · ${conHora(r.created_at)}${r.nota ? ` · “${esc(r.nota)}”` : ''}
-    ${r.autor === perfil.id || perfil.rol !== 'mercadolibre' ? ` · <a href="#" data-borrar="${r.id}">deshacer</a>` : ''}</div>` : '';
+    ${r.autor === perfil.id || perfil.rol === 'admin' || perfil.rol === 'dueno' ? ` · <a href="#" data-borrar="${r.id}">deshacer</a>` : ''}</div>` : '';
   return previa + (vigente ? '' : `<button type="button" class="btn sm" data-revisar="${esc(item)}" data-cta="${cta}">Marcar revisado</button>`);
 }
 const revisada = (item, desde) => { const r = ultimaRevision(item); return !!r && (!desde || new Date(r.created_at) > new Date(desde)); };

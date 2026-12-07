@@ -27,11 +27,10 @@
 <div class="narrow" id="app"></div>
 <script type="module">
 import { sb, $, esc, guard, salir, fechaHora, achicar } from './app.js';
-import { veVentasRevendedores, administraRevendedores } from '../revendedores/permiso.js';
+import { veVentasRevendedores } from '../revendedores/permiso.js';
 
 const perfil = await guard(['deposito', 'admin', 'dueno']);
 const app = $('#app');
-let adminRev = false; // panel extra: administra Revendedores
 let veVentas = false; // permiso extra: ver las ventas de revendedores (llega un momento después de abrir)
 
 // ---------- Estado ----------
@@ -60,7 +59,7 @@ async function cargarPend() {
 // ---------- Pantalla base ----------
 function cabecera() {
   return `<div class="row between" style="margin-bottom:8px"><div><b>Hola ${esc(perfil.nombre)}</b><div class="muted small">Recepción de mercadería</div></div>
-    <div class="row">${adminRev ? '<a class="btn sm" href="../revendedores/dashboard.html">Revendedores</a>' : veVentas ? '<a class="btn sm" href="../revendedores/consolidado.html">Ventas revendedores</a>' : ''}${perfil.rol !== 'deposito' ? '<a class="btn sm" href="admin.html">Panel</a>' : ''}<button class="btn sm" id="salir">Salir</button></div></div>`;
+    <div class="row">${veVentas ? '<a class="btn sm" href="../revendedores/consolidado.html">Ventas revendedores</a>' : ''}<a class="btn sm" href="../inicio.html">Inicio</a><button class="btn sm" id="salir">Salir</button></div></div>`;
 }
 function barra() {
   const n = { proveedor: 1, contar: 2, confirmar: 3 }[S.paso];
@@ -354,7 +353,6 @@ async function abrirDetalle(id) {
 await cargarRecientes();
 render();
 veVentasRevendedores(sb).then((v) => { veVentas = v; if (v && S.paso === 'inicio') render(); }).catch(() => {});
-administraRevendedores(sb).then((v) => { adminRev = v; if (v && S.paso === 'inicio') render(); }).catch(() => {});
 </script>
 </body>
 </html>

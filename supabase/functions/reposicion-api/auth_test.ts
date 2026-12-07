@@ -6,9 +6,10 @@ function igual(a: unknown, b: unknown, msg = "") {
 }
 const USUARIOS: Record<string, string> = { "t-dueno": "1", "t-admin": "2", "t-marketing": "3", "t-deposito": "4", "t-revendedor": "5" };
 const ROL: Record<string, string> = { "1": "dueno", "2": "admin", "3": "marketing", "4": "deposito" };
+const SISTEMAS: Record<string, string[]> = { "3": ["marketing"], "4": ["recepcion"] };
 const consultas: Consultas = {
   usuario: (t) => Promise.resolve(USUARIOS[t] ?? null),
-  rol: (id) => Promise.resolve(ROL[id] ?? null),
+  perfil: (id) => Promise.resolve(ROL[id] ? { rol: ROL[id], sistemas: SISTEMAS[id] ?? [] } : null),
 };
 const pedir = (h: Record<string, string>) => new Request("http://x/reposicion-api/productos", { headers: h });
 const CLAVE = "clave-de-prueba";
@@ -24,6 +25,11 @@ Deno.test("otros roles, revendedores y tokens cualquiera no entran con sesión",
   igual(await autorizado(pedir({}), consultas, CLAVE), false, "sin nada");
 });
 
+Deno.test("con el sistema Reposición tildado entra, sea cual sea su rol", async () => {
+  const conRepo: Consultas = { ...consultas, perfil: () => Promise.resolve({ rol: "equipo", sistemas: ["reposicion"] }) };
+  igual(await autorizado(pedir({ Authorization: "Bearer t-deposito" }), conRepo, CLAVE), true);
+});
+
 Deno.test("la contraseña compartida sigue sirviendo", async () => {
   igual(await autorizado(pedir({ "X-App-Password": CLAVE }), consultas, CLAVE), true);
   igual(await autorizado(pedir({ "X-App-Password": "otra" }), consultas, CLAVE), false);
@@ -31,7 +37,7 @@ Deno.test("la contraseña compartida sigue sirviendo", async () => {
 });
 
 Deno.test("si falla la validación de la sesión no se abre la puerta", async () => {
-  const rotas: Consultas = { usuario: () => Promise.reject(new Error("caído")), rol: () => Promise.resolve("dueno") };
+  const rotas: Consultas = { usuario: () => Promise.reject(new Error("caído")), perfil: () => Promise.resolve({ rol: "dueno" }) };
   const original = console.error; console.error = () => {};
   igual(await autorizado(pedir({ Authorization: "Bearer t-dueno" }), rotas, CLAVE), false);
   console.error = original;

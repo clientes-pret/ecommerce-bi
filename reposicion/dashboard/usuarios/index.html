@@ -11,6 +11,8 @@
     .us-cab { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; align-items: flex-start; }
     .us-rol { width: auto; min-height: 34px; padding: 4px 10px; font-size: 13px; }
     .us-extra { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; font-size: 12px; font-weight: 400; text-transform: none; letter-spacing: 0; }
+    .us-sis { min-width: 210px; border: 0; padding: 0; margin: 0; }
+    fieldset.us-sis { margin-top: 12px; }
     .us-extra input { width: auto; min-height: 0; margin: 0; }
     .us-aviso { border-radius: 8px; padding: 10px 14px; margin: 0 0 16px; background: var(--line-soft); }
     .us-aviso.malo { background: var(--bad-bg); color: var(--bad); }
@@ -32,16 +34,17 @@
 // Usuarios y accesos: quién puede entrar, con qué permiso. Todo pasa por la función usuarios-api, que solo
 // responde a dueño y administradores y vuelve a controlar cada regla.
 import { sb, $, $$, esc, guard, salir, fecha } from '../proveedores/app.js';
+import { SISTEMAS, esTotal } from '../sistemas.js';
 const perfil = await guard(['admin', 'dueno']);
 
 // rol → [nombre, a qué entra, orden]
 const ROLES = {
   dueno: ['Dueño', 'Todo', 1],
   admin: ['Administrador', 'Todo', 2],
-  marketing: ['Marketing', 'Solo Marketing', 3],
-  mercadolibre: ['Mercado Libre', 'Solo el control diario de Mercado Libre', 4],
-  deposito: ['Depósito', 'Solo la recepción de mercadería', 5],
+  equipo: ['Equipo', 'Solo los sistemas que tildes', 3],
 };
+// Quien tiene un rol viejo (Marketing, Depósito, Mercado Libre) se muestra como Equipo.
+const rolDe = (u) => (esTotal(u) ? u.rol : 'equipo');
 let datos = null; // { yo, usuarios, revendedores }
 
 function menu() {
@@ -69,7 +72,7 @@ async function api(body, reintento = true) {
   return data;
 }
 
-const nombreRol = (r) => ROLES[r]?.[0] || r;
+const nombreRol = (r) => ROLES[r]?.[0] || 'Equipo';
 const ingreso = (d) => (d ? fecha(new Date(d).toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' })) : '<span class="chip warn">Nunca ingresó</span>');
 const forma = (u) => (u.google ? '<span class="chip ok">Ya usa Google</span>' : '<span class="chip">Contraseña</span>');
 const orden = (a, b) => String(a).localeCompare(String(b), 'es', { sensitivity: 'base' });
@@ -77,10 +80,10 @@ const orden = (a, b) => String(a).localeCompare(String(b), 'es', { sensitivity: 
 const editable = (u) => u.id !== datos.yo.id && (u.rol !== 'dueno' || datos.yo.rol === 'dueno');
 const rolesQuePuedoDar = () => Object.keys(ROLES).filter((r) => r !== 'dueno' || datos.yo.rol === 'dueno');
 const opcionesRol = (actual, conDetalle = true) => rolesQuePuedoDar().map((r) => `<option value="${r}" ${r === actual ? 'selected' : ''}>${ROLES[r][0]}${conDetalle ? ' · ' + ROLES[r][1] : ''}</option>`).join('');
-const ventasCasilla = (u) => (u.rol === 'dueno' || u.rol === 'admin' ? '' : `<label class="us-extra"><input type="checkbox" data-ventas="${u.id}" ${u.ve_ventas ? 'checked' : ''} ${editable(u) ? '' : 'disabled'}> Ve ventas de revendedores</label>`);
-// Paneles que se suman al rol (los mismos que acepta usuarios-api). Todo lo que se puede hacer adentro queda habilitado.
-const PANELES = { panel_revendedores: ['Administra Revendedores', 'Entra a todo Revendedores: registrar pagos, cambiar margen, colchón, condiciones y precios, activar o invitar revendedores y cambiarles la contraseña.'] };
-const panelesCasillas = (u) => (u.rol === 'dueno' || u.rol === 'admin' ? '' : Object.entries(PANELES).map(([k, [t]]) => `<label class="us-extra"><input type="checkbox" data-panel="${k}" data-id="${u.id}" ${u.paneles?.includes(k) ? 'checked' : ''} ${editable(u) ? '' : 'disabled'}> ${t}</label>`).join(''));
+const casilla = (attrs, marcada, activa, texto) => `<label class="us-extra"><input type="checkbox" ${attrs} ${marcada ? 'checked' : ''} ${activa ? '' : 'disabled'}> ${texto}</label>`;
+const ventasCasilla = (u) => (u.sistemas.includes('revendedores') ? '' : casilla(`data-ventas="${u.id}"`, u.ve_ventas, editable(u), 'Solo mirar ventas de revendedores'));
+const sistemasDe = (u) => (esTotal(u) ? '<span class="muted small">Todos</span>'
+  : `<div class="us-sis">${SISTEMAS.map(([k, t]) => casilla(`data-sis="${k}" data-id="${u.id}"`, u.sistemas.includes(k), editable(u), t)).join('')}${ventasCasilla(u)}</div>`);
 const quitarBtn = (u) => (editable(u) ? `<button class="btn sm danger" data-quitar="${u.id}" aria-label="Quitar acceso a ${esc(u.usuario)}">Quitar acceso</button>`
   : `<span class="muted small">${u.id === datos.yo.id ? 'Sos vos' : 'Solo otro dueño'}</span>`);
 
@@ -92,7 +95,7 @@ function tabla(titulo, bajada, cabeceras, filas, vacio) {
 
 function pintar() {
   const us = datos.usuarios;
-  const equipo = us.filter((u) => u.tipo === 'equipo').sort((a, b) => ROLES[a.rol]?.[2] - ROLES[b.rol]?.[2] || orden(a.nombre, b.nombre));
+  const equipo = us.filter((u) => u.tipo === 'equipo').sort((a, b) => ROLES[rolDe(a)][2] - ROLES[rolDe(b)][2] || orden(a.nombre, b.nombre));
   const rev = us.filter((u) => u.tipo === 'revendedor').sort((a, b) => orden(a.cuenta, b.cuenta) || orden(a.usuario, b.usuario));
   const sin = us.filter((u) => u.tipo === 'sin_acceso').sort((a, b) => orden(a.usuario, b.usuario));
   const conAcceso = [...equipo, ...rev], google = conAcceso.filter((u) => u.google).length;
@@ -102,9 +105,10 @@ function pintar() {
     ${kpi('Equipo', equipo.length, 'con un rol')}
     ${kpi('Revendedores', rev.length, 'usuarios del portal')}
     ${kpi('Ya usan Google', `${google} de ${conAcceso.length}`, 'entraron alguna vez con Google')}</div>
-  ${tabla('Equipo', 'El rol define a qué entra cada persona', ['Nombre', 'Usuario', 'Rol', 'Entra con', 'Último ingreso', 'Acceso'],
+  ${tabla('Equipo', 'Dueño y administrador entran a todo; el resto, a lo que tildes', ['Nombre', 'Usuario', 'Rol', 'Sistemas', 'Entra con', 'Último ingreso', 'Acceso'],
     equipo.map((u) => `<tr><th scope="row" class="tit">${esc(u.nombre || u.usuario)}</th><td data-label="Usuario">${esc(u.usuario)}</td>
-      <td data-label="Rol">${editable(u) ? `<select class="us-rol" data-rol="${u.id}" title="${esc(ROLES[u.rol]?.[1])}" aria-label="Rol de ${esc(u.nombre || u.usuario)}">${opcionesRol(u.rol, false)}</select>` : `<span class="chip cuadro info">${esc(nombreRol(u.rol))}</span>`}${panelesCasillas(u)}${u.paneles?.includes('panel_revendedores') ? '' : ventasCasilla(u)}</td>
+      <td data-label="Rol">${editable(u) ? `<select class="us-rol" data-rol="${u.id}" title="${ROLES[rolDe(u)][1]}" aria-label="Rol de ${esc(u.nombre || u.usuario)}">${opcionesRol(rolDe(u), false)}</select>` : `<span class="chip cuadro info">${esc(nombreRol(u.rol))}</span>`}</td>
+      <td data-label="Sistemas">${sistemasDe(u)}</td>
       <td data-label="Entra con">${forma(u)}</td><td data-label="Último ingreso">${ingreso(u.ultimo_ingreso)}</td><td data-label="Acceso">${quitarBtn(u)}</td></tr>`),
     'No hay usuarios del equipo.')}
   ${tabla('Revendedores', 'Cada usuario ve solo su cuenta', ['Cuenta', 'Usuario', 'Entra con', 'Último ingreso', 'Acceso'],
@@ -119,9 +123,9 @@ function pintar() {
 
   $$('[data-rol]').forEach((s) => (s.onchange = async () => {
     const u = us.find((x) => x.id === s.dataset.rol), nuevo = s.value;
-    if (!confirm(`¿Cambiar el rol de ${u.nombre || u.usuario} de ${nombreRol(u.rol)} a ${nombreRol(nuevo)}?`)) { s.value = u.rol; return; }
+    if (!confirm(`¿Cambiar el rol de ${u.nombre || u.usuario} de ${nombreRol(u.rol)} a ${nombreRol(nuevo)}?`)) { s.value = rolDe(u); return; }
     s.disabled = true;
-    if (!(await hacer({ accion: 'rol', id: u.id, rol: nuevo }, `Rol de ${u.nombre || u.usuario} cambiado.`))) { s.value = u.rol; s.disabled = false; }
+    if (!(await hacer({ accion: 'rol', id: u.id, rol: nuevo }, `Rol de ${u.nombre || u.usuario} cambiado.`))) { s.value = rolDe(u); s.disabled = false; }
   }));
   $$('[data-ventas]').forEach((c) => (c.onchange = async () => {
     const u = us.find((x) => x.id === c.dataset.ventas), ver = c.checked, quien = u.nombre || u.usuario;
@@ -129,11 +133,12 @@ function pintar() {
     c.disabled = true;
     if (!(await hacer({ accion: 'ventas', id: u.id, ver }, ver ? `${quien} ya puede ver las ventas de revendedores.` : `${quien} ya no ve las ventas de revendedores.`))) { c.checked = !ver; c.disabled = false; }
   }));
-  $$('[data-panel]').forEach((c) => (c.onchange = async () => {
-    const u = us.find((x) => x.id === c.dataset.id), dar = c.checked, quien = u.nombre || u.usuario, [titulo, detalle] = PANELES[c.dataset.panel];
-    if (!confirm(dar ? `¿${titulo}: se lo damos a ${quien}?\n${detalle}` : `¿Sacarle a ${quien} «${titulo}»?`)) { c.checked = !dar; return; }
+  $$('[data-sis]').forEach((c) => (c.onchange = async () => {
+    const u = us.find((x) => x.id === c.dataset.id), dar = c.checked, quien = u.nombre || u.usuario, titulo = SISTEMAS.find(([k]) => k === c.dataset.sis)[1];
+    // Dar un sistema habilita todo lo que hay adentro (ver y cambiar): se confirma. Sacarlo, también.
+    if (!confirm(dar ? `¿Darle «${titulo}» a ${quien}?\nVa a poder ver y cambiar todo lo que hay en ese sistema.` : `¿Sacarle «${titulo}» a ${quien}?`)) { c.checked = !dar; return; }
     c.disabled = true;
-    if (!(await hacer({ accion: 'panel', id: u.id, panel: c.dataset.panel, dar }, dar ? `Listo: ${quien} ya tiene «${titulo}».` : `${quien} ya no tiene «${titulo}».`))) { c.checked = !dar; c.disabled = false; }
+    if (!(await hacer({ accion: 'sistema', id: u.id, sistema: c.dataset.sis, dar }, dar ? `Listo: ${quien} ya tiene «${titulo}».` : `${quien} ya no tiene «${titulo}».`))) { c.checked = !dar; c.disabled = false; }
   }));
   $$('[data-quitar]').forEach((b) => (b.onclick = async () => {
     const u = us.find((x) => x.id === b.dataset.quitar);
@@ -162,17 +167,19 @@ function abrirAlta(email = '') {
     <label for="aEmail">Email de Google</label><input type="email" id="aEmail" value="${esc(email)}" autocomplete="off" required>
     <label for="aTipo">Quién es</label><select id="aTipo"><option value="equipo">Del equipo</option><option value="revendedor">Revendedor</option></select>
     <div id="boxEquipo"><label for="aNombre">Nombre</label><input type="text" id="aNombre" maxlength="60">
-      <label for="aRol">Rol</label><select id="aRol"><option value="">Elegí un rol…</option>${opcionesRol('')}</select></div>
+      <label for="aRol">Rol</label><select id="aRol">${opcionesRol('equipo')}</select>
+      <fieldset id="aSis" class="us-sis"><legend>Sistemas</legend>${SISTEMAS.map(([k, t]) => casilla(`name="aSis" value="${k}"`, false, true, t)).join('')}</fieldset></div>
     <div id="boxRev" hidden><label for="aRev">Cuenta del revendedor</label><select id="aRev"><option value="">Elegí la cuenta…</option>${cuentas.map((r) => `<option value="${r.id}">${esc(r.nickname || 'Cuenta ' + r.id)}</option>`).join('')}</select></div>
     <p class="err" id="aErr" role="alert"></p>
     <div class="us-pie"><button type="button" class="btn" id="aNo">Cancelar</button><button class="btn primary" id="aOk">Autorizar</button></div></form>`;
   const tipo = () => { const rev = $('#aTipo', dlg).value === 'revendedor'; $('#boxRev', dlg).hidden = !rev; $('#boxEquipo', dlg).hidden = rev; };
   $('#aTipo', dlg).onchange = tipo;
+  $('#aRol', dlg).onchange = () => { $('#aSis', dlg).hidden = $('#aRol', dlg).value !== 'equipo'; };
   $('#aNo', dlg).onclick = () => dlg.close();
   $('#fa', dlg).onsubmit = async (e) => {
     e.preventDefault();
     const body = { accion: 'autorizar', email: $('#aEmail', dlg).value.trim(), tipo: $('#aTipo', dlg).value,
-      nombre: $('#aNombre', dlg).value.trim(), rol: $('#aRol', dlg).value, revendedor_id: $('#aRev', dlg).value };
+      nombre: $('#aNombre', dlg).value.trim(), rol: $('#aRol', dlg).value, sistemas: $$('[name=aSis]:checked', dlg).map((c) => c.value), revendedor_id: $('#aRev', dlg).value };
     $('#aErr', dlg).textContent = ''; $('#aOk', dlg).disabled = true;
     try { datos = await api(body); dlg.close(); pintar(); avisar(`Listo: ${body.email} ya puede entrar con Google.`); }
     catch (x) { $('#aErr', dlg).textContent = x.message; $('#aOk', dlg).disabled = false; }
