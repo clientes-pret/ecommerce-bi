@@ -20,7 +20,7 @@ export const cargarAsignaciones = async () => new Map((await leerTodo('mkt_estra
 
 // "Ganancia 15 a 40 % sobre el costo · según el semáforo · lista para mostrar 20 % OFF"
 export function resumenConfig(cfg) {
-  const lista = cfg.lista_modo === 'mult' ? `lista = costo × ${String(cfg.mult_lista).replace('.', ',')}` : `lista para mostrar ${cfg.off_pct} % OFF`;
+  const lista = cfg.lista_modo === 'actual' ? 'lista fija (la de la tienda)' : cfg.lista_modo === 'mult' ? `lista = costo × ${String(cfg.mult_lista).replace('.', ',')}` : `lista para mostrar ${cfg.off_pct} % OFF`;
   return `Ganancia ${cfg.roi_min} a ${cfg.roi_max} % sobre el costo · ${DECIDE[cfg.decide].toLowerCase()} · ${lista}`;
 }
 

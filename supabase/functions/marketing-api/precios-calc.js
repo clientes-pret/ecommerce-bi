@@ -10,7 +10,7 @@ export const PUNTO_SEMAFORO = { killer: 1, potencial: 0.4, impulsar: 0.4, rojo: 
 export const CONFIG_BASE = {
   roi_min: 15, roi_max: 40,                 // ganancia buscada sobre el costo, en %
   decide: 'semaforo',                       // semaforo | minimo | medio | maximo
-  lista_modo: 'off', off_pct: 20,           // precio de lista: para mostrar X % OFF, o 'mult' = costo × mult_lista
+  lista_modo: 'off', off_pct: 20,           // precio de lista: para mostrar X % OFF, 'mult' = costo × mult_lista, o 'actual' = no se toca
   mult_lista: 3,
   redondeo: 100,
   transfer_off: 30,                         // descuento extra pagando por transferencia, en %
@@ -77,18 +77,22 @@ export function calcularVariante(v, cfg, medios, semaforo) {
   const costo = Number(v.costo);
   if (!(costo > 0)) return { motivo: 'sin costo' };
   if (problema(cfg, medios)) return { motivo: 'estrategia incompleta' };
+  const precioActual = Number(v.precio) || 0;
+  const fija = cfg.lista_modo === 'actual';
+  if (fija && !(precioActual > 0)) return { motivo: 'sin precio publicado' };
   const peor = peorMedio(medios, cfg), roi = roiObjetivo(cfg, semaforo);
   const promo = redondearArriba((costo * (1 + roi / 100)) / peor.f, cfg.redondeo);
-  let lista = cfg.lista_modo === 'mult' ? redondearArriba(costo * Number(cfg.mult_lista), cfg.redondeo)
+  let lista = fija ? precioActual : cfg.lista_modo === 'mult' ? redondearArriba(costo * Number(cfg.mult_lista), cfg.redondeo)
     : redondearArriba(promo / (1 - Number(cfg.off_pct) / 100), cfg.redondeo);
-  if (lista < promo) lista = promo;
-  const precioActual = Number(v.precio) || 0;
+  // Si el de lista no alcanza para la ganancia buscada, sube hasta el precio necesario (sin descuento).
+  const listaCorta = lista < promo;
+  if (listaCorta) lista = promo;
   const actual = Number(v.promo) > 0 && Number(v.promo) < precioActual ? Number(v.promo) : precioActual;
   const roiDe = (p) => (p > 0 ? ((p * peor.f - costo) / costo) * 100 : null);
   const transfer = mediosElegidos(medios, cfg).find((m) => m.medio === 'Transferencia');
   const roiTransfer = (p) => (transfer && p > 0 ? ((p * factor(transfer, cfg) - costo) / costo) * 100 : null);
   return {
-    costo, lista, promo: lista > promo ? promo : null, final: promo, off: lista > promo ? (1 - promo / lista) * 100 : 0,
+    costo, lista, listaSube: fija && listaCorta, promo: lista > promo ? promo : null, final: promo, off: lista > promo ? (1 - promo / lista) * 100 : 0,
     roiBuscado: roi, roiNuevo: roiDe(promo), roiActual: roiDe(actual), roiTransferNuevo: roiTransfer(promo), roiTransferActual: roiTransfer(actual),
     listaActual: precioActual, finalActual: actual, cambio: actual > 0 ? (promo / actual - 1) * 100 : null,
     peor: nombreMedio(peor.m), gananciaNueva: promo * peor.f - costo, gananciaActual: actual > 0 ? actual * peor.f - costo : null,

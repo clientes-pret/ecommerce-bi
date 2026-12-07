@@ -65,3 +65,14 @@ Deno.test('resumen del producto pondera por stock', () => {
   if (!(r.roiActual > 50)) throw new Error('debía pesar más la variante con 9 en stock');
   igual(r.pierdeHoy, false);
 });
+
+Deno.test('lista fija: queda el de la tienda y solo cambia el descuento; si no alcanza, sube sin descuento', () => {
+  const cfg = { ...SIN_EXTRAS, lista_modo: 'actual', roi_min: 15, roi_max: 40 };
+  const v = { costo: 20000, precio: 60000, promo: 48000 };
+  const killer = calcularVariante(v, cfg, MEDIOS, 'killer'), dormida = calcularVariante(v, cfg, MEDIOS, 'rojo');
+  igual([killer.lista, dormida.lista, killer.listaSube], [60000, 60000, false]);
+  if (!(dormida.off > killer.off)) throw new Error('la dormida debía mostrar más descuento');
+  const corta = calcularVariante({ costo: 20000, precio: 30000, promo: null }, cfg, MEDIOS, 'rojo');
+  igual([corta.lista, corta.promo, corta.listaSube], [33400, null, true]);
+  igual(calcularVariante({ costo: 20000, precio: 0 }, cfg, MEDIOS, 'rojo'), { motivo: 'sin precio publicado' });
+});

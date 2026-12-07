@@ -28,7 +28,7 @@ try { [base, asignadas] = await Promise.all([cargarBase(), cargarAsignaciones()]
 catch (e) { $('#app').innerHTML = `<div class="cabecera"><div><h1>Estrategias de precio</h1></div></div>` + sinDatos(e); throw e; }
 
 let ed = null;                       // estrategia en edición: {id|null, nombre, config}
-const prueba = { costo: 20000, semaforo: 'killer' };
+const prueba = { costo: 20000, lista: 60000, semaforo: 'killer' };
 const cuantos = (id) => [...asignadas.values()].filter((x) => x === id).length;
 const totalMonto = () => base.medios.reduce((a, m) => a + m.monto, 0);
 const nueva = () => ({ id: null, nombre: '', config: { ...CONFIG_BASE, publicidad_pct: base.publicidad ?? 0 } });
@@ -81,8 +81,8 @@ function pintarEditor() {
       <div class="seg mk-segw" role="group">${Object.entries(DECIDE).map(([k, t]) => `<button type="button" data-decide="${k}" aria-pressed="${c.decide === k}">${t}</button>`).join('')}</div>
       <p class="muted small" id="explDecide" style="margin:8px 0 0">${c.decide === 'semaforo' ? 'Killer usa la ganancia máxima; Con potencial y A impulsar, un 40 % del rango; Dormidas, la mínima.' : 'Todos los productos usan el mismo punto del rango, sin mirar el semáforo.'}</p></div>
     <div class="card"><h2>2. Precio de lista (el tachado)</h2>
-      <div class="seg mk-segw" role="group"><button type="button" data-lista="off" aria-pressed="${c.lista_modo === 'off'}">Mostrar un % OFF</button><button type="button" data-lista="mult" aria-pressed="${c.lista_modo === 'mult'}">Costo × un número</button></div>
-      <div class="mk-par" style="margin-top:12px">${c.lista_modo === 'off' ? campo('off_pct', 'Descuento a mostrar', { paso: '1', ayuda: 'Hoy en la tienda lo habitual es 20 %.' }) : campo('mult_lista', 'Multiplicador sobre el costo', { suf: '×', ayuda: 'Hoy en la tienda lo habitual es 3.' })}
+      <div class="seg mk-segw" role="group"><button type="button" data-lista="actual" aria-pressed="${c.lista_modo === 'actual'}">El que ya tiene la tienda</button><button type="button" data-lista="off" aria-pressed="${c.lista_modo === 'off'}">Mostrar un % OFF</button><button type="button" data-lista="mult" aria-pressed="${c.lista_modo === 'mult'}">Costo × un número</button></div>
+      <div class="mk-par" style="margin-top:12px">${c.lista_modo === 'actual' ? '<p class="muted small" style="margin:0">El precio tachado no se toca: solo cambia el promocional, y con él el % OFF. Si no alcanza para la ganancia buscada, sube hasta el precio necesario y queda sin descuento.</p>' : c.lista_modo === 'off' ? campo('off_pct', 'Descuento a mostrar', { paso: '1', ayuda: 'Hoy en la tienda lo habitual es 20 %.' }) : campo('mult_lista', 'Multiplicador sobre el costo', { suf: '×', ayuda: 'Hoy en la tienda lo habitual es 3.' })}
         <label class="mk-campo"><span>Redondear hacia arriba a</span><select data-k="redondeo">${[1, 10, 100, 1000].map((r) => `<option value="${r}" ${+c.redondeo === r ? 'selected' : ''}>$${n0(r)}</option>`).join('')}</select></label></div></div>
     <div class="card"><h2>3. Formas de pago</h2>
       <div class="mk-par">${campo('transfer_off', 'Descuento pagando por transferencia', { paso: '1' })}</div>
@@ -100,6 +100,7 @@ function pintarEditor() {
   </div>
   <div><div class="card mk-fija"><h2>Probalo con un producto</h2>
     <div class="mk-par"><label class="mk-campo"><span>Costo del producto</span><span class="mk-in"><input type="number" step="100" inputmode="numeric" id="pcosto" value="${prueba.costo}"><i>$</i></span></label>
+      ${c.lista_modo === 'actual' ? `<label class="mk-campo"><span>Precio de lista hoy</span><span class="mk-in"><input type="number" step="100" inputmode="numeric" id="plista" value="${prueba.lista}"><i>$</i></span></label>` : ''}
       <label class="mk-campo"><span>Color del semáforo</span><select id="psem">${Object.keys(PUNTO_SEMAFORO).map((k) => `<option value="${k}" ${prueba.semaforo === k ? 'selected' : ''}>${esc(SEM[k][0])}</option>`).join('')}</select></label></div>
     <div id="res"></div></div></div>
   </div>`;
@@ -111,6 +112,7 @@ function pintarEditor() {
   $$('[data-lista]').forEach((b) => { b.onclick = () => { ed.config.lista_modo = b.dataset.lista; pintarEditor(); }; });
   $$('[data-medio]').forEach((i) => { i.onchange = () => { ed.config.medios = $$('[data-medio]').filter((x) => x.checked).map((x) => x.dataset.medio); pintarPrueba(); }; });
   $('#pcosto').oninput = (e) => { prueba.costo = numero(e.target.value); pintarPrueba(); };
+  if ($('#plista')) $('#plista').oninput = (e) => { prueba.lista = numero(e.target.value); pintarPrueba(); };
   $('#psem').onchange = (e) => { prueba.semaforo = e.target.value; pintarPrueba(); };
   $('#guardar').onclick = () => guardar(false);
   $('#guardarElegir').onclick = () => guardar(true);
@@ -126,10 +128,10 @@ function pintarEditor() {
 function pintarPrueba() {
   const c = ed.config, mal = problema(c, base.medios);
   if (mal) { $('#res').innerHTML = `<div class="mk-aviso" style="margin:12px 0 0">${esc(mal)}</div>`; return; }
-  const r = calcularVariante({ costo: prueba.costo, precio: 0 }, c, base.medios, prueba.semaforo);
-  if (r.motivo) { $('#res').innerHTML = '<p class="muted small" style="margin-top:12px">Poné un costo para ver los precios.</p>'; return; }
-  const min = calcularVariante({ costo: prueba.costo, precio: 0 }, { ...c, decide: 'minimo' }, base.medios, prueba.semaforo);
-  const max = calcularVariante({ costo: prueba.costo, precio: 0 }, { ...c, decide: 'maximo' }, base.medios, prueba.semaforo);
+  const r = calcularVariante({ costo: prueba.costo, precio: prueba.lista }, c, base.medios, prueba.semaforo);
+  if (r.motivo) { $('#res').innerHTML = `<p class="muted small" style="margin-top:12px">Poné ${r.motivo === 'sin costo' ? 'un costo' : 'el precio de lista'} para ver los precios.</p>`; return; }
+  const min = calcularVariante({ costo: prueba.costo, precio: prueba.lista }, { ...c, decide: 'minimo' }, base.medios, prueba.semaforo);
+  const max = calcularVariante({ costo: prueba.costo, precio: prueba.lista }, { ...c, decide: 'maximo' }, base.medios, prueba.semaforo);
   const filas = detalle(r.final, r.costo, base.medios, c);
   $('#res').innerHTML = `
     <div class="mk-precios"><div><span>Precio de lista</span><b class="tachado">${r.promo ? peso(r.lista) : '—'}</b></div><div><span>Precio promocional${r.off ? ` · ${pct(r.off, 0)} OFF` : ''}</span><b>${peso(r.final)}</b></div></div>
