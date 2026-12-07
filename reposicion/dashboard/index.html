@@ -22,8 +22,6 @@
   button:disabled { opacity: 0.5; cursor: default; }
   label.chk { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
   .toppanel { padding: 16px 20px 0; }
-  .toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 14px 0; }
-  .toolbar-right { display: flex; gap: 8px; align-items: center; margin-left: auto; }
   .filtros-alerta { display: flex; gap: 14px; flex-wrap: wrap; padding: 0 0 14px; font-size: 13px; color: var(--muted); }
   .filtros-alerta label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
   main { padding: 0 20px 20px; overflow-x: auto; }
@@ -108,14 +106,44 @@
   #tabla .pedir { display: inline-block; min-width: 40px; padding: 3px 9px; border-radius: 6px; background: #E6F1FB; color: #0C447C; font-weight: 700; }
   #tabla .nada { color: #A5A29A; }
   #tabla .badge.suave { white-space: nowrap; }
+
+  /* Encabezado: título y actualización arriba, filtros en un recuadro, acciones al tildar */
+  .cabecera { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+  .actualizado { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 12px; }
+  .panel-filtros { background: #fff; border: 1px solid var(--border); border-radius: 12px; }
+  .fila-filtros { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 12px; }
+  .fila-filtros + .fila-filtros { border-top: 1px solid var(--suave); }
+  .panel-filtros input[type=text]#buscador { flex: 1 1 240px; }
+  .filtros-alerta { color: var(--text); }
+  .filtros-alerta label.chip-estado, label.chip-opcion { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 4px 12px; border: 1px solid var(--borde-fuerte); border-radius: 999px; font-size: 13px; cursor: pointer; user-select: none; }
+  .chip-estado input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .chip-estado i { width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
+  .chip-estado:not(:has(input:checked)) { color: #8A877E; border-style: dashed; background: var(--bg); text-decoration: line-through; }
+  .chip-estado:not(:has(input:checked)) i { background: transparent; border: 2px solid #B4B2A9; }
+  .chip-estado:has(input:focus-visible) { outline: 2px solid var(--accent); }
+  .opciones .leyenda-pedido { margin-left: auto; }
+  button.limpiar, button.limpiar:hover:not(:disabled) { background: transparent; color: var(--accent); }
+  button.limpiar:hover:not(:disabled) { text-decoration: underline; }
+  .barra-resultados { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 12px 0 2px; padding: 8px 12px; border-radius: 12px; border: 1px solid transparent; min-height: 52px; }
+  .barra-resultados.con-seleccion { background: var(--accent-bg); border-color: #B5CBF3; }
+  .ayuda-seleccion { margin-left: auto; font-size: 12px; color: var(--muted); }
+  .acciones-seleccion { display: none; margin-left: auto; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .con-seleccion .ayuda-seleccion { display: none; }
+  .con-seleccion .acciones-seleccion { display: flex; }
+  @media (max-width: 760px) {
+    .fila-filtros select { flex: 1 1 45%; min-width: 0; }
+    .opciones .leyenda-pedido, .ayuda-seleccion, .acciones-seleccion { margin-left: 0; }
+  }
 </style>
 </head>
 <body>
 <div class="toppanel">
-  <h1 id="titulo">📦 Reposición — Tablero</h1>
-  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:2px 0 8px;">
-    <div id="ultimaActualizacion" class="muted"></div>
-    <button class="secondary" id="btnStockAhora" title="Vuelve a leer el stock de depósito de Ecomm-App (tarda unos 30 segundos)">⚡ Actualizar stock ahora</button>
+  <div class="cabecera">
+    <h1 id="titulo">📦 Reposición — Tablero</h1>
+    <div class="actualizado">
+      <div id="ultimaActualizacion" class="muted"></div>
+      <button class="secondary" id="btnStockAhora" title="Vuelve a leer el stock de depósito de Ecomm-App (tarda unos 30 segundos)">⚡ Actualizar stock ahora</button>
+    </div>
   </div>
   <div id="barraEstrella">
     <div class="estrella-chips" id="estrellaChips"></div>
@@ -137,8 +165,9 @@
       </div>
     </div>
   </div>
-  <div class="toolbar">
-    <input type="text" id="buscador" placeholder="Buscar por SKU o producto…">
+  <div class="panel-filtros">
+    <div class="fila-filtros">
+      <input type="text" id="buscador" placeholder="Buscar por SKU o producto…">
     <select id="filtroVista">
       <option value="necesita" selected>Necesita reposición</option>
       <option value="todos">Todos los productos</option>
@@ -154,29 +183,35 @@
       <option value="stock">Ordenar: mayor stock (depósito + Full)</option>
       <option value="__col" hidden>Ordenar: por columna</option>
     </select>
-    <label class="chk"><input type="checkbox" id="ocultarSolicitados" checked> Ocultar ya solicitados</label>
-    <span class="leyenda-pedido"><span class="punto-pedido" style="cursor:default"></span>= ya solicitado (pasá el mouse para ver la fecha)</span>
-    <button class="secondary" id="btnExcluirEstrella" aria-pressed="false" title="Oculta del tablero los productos de los grupos estrella (los definidos en ⭐ Productos estrella)">⭐ Excluir productos estrella</button>
-    <button class="secondary" id="btnLimpiarFiltros" title="Vuelve buscador, proveedor, categoría, orden y vista a sus valores por defecto">✕ Limpiar filtros</button>
-    <div class="toolbar-right">
-      <button class="secondary" id="btnArmarPedido" disabled>🧾 Armar pedido (0)</button>
+    </div>
+    <div class="fila-filtros filtros-alerta">
+        <label class="chip-estado" style="--c:#7A1F2B"><input type="checkbox" class="filtro-alerta" value="🔴 SIN STOCK" checked><i></i>Sin stock</label>
+        <label class="chip-estado" style="--c:#E0522F"><input type="checkbox" class="filtro-alerta" value="🔴 CRÍTICO" checked><i></i>Crítico</label>
+        <label class="chip-estado" style="--c:#378ADD"><input type="checkbox" class="filtro-alerta" value="🔄 Mover stock a Full" checked><i></i>Mover a Full</label>
+        <label class="chip-estado" style="--c:#E2A21A"><input type="checkbox" class="filtro-alerta" value="🟡 BAJO" checked><i></i>Bajo</label>
+        <label class="chip-estado" style="--c:#2E8B57"><input type="checkbox" class="filtro-alerta" value="🟢 OK" checked><i></i>OK</label>
+        <label class="chip-estado" style="--c:#8A877E"><input type="checkbox" class="filtro-alerta" value="⚫ Sin ventas con stock" checked><i></i>Sin ventas con stock</label>
+        <label class="chip-estado" style="--c:#4A3F5C"><input type="checkbox" class="filtro-alerta" value="⚫ Sin stock +60 d" checked><i></i>Sin stock +60 d</label>
+    </div>
+    <div class="fila-filtros opciones">
+      <label class="chip-opcion"><input type="checkbox" id="ocultarSolicitados" checked> Ocultar ya solicitados</label>
+      <button class="secondary" id="btnExcluirEstrella" aria-pressed="false" title="Oculta del tablero los productos de los grupos estrella (los definidos en ⭐ Productos estrella)">⭐ Excluir productos estrella</button>
+      <button class="limpiar" id="btnLimpiarFiltros" title="Vuelve buscador, proveedor, categoría, orden y vista a sus valores por defecto">✕ Limpiar filtros</button>
+      <span class="leyenda-pedido"><span class="punto-pedido" style="cursor:default"></span>ya solicitado (pasá el mouse para ver la fecha)</span>
+    </div>
+  </div>
+  <div class="barra-resultados" id="barraResultados">
+    <strong id="contador"></strong>
+    <button class="secondary" id="btnRefrescar">↻ Refrescar</button>
+    <span class="ayuda-seleccion">Tildá productos para armar un pedido, cambiarles el proveedor o sacarlos de la lista</span>
+    <div class="acciones-seleccion">
+      <button id="btnArmarPedido" disabled>🧾 Armar pedido (0)</button>
       <button class="secondary" id="btnTemporadaMasivo" disabled title="Oculta los productos tildados del tablero hasta que elijas verlos en el filtro “Fuera de temporada”">🍂 Fuera de temporada (0)</button>
       <button class="secondary" id="btnDescontinuarMasivo" disabled>🚫 Descontinuar (0)</button>
       <select id="selectProveedorMasivo" disabled style="max-width:150px"><option value="">Asignar proveedor…</option></select>
       <input type="text" id="inputProveedorMasivoOtro" placeholder="Nombre del proveedor…" style="display:none;width:130px">
       <button class="secondary" id="btnAsignarProveedorMasivo" disabled>👤 Asignar (0)</button>
-      <span id="contador" class="muted"></span>
-      <button class="secondary" id="btnRefrescar">↻ Refrescar</button>
     </div>
-  </div>
-  <div class="filtros-alerta">
-    <label><input type="checkbox" class="filtro-alerta" value="🔴 SIN STOCK" checked> 🔴 Sin stock</label>
-    <label><input type="checkbox" class="filtro-alerta" value="🔴 CRÍTICO" checked> 🔴 Crítico</label>
-    <label><input type="checkbox" class="filtro-alerta" value="🔄 Mover stock a Full" checked> 🔄 Mover stock</label>
-    <label><input type="checkbox" class="filtro-alerta" value="🟡 BAJO" checked> 🟡 Bajo</label>
-    <label><input type="checkbox" class="filtro-alerta" value="🟢 OK" checked> 🟢 OK</label>
-    <label><input type="checkbox" class="filtro-alerta" value="⚫ Sin ventas con stock" checked> ⚫ Sin ventas con stock</label>
-    <label><input type="checkbox" class="filtro-alerta" value="⚫ Sin stock +60 d" checked> ⚫ Sin stock +60 d</label>
   </div>
 </div>
 <main>
@@ -1389,6 +1424,7 @@ function actualizarBotonesMasivos() {
   btnDescontinuar.disabled = n === 0;
   selectProveedor.disabled = n === 0;
   btnAsignarProveedor.disabled = n === 0;
+  document.getElementById("barraResultados").classList.toggle("con-seleccion", n > 0);
 }
 
 function actualizarBarraCarrito() {
