@@ -7,7 +7,7 @@
 //   3. Cada cambio queda registrado ANTES de escribir (pendiente) y después se marca aplicado o con error.
 //   4. Deshacer solo vuelve atrás un precio que sigue igual a como lo dejó ese cambio.
 // deno-lint-ignore-file no-explicit-any
-import { calcularVariante, problema } from "./precios-calc.js";
+import { calcularVariante, problema, redondearArriba } from "./precios-calc.js";
 
 export const MAX_VARIANTES = 40; // por pedido: la función tiene un tiempo máximo y Tienda Nube limita a ~2 cambios por segundo
 export const MAX_PRODUCTOS_REVISAR = 200;
@@ -98,6 +98,33 @@ export async function revisar(deps: Deps, pedido: { estrategia_id: number; produ
 
 type ParaAplicar = { product_id: number; color: string; variant_id: number; precio_antes: number; promo_antes: number | null; lista: number; promo: number | null };
 
+// Registra y escribe un precio. Devuelve el problema en palabras, o null si quedó como se pidió.
+async function escribirUno(
+  deps: Deps, de: { estrategia: { id: number; nombre: string }; lote: string; quien: { id: string | null; nombre: string } },
+  p: Producto, v: Variante, n: { lista: number; promo: number | null },
+): Promise<string | null> {
+  const [fila] = await deps.registrar([{
+    lote: de.lote, usuario: de.quien.id, usuario_nombre: de.quien.nombre, estrategia_id: de.estrategia.id, estrategia_nombre: de.estrategia.nombre,
+    product_id: p.id, producto: p.nombre, variant_id: v.id, variante: v.nombre, sku: v.sku, costo: v.costo,
+    precio_antes: v.precio, promo_antes: v.promo, precio_despues: n.lista, promo_despues: n.promo, estado: "pendiente",
+  }]);
+  try {
+    const guardado = await deps.escribir(p.id, v.id, n.lista, n.promo);
+    if (!igual(guardado.precio, n.lista) || !igual(guardado.promo, n.promo)) {
+      const detalle = `La tienda guardó otro precio: ${guardado.precio ?? "—"} / ${guardado.promo ?? "sin promocional"}.`;
+      // Quedó escrito algo distinto de lo pedido: se registra lo que quedó, así "deshacer" lo puede volver atrás.
+      await deps.marcar(fila.id, { estado: "aplicado", precio_despues: guardado.precio, promo_despues: guardado.promo, detalle });
+      return detalle;
+    }
+    await deps.marcar(fila.id, { estado: "aplicado" });
+    return null;
+  } catch (e) {
+    const detalle = `No se pudo cambiar: ${(e as Error).message}`;
+    await deps.marcar(fila.id, { estado: "error", detalle });
+    return detalle;
+  }
+}
+
 export async function aplicar(deps: Deps, pedido: { estrategia_id: number; lote: string; cambios: ParaAplicar[] }, quien: { id: string; nombre: string }) {
   const cambios = pedido.cambios || [];
   if (!cambios.length) throw new Pedido("No hay precios para cambiar.");
@@ -118,28 +145,10 @@ export async function aplicar(deps: Deps, pedido: { estrategia_id: number; lote:
       if (n.motivo) { falla(`No se puede calcular: ${n.motivo}.`); continue; }
       if (!igual(n.lista, num(c.lista)) || !igual(n.promo, num(c.promo))) { falla("La cuenta cambió (costo, comisiones o estrategia) desde que lo revisaste."); continue; }
       if (!n.cambia) { resultados.push({ product_id: pid, variant_id: v.id, ok: true, detalle: "Ya tenía ese precio." }); continue; }
-      const [fila] = await deps.registrar([{
-        lote: pedido.lote, usuario: quien.id, usuario_nombre: quien.nombre, estrategia_id: estrategia.id, estrategia_nombre: estrategia.nombre,
-        product_id: pid, producto: p.nombre, variant_id: v.id, variante: v.nombre, sku: v.sku, costo: v.costo,
-        precio_antes: v.precio, promo_antes: v.promo, precio_despues: n.lista, promo_despues: n.promo, estado: "pendiente",
-      }]);
-      try {
-        const guardado = await deps.escribir(pid, v.id, n.lista, n.promo);
-        if (!igual(guardado.precio, n.lista) || !igual(guardado.promo, n.promo)) {
-          const detalle = `La tienda guardó otro precio: ${guardado.precio ?? "—"} / ${guardado.promo ?? "sin promocional"}.`;
-          // Quedó escrito algo distinto de lo pedido: se registra lo que quedó, así "deshacer" lo puede volver atrás.
-          await deps.marcar(fila.id, { estado: "aplicado", precio_despues: guardado.precio, promo_despues: guardado.promo, detalle });
-          falla(detalle);
-          continue;
-        }
-        await deps.marcar(fila.id, { estado: "aplicado" });
-        hechos.set(v.id, { precio: n.lista, promo: n.promo });
-        resultados.push({ product_id: pid, variant_id: v.id, ok: true });
-      } catch (e) {
-        const detalle = `No se pudo cambiar: ${(e as Error).message}`;
-        await deps.marcar(fila.id, { estado: "error", detalle });
-        falla(detalle);
-      }
+      const mal = await escribirUno(deps, { estrategia, lote: pedido.lote, quien }, p, v, n);
+      if (mal) { falla(mal); continue; }
+      hechos.set(v.id, { precio: n.lista, promo: n.promo });
+      resultados.push({ product_id: pid, variant_id: v.id, ok: true });
     }
     if (hechos.size) await deps.reflejar(pid, hechos, estrategia.id).catch((e) => console.error("No se pudo reflejar el cambio", pid, e));
   }
@@ -177,4 +186,64 @@ export async function deshacer(deps: Deps, pedido: { lote: string }, quien: { id
   }
   for (const [pid, precios] of hechos) await deps.reflejar(pid, precios, null).catch((e) => console.error("No se pudo reflejar", pid, e));
   return { resultados, quedan: todos.length - tanda.length };
+}
+
+// ── Reajuste automático (cada DIAS_AUTO días, lo corre reposicion/mkt_precio_auto.ts) ──────────────────────────────
+export const DIAS_AUTO = 5;
+export const TOPE_AUTO = 10; // % máximo que se mueve el precio que paga el cliente en cada vuelta
+
+// El mismo cálculo que a mano, pero sin moverse más de TOPE_AUTO % de una vez (el resto queda para la vuelta siguiente).
+export function planEscalonado(v: Variante, config: any, medios: any[], col: string) {
+  const n: any = plan(v, config, medios, col);
+  if (n.motivo || !n.cambia) return n;
+  const hoy = v.promo ?? v.precio!, nuevo = n.promo ?? n.lista;
+  if (Math.abs(nuevo / hoy - 1) * 100 <= TOPE_AUTO + 1e-9) return n;
+  const paso = Number(config.redondeo) > 0 ? Number(config.redondeo) : 1;
+  const sube = nuevo > hoy;
+  const final = sube ? Math.floor(hoy * (1 + TOPE_AUTO / 100) / paso + 1e-6) * paso : redondearArriba(hoy * (1 - TOPE_AUTO / 100), paso);
+  if (sube ? final <= hoy : final >= hoy) return { ...n, lista: v.precio, promo: v.promo, cambia: false };
+  const base = config.lista_modo === "actual" ? v.precio!
+    : config.lista_modo === "mult" ? redondearArriba(Number(v.costo) * Number(config.mult_lista), paso)
+    : redondearArriba(final / (1 - Number(config.off_pct) / 100), paso);
+  const lista = Math.max(base, final), promo = lista > final ? final : null;
+  return { ...n, lista, promo, cambia: !(igual(v.precio, lista) && igual(v.promo, promo)), escalonado: true };
+}
+
+export type Ultimo = { estado: string; precio_despues: unknown; promo_despues: unknown };
+
+// No se pisa lo que decidió una persona: un cambio deshecho, o un precio tocado a mano después del último cambio del sistema.
+export function tocadoAMano(v: Variante, ultimo: Ultimo | undefined): boolean {
+  if (!ultimo || ultimo.estado === "error") return false;
+  if (ultimo.estado !== "aplicado") return true;
+  return !igual(v.precio, num(ultimo.precio_despues)) || !igual(v.promo, num(ultimo.promo_despues));
+}
+
+// productos: los asignados a esa estrategia, con su color. `ultimos`: último registro de cada variante.
+export async function automatico(
+  deps: Deps,
+  pedido: { estrategia_id: number; lote: string; productos: { product_id: number; color: string }[]; ultimos: Map<number, Ultimo>; escribir: boolean },
+) {
+  const { estrategia, config, medios } = await preparar(deps, pedido.estrategia_id);
+  const r = { cambiados: 0, escalonados: 0, iguales: 0, a_mano: 0, sin_calcular: 0, errores: 0 };
+  const tienda = new Map((await deps.productos(pedido.productos.map((x) => x.product_id))).map((p) => [p.id, p]));
+  for (const x of pedido.productos) {
+    const p = tienda.get(x.product_id), hechos = new Map<number, { precio: number; promo: number | null }>();
+    if (!p) continue;
+    for (const v of p.variantes) {
+      if (v.stock !== null && v.stock <= 0) continue; // sin stock no se toca (stock null = sin límite)
+      if (tocadoAMano(v, pedido.ultimos.get(v.id))) { r.a_mano++; continue; }
+      const n: any = planEscalonado(v, config, medios, color(x.color));
+      if (n.motivo) { r.sin_calcular++; continue; }
+      if (!n.cambia) { r.iguales++; continue; }
+      if (pedido.escribir) {
+        const mal = await escribirUno(deps, { estrategia, lote: pedido.lote, quien: { id: null, nombre: "Automático" } }, p, v, n);
+        if (mal) { r.errores++; continue; }
+        hechos.set(v.id, { precio: n.lista, promo: n.promo });
+      }
+      r.cambiados++;
+      if (n.escalonado) r.escalonados++;
+    }
+    if (hechos.size) await deps.reflejar(p.id, hechos, estrategia.id).catch((e) => console.error("No se pudo reflejar el cambio", p.id, e));
+  }
+  return r;
 }

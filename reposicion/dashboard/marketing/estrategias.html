@@ -62,7 +62,15 @@ function pintarLista() {
   pintarHistorial();
   $('#nueva').onclick = () => { ed = nueva(); pintarEditor(); };
   $$('[data-ed]').forEach((b) => { b.onclick = () => { const e = base.estrategias.find((x) => x.id === +b.dataset.ed); ed = { id: e.id, nombre: e.nombre, config: { ...e.config } }; pintarEditor(); }; });
-  $$('[data-dup]').forEach((b) => { b.onclick = () => { const e = base.estrategias.find((x) => x.id === +b.dataset.dup); ed = { id: null, nombre: e.nombre + ' (copia)', config: { ...e.config } }; pintarEditor(); }; });
+  $$('[data-dup]').forEach((b) => { b.onclick = () => { const e = base.estrategias.find((x) => x.id === +b.dataset.dup); ed = { id: null, nombre: e.nombre + ' (copia)', config: { ...e.config, auto: false } }; pintarEditor(); }; });
+}
+
+// Uno de cada 5 días (misma cuenta que reposicion/mkt_precio_auto_core.ts); la tarea corre a las 10 hs, a veces más tarde.
+function proximaVuelta() {
+  let dia = Math.floor(Date.now() / 86400e3);
+  if (dia % 5 === 0 && Date.now() >= dia * 86400e3 + 13 * 3600e3) dia += 1;
+  while (dia % 5) dia += 1;
+  return new Date(dia * 86400e3 + 15 * 3600e3).toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'numeric' });
 }
 
 const campo = (k, et, { suf = '%', paso = '0.1', ayuda = '' } = {}) => `<label class="mk-campo"><span>${et}</span><span class="mk-in"><input type="number" step="${paso}" inputmode="decimal" data-k="${k}" value="${ed.config[k]}"><i>${suf}</i></span>${ayuda ? `<small>${ayuda}</small>` : ''}</label>`;
@@ -95,6 +103,9 @@ function pintarEditor() {
         ${campo('publicidad_pct', 'Publicidad', { ayuda: base.publicidad == null ? '' : `Últimos 30 días: ${pct(base.publicidad, 1)} de las ventas.` })}
         ${campo('tn_pct', 'Comisión de Tienda Nube', { ayuda: 'Cobrando con Pago Nube es 0 % (plan Evolución). Con GOcuotas o pagos personalizados, 0,5 %.' })}
         ${campo('envio_pct', 'Envío gratis (opcional)', { ayuda: 'En 0 no se resta.' })}</div></div>
+    <div class="card"><h2>5. Reajuste automático</h2>
+      <label class="small"><input type="checkbox" id="auto" ${c.auto ? 'checked' : ''}> <b>Reajustar solo, cada 5 días</b>, los productos asignados a esta estrategia</label>
+      <p class="muted small" style="margin:8px 0 0">Cambia los precios en la tienda sin pedir confirmación. Próxima vuelta: ${proximaVuelta()}. En cada vuelta el precio que paga el cliente se mueve como máximo 10 %. No toca variantes sin stock, precios que hayas cambiado a mano ni cambios que hayas deshecho, y no hace nada si faltan datos de visitas. Apagalo antes de armar una oferta especial (Hot Sale, Cyber).</p></div>
     <div class="row wrapRow" style="gap:8px;margin-top:4px"><button class="btn primary" id="guardar">Guardar estrategia</button><button class="btn" id="guardarElegir">Guardar y elegir productos</button>
       ${ed.id ? '<button class="btn" id="borrar" style="margin-left:auto">Borrar</button>' : ''}<span class="err small" id="msg" role="alert"></span></div>
   </div>
@@ -106,6 +117,7 @@ function pintarEditor() {
   </div>`;
   pintarPrueba();
   $('#volver').onclick = (e) => { e.preventDefault(); pintarLista(); };
+  $('#auto').onchange = (e) => { ed.config.auto = e.target.checked; };
   $('#nombre').oninput = (e) => { ed.nombre = e.target.value; };
   $$('[data-k]').forEach((i) => { i.oninput = () => { ed.config[i.dataset.k] = numero(i.value); pintarPrueba(); }; });
   $$('[data-decide]').forEach((b) => { b.onclick = () => { ed.config.decide = b.dataset.decide; pintarEditor(); }; });

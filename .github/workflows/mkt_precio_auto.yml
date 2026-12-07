@@ -1,0 +1,35 @@
+name: Marketing — reajuste automático de precios
+
+# Corre todos los días, pero la tarea solo cambia precios uno de cada 5 (ver mkt_precio_auto.ts) y solo en estrategias
+# con «Reajustar solo» prendido. Si los datos del semáforo están incompletos no toca nada y termina en error (avisa por mail).
+on:
+  schedule:
+    - cron: "0 13 * * *"
+  workflow_dispatch:
+    inputs:
+      forzar:
+        description: "Reajustar hoy aunque no toque"
+        type: boolean
+        default: false
+
+concurrency:
+  group: mkt-precio-auto
+  cancel-in-progress: false
+
+jobs:
+  reajuste:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: |
+          [ -n "$TN_PRET_TOKEN" ] && CONFIG_JSON=$(jq -c '.channels.tn_pret.access_token = env.TN_PRET_TOKEN' <<<"$CONFIG_JSON")
+          export CONFIG_JSON
+          deno run -A reposicion/mkt_precio_auto.ts --aplicar ${FORZAR:+--forzar}
+        env:
+          CONFIG_JSON: ${{ secrets.CONFIG_JSON }}
+          TN_PRET_TOKEN: ${{ secrets.TN_PRET_TOKEN }}
+          FORZAR: ${{ github.event.inputs.forzar == 'true' && '1' || '' }}
