@@ -11,7 +11,7 @@
 //
 // Cómo corre: la base llama una vez por hora; esa llamada solo lanza una llamada por revendedor (`?r=<id>`), que contesta
 // enseguida y sigue trabajando de fondo. Así cada cuenta tiene su propio tiempo y una grande o con problemas no deja sin
-// vincular a las demás.
+// vincular a las demás. Además cada cuenta se lee de a tandas, una llamada por tanda (tandas.ts).
 //
 // Seguridad: igual que rev-sync, la llamada lleva ?t=<token> y se valida contra la base (Vault). La dispara la base.
 
@@ -19,7 +19,8 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 import { COLUMNAS_REVENDEDOR, dormir, mlGet, type Revendedor, tokenValido } from "../_shared/rev_ml.ts";
 import { type FilaEstado, PREFIJO, resumirVinculacion } from "./estado.ts";
 import { leerDetalles } from "./lectura.ts";
-import { completarPorProductoDeUsuario, type ItemML, normSku, planificarVinculos, type PubExistente, vinculosDeItem } from "./logic.ts";
+import { normSku, planificarVinculos, type PubExistente, type VinculoML, vinculosDeItem } from "./logic.ts";
+import { anotarSkus, type Cuentas, falta, type Paso, pasoInicial, resolver, separar, TANDA } from "./tandas.ts";
 
 const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const MAX_PAGINAS = 300; // 30.000 publicaciones por revendedor (de a 100): tope de seguridad
@@ -66,32 +67,21 @@ async function idsDePublicaciones(token: string, mlUserId: number): Promise<{ id
   return { ids: [...ids], truncado: ids.size < total };
 }
 
-async function vincularRevendedor(rev: Revendedor, catalogo: Map<string, string>, limite: number): Promise<Json> {
-  const token = await tokenValido(supabase, rev);
-  if (!token) return { revendedor: rev.nickname, ok: false, motivo: "sin credencial vigente" };
+type Mapa = Map<string, string>;
 
-  const lista = await idsDePublicaciones(token, rev.ml_user_id);
-  if (!lista) return { revendedor: rev.nickname, ok: false, motivo: "no se pudo leer la lista de publicaciones" };
-  const items = await leerDetalles(
-    lista.ids,
-    "id,status,price,seller_custom_field,user_product_id,variations,attributes",
-    { get: <T>(ruta: string) => mlGet<T>(token, ruta), dormir },
-    limite,
-  );
-
-  // Las cerradas no se pueden reactivar ni vender: no se vinculan.
-  // Las filas sin SKU toman el de su publicación "sincronizada" (mismo producto de usuario), aunque esa esté cerrada.
-  const todas = items.flatMap(vinculosDeItem);
-  const vinculos = completarPorProductoDeUsuario(items.filter((it) => it.status !== "closed").flatMap(vinculosDeItem), todas);
-  const existentes = await leerTodo<PubExistente>(
-    "rev_publicaciones",
-    "id,ml_item_id,ml_variation_id,sku,vinculo,estado_ml,precio",
-    "id",
-    (q) => q.eq("revendedor_id", rev.id),
-  );
+async function guardarVinculos(rev: Revendedor, catalogo: Mapa, vinculos: VinculoML[], cuentas: Cuentas): Promise<void> {
+  const items = [...new Set(vinculos.map((v) => v.ml_item_id))];
+  const existentes: PubExistente[] = [];
+  for (let i = 0; i < items.length; i += 100) {
+    existentes.push(...await leerTodo<PubExistente>(
+      "rev_publicaciones",
+      "id,ml_item_id,ml_variation_id,sku,vinculo,estado_ml,precio",
+      "id",
+      (q) => q.eq("revendedor_id", rev.id).in("ml_item_id", items.slice(i, i + 100)),
+    ));
+  }
   const plan = planificarVinculos(vinculos, catalogo, existentes);
 
-  const ahora = new Date().toISOString();
   for (let i = 0; i < plan.nuevas.length; i += 200) {
     const filas = plan.nuevas.slice(i, i + 200).map((n) => ({ ...n, revendedor_id: rev.id, vinculo: "auto" }));
     const { error } = await supabase.from("rev_publicaciones").insert(filas);
@@ -103,17 +93,43 @@ async function vincularRevendedor(rev: Revendedor, catalogo: Map<string, string>
     if (error) throw new Error(`rev_publicaciones update: ${error.message}`);
   }
 
-  return {
-    revendedor: rev.nickname,
-    ok: true,
-    publicaciones_en_ml: lista.ids.length,
-    truncado: lista.truncado,
-    vinculos_leidos: vinculos.length,
-    nuevas: plan.nuevas.length,
-    actualizadas: plan.actualizar.length,
-    sin_cambios: plan.sin_cambios,
-    sin_reconocer: plan.sin_reconocer,
-  };
+  cuentas.vinculos_leidos += vinculos.length;
+  cuentas.nuevas += plan.nuevas.length;
+  cuentas.actualizadas += plan.actualizar.length;
+  cuentas.sin_cambios += plan.sin_cambios;
+  cuentas.sin_reconocer += plan.sin_reconocer;
+}
+
+/** Una tanda: lee las próximas publicaciones (o, al final, resuelve las que quedaron esperando) y guarda. */
+async function hacerTanda(rev: Revendedor, catalogo: Mapa, anterior: Paso | null, limite: number): Promise<Paso> {
+  const token = await tokenValido(supabase, rev);
+  if (!token) throw new Error("sin credencial vigente");
+
+  let paso = anterior;
+  if (!paso) {
+    const lista = await idsDePublicaciones(token, rev.ml_user_id);
+    if (!lista) throw new Error("no se pudo leer la lista de publicaciones");
+    paso = pasoInicial(lista.ids, lista.truncado, Date.now());
+  }
+
+  if (paso.ids.length) {
+    const items = await leerDetalles(
+      paso.ids.slice(0, TANDA),
+      "id,status,price,seller_custom_field,user_product_id,variations,attributes",
+      { get: <T>(ruta: string) => mlGet<T>(token, ruta), dormir },
+      limite,
+    );
+    paso.ids = paso.ids.slice(TANDA);
+    // Las cerradas no se pueden reactivar ni vender: no se vinculan, pero siguen diciendo qué producto es.
+    anotarSkus(paso.skus, items.flatMap(vinculosDeItem));
+    const { listas, pendientes } = separar(items.filter((it) => it.status !== "closed").flatMap(vinculosDeItem));
+    paso.pendientes.push(...pendientes);
+    await guardarVinculos(rev, catalogo, listas, paso.cuentas);
+  } else {
+    await guardarVinculos(rev, catalogo, resolver(paso.pendientes.slice(0, TANDA), paso.skus), paso.cuentas);
+    paso.pendientes = paso.pendientes.slice(TANDA);
+  }
+  return paso;
 }
 
 const revendedoresActivos = () => leerTodo<Revendedor>("rev_revendedores", COLUMNAS_REVENDEDOR, "id", (q) => q.eq("estado", "activo"));
@@ -131,10 +147,14 @@ async function publicarResumen(revs: Revendedor[]): Promise<void> {
   await guardarEstado(resumirVinculacion(revs, filas.filter((f) => f.clave.startsWith(PREFIJO)), new Date(), anterior));
 }
 
-/** El trabajo de un revendedor: leer, vincular, guardar su resultado y rehacer el resumen. */
-async function procesar(rev: Revendedor, revs: Revendedor[]): Promise<void> {
+const urlFuncion = (token: string, revId: number) => `${Deno.env.get("SUPABASE_URL")}/functions/v1/rev-vincular?t=${encodeURIComponent(token)}&r=${revId}`;
+
+/** El trabajo de una llamada: una tanda de un revendedor. Si falta, lanza la siguiente; si terminó (o falló), guarda su
+ *  resultado y rehace el resumen. */
+async function procesar(rev: Revendedor, revs: Revendedor[], token: string, anterior: Paso | null): Promise<void> {
   const t0 = Date.now();
   let catalogoTam = 0;
+  let inicio = anterior?.inicio ?? t0;
   let resultado: Json;
   try {
     const catalogo = new Map<string, string>();
@@ -142,7 +162,15 @@ async function procesar(rev: Revendedor, revs: Revendedor[]): Promise<void> {
       catalogo.set(normSku(c.sku), c.sku);
     }
     catalogoTam = catalogo.size;
-    resultado = await vincularRevendedor(rev, catalogo, t0 + TIEMPO_MAXIMO_MS);
+    const paso = await hacerTanda(rev, catalogo, anterior, t0 + TIEMPO_MAXIMO_MS);
+    inicio = paso.inicio;
+    if (falta(paso)) {
+      const r = await fetch(urlFuncion(token, rev.id), { method: "POST", body: JSON.stringify(paso) });
+      await r.body?.cancel();
+      if (!r.ok) throw new Error(`no se pudo seguir con la tanda siguiente: HTTP ${r.status}`);
+      return;
+    }
+    resultado = { revendedor: rev.nickname, ok: true, publicaciones_en_ml: paso.total, truncado: paso.truncado, ...paso.cuentas };
   } catch (e) {
     const mensaje = e instanceof Error ? e.message : String(e);
     console.error(`rev-vincular ${rev.ml_user_id}: ${mensaje}`);
@@ -153,7 +181,7 @@ async function procesar(rev: Revendedor, revs: Revendedor[]): Promise<void> {
       clave: `${PREFIJO}${rev.id}`,
       ultimo_at: new Date().toISOString(),
       resultado: resultado.ok ? "ok" : "con_fallas",
-      detalle: { catalogo: catalogoTam, segundos: Math.round((Date.now() - t0) / 100) / 10, resultado },
+      detalle: { catalogo: catalogoTam, segundos: Math.round((Date.now() - inicio) / 100) / 10, resultado },
     });
     await publicarResumen(revs);
   } catch (e) {
@@ -164,11 +192,10 @@ async function procesar(rev: Revendedor, revs: Revendedor[]): Promise<void> {
 /** Lanza una llamada por revendedor activo. Antes rehace el resumen: si las corridas anteriores se cortaron, se nota. */
 async function repartir(token: string, revs: Revendedor[]): Promise<Json> {
   await publicarResumen(revs);
-  const base = `${Deno.env.get("SUPABASE_URL")}/functions/v1/rev-vincular?t=${encodeURIComponent(token)}`;
   const noLanzados: string[] = [];
   await Promise.all(revs.map(async (rev) => {
     try {
-      const r = await fetch(`${base}&r=${rev.id}`, { method: "POST" });
+      const r = await fetch(urlFuncion(token, rev.id), { method: "POST" });
       await r.body?.cancel();
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
     } catch (e) {
@@ -193,7 +220,9 @@ Deno.serve(async (req) => {
     const rev = revs.find((r) => String(r.id) === pedido);
     if (!rev) return responder({ ok: false, error: "revendedor inexistente o no activo" }, 404);
     // Se contesta ya y se sigue de fondo: nadie queda esperando y no corre el límite de espera de la respuesta.
-    const tarea = procesar(rev, revs);
+    // Sin cuerpo es el comienzo de la cuenta; con cuerpo, la continuación de la tanda anterior.
+    const cuerpo = await req.text();
+    const tarea = procesar(rev, revs, token, cuerpo ? JSON.parse(cuerpo) as Paso : null);
     // deno-lint-ignore no-explicit-any
     const runtime = (globalThis as any).EdgeRuntime;
     if (runtime?.waitUntil) runtime.waitUntil(tarea);
