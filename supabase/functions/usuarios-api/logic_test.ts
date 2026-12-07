@@ -1,4 +1,4 @@
-import { armarLista, conPermiso, emailValido, puedeTocar, validarAlta, validarRol, validarVentas, yaTieneAcceso } from "./logic.ts";
+import { armarLista, conPermiso, emailValido, puedeTocar, validarAlta, validarPanel, validarRol, validarVentas, yaTieneAcceso } from "./logic.ts";
 
 function igual(a: unknown, b: unknown) {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${JSON.stringify(a)} ≠ ${JSON.stringify(b)}`);
@@ -76,4 +76,19 @@ Deno.test("permiso de ver ventas de revendedores", () => {
 Deno.test("los choferes de Logística no aparecen ni se pueden autorizar acá", () => {
   igual(armarLista([{ id: "c", email: "mauro@choferes.pretahome.invalid" }], [], [], []), []);
   falla(() => emailValido("mauro@choferes.pretahome.invalid"), "chofer");
+});
+
+Deno.test("paneles extra: solo equipo sin rol total, y solo los que existen", () => {
+  const [dep, adm] = armarLista(
+    [{ id: "m", email: "m@x.com", app_metadata: { permisos: ["panel_revendedores", "rev_ventas", "panel_inventado"] } }, { id: "a2", email: "a@x.com" }],
+    [{ id: "m", nombre: "M", rol: "deposito" }, { id: "a2", nombre: "A", rol: "admin" }],
+    [],
+    [],
+  );
+  igual(dep.paneles, ["panel_revendedores"]);
+  igual(validarPanel(admin, dep, "panel_revendedores", false), { panel: "panel_revendedores", dar: false });
+  falla(() => validarPanel(admin, dep, "panel_usuarios", true), "no se puede dar");
+  falla(() => validarPanel(admin, adm, "panel_revendedores", true), "por su rol");
+  falla(() => validarPanel(admin, lista[1], "panel_revendedores", true), "alguien del equipo");
+  falla(() => validarPanel({ id: "m", rol: "admin" }, dep, "panel_revendedores", true), "tu propio acceso");
 });

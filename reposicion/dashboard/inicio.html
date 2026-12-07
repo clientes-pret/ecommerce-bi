@@ -28,6 +28,7 @@
 <div class="wrap" id="app"></div>
 <script type="module">
 import { sb, $, esc, rutaPara, salir } from './proveedores/app.js';
+import { administraRevendedores } from './revendedores/permiso.js';
 
 // Cada área con quién la puede abrir: los mismos roles que exige cada pantalla.
 const EQUIPO = ['admin', 'dueno'];
@@ -50,6 +51,9 @@ const AREAS = [
     atajos: [['Usuarios', 'usuarios/index.html']] },
 ];
 
+// Pantalla propia de cada rol, para quien además tiene un panel extra.
+const PROPIA = { deposito: ['Recepción de mercadería', 'Controlar lo que llega de los proveedores.'], marketing: ['Marketing', 'Resultados, publicaciones, publicidad y tareas.'], mercadolibre: ['Mercado Libre', 'Control diario de Mercado Libre.'] };
+
 const alIngreso = () => location.replace('proveedores/index.html?volver=inicio.html');
 const { data } = await sb.auth.getSession();
 if (!data.session) alIngreso();
@@ -58,9 +62,13 @@ else {
   if (error) $('#app').innerHTML = `<p class="err">No pude revisar tu usuario: ${esc(error.message)}. Probá recargar.</p>`;
   else if (!p) { await sb.auth.signOut({ scope: 'local' }); alIngreso(); }
   else {
-    const mias = AREAS.filter((a) => a.roles.includes(p.rol));
+    let mias = AREAS.filter((a) => a.roles.includes(p.rol));
+    if (!EQUIPO.includes(p.rol) && await administraRevendedores(sb)) {
+      const [nombre, texto] = PROPIA[p.rol] || ['Mi pantalla', ''];
+      mias = [{ nombre, texto, ir: rutaPara(p.rol), atajos: [] }, AREAS.find((a) => a.nombre === 'Revendedores')];
+    }
     // Quien tiene una sola pantalla (depósito, Mercado Libre, marketing) va directo, como antes.
-    if (!EQUIPO.includes(p.rol)) location.replace(rutaPara(p.rol));
+    if (!EQUIPO.includes(p.rol) && mias.length < 2) location.replace(rutaPara(p.rol));
     else {
       $('#quien').textContent = p.nombre;
       $('#salir').hidden = false;

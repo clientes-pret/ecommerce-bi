@@ -34,7 +34,7 @@
 <script type="module">
 import { sb, $, LINK_RECUPERO, qs, emailDeUsuario, esUsuarioSinEmail } from './app.js';
 import { ingresoGoogle } from '../proveedores/google.js';
-import { veVentasRevendedores } from './permiso.js';
+import { veVentasRevendedores, administraRevendedores } from './permiso.js';
 
 ingresoGoogle({ form: $('#f'), err: $('#err') });
 
@@ -46,7 +46,7 @@ async function entrar(uid) {
   const { data: cu } = await sb.rpc('rev_mi_cuenta');
   if (cu?.length) { location.replace('catalogo.html'); return; }
   const { data: p } = await sb.from('cc_perfiles').select('rol').eq('id', uid).maybeSingle();
-  if (p && ['admin', 'dueno'].includes(p.rol)) { location.replace('dashboard.html'); return; }
+  if (p && (['admin', 'dueno'].includes(p.rol) || await administraRevendedores(sb))) { location.replace('dashboard.html'); return; }
   if (p && await veVentasRevendedores(sb)) { location.replace('consolidado.html'); return; }
   await sb.auth.signOut({ scope: 'local' });
   $('#err').textContent = 'Tu usuario todavía no está habilitado como revendedor. Avisale a Pret a Home.';

@@ -65,7 +65,9 @@ async function quienLlama(req: Request): Promise<Quien | Response> {
     return { rev: rev as Revendedor, admin: false };
   }
   const { data: perfil } = await supabase.from("cc_perfiles").select("rol").eq("id", u.user.id).maybeSingle();
-  if (perfil && ["admin", "dueno"].includes(String(perfil.rol))) return { rev: null, admin: true };
+  // También quien tiene el panel Revendedores tildado en Usuarios y accesos (app_metadata recién leído del servidor).
+  const permisos = u.user.app_metadata?.permisos;
+  if (perfil && (["admin", "dueno"].includes(String(perfil.rol)) || (Array.isArray(permisos) && permisos.includes("panel_revendedores")))) return { rev: null, admin: true };
   return fallo("Tu usuario no tiene acceso.", 403);
 }
 

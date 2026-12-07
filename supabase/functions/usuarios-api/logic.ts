@@ -5,6 +5,9 @@ export const ROLES_EQUIPO = ["dueno", "admin", "marketing", "mercadolibre", "dep
 export const ADMINISTRAN = ["dueno", "admin"];
 /** Permiso extra que se suma al rol: ver las ventas de revendedores, sin poder cambiar nada (función rev-ventas). */
 export const PERMISO_VENTAS = "rev_ventas";
+/** Paneles que se pueden sumar a un rol, con los mismos poderes que un administrador dentro de ese panel.
+ *  Para agregar uno, primero tiene que respetarlo la base y las funciones de ese panel. "Usuarios y accesos" nunca. */
+export const PANELES: Record<string, string> = { panel_revendedores: "Revendedores" };
 export const DOMINIO_USUARIOS = "usuarios.revendedores.pretahome.com.ar";
 const DOMINIO_CHOFERES = "choferes.pretahome.invalid";
 
@@ -31,6 +34,7 @@ export type Fila = {
   cuenta: string | null;
   google: boolean;
   ve_ventas: boolean;
+  paneles: string[];
   ultimo_ingreso: string | null;
 };
 
@@ -52,6 +56,7 @@ export function armarLista(usuarios: UsuarioAuth[], perfiles: Perfil[], vinculos
       cuenta: r != null ? cuenta.get(r) ?? `Cuenta ${r}` : null,
       google: u.app_metadata?.providers?.includes("google") ?? false,
       ve_ventas: !!p && permisosDe(u.app_metadata).includes(PERMISO_VENTAS),
+      paneles: p ? permisosDe(u.app_metadata).filter((x) => Object.hasOwn(PANELES, x)) : [],
       ultimo_ingreso: u.last_sign_in_at ?? null,
     };
   });
@@ -107,6 +112,16 @@ export function validarVentas(quien: Quien, destino: Fila, valor: unknown): bool
   if (ADMINISTRAN.includes(destino.rol ?? "")) throw new Error("Dueños y administradores ya ven las ventas por su rol.");
   if (typeof valor !== "boolean") throw new Error("Falta decir si se da o se saca el permiso.");
   return valor;
+}
+
+/** Dar o sacar un panel extra. Dueño y admin ya entran a todos por su rol. */
+export function validarPanel(quien: Quien, destino: Fila, panel: unknown, valor: unknown): { panel: string; dar: boolean } {
+  puedeTocar(quien, destino);
+  if (destino.tipo !== "equipo") throw new Error("Los paneles son solo para alguien del equipo.");
+  if (ADMINISTRAN.includes(destino.rol ?? "")) throw new Error("Dueños y administradores ya entran a todo por su rol.");
+  if (typeof panel !== "string" || !Object.hasOwn(PANELES, panel)) throw new Error("Ese panel no se puede dar.");
+  if (typeof valor !== "boolean") throw new Error("Falta decir si se da o se saca el panel.");
+  return { panel, dar: valor };
 }
 
 /** La lista de permisos que queda al dar o sacar uno, sin tocar los demás. */

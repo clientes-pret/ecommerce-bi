@@ -7,13 +7,14 @@
 //   POST {accion: "autorizar", email, tipo, nombre?, rol?, revendedor_id?}
 //   POST {accion: "rol", id, rol}                               → cambia el rol de alguien del equipo
 //   POST {accion: "ventas", id, ver}                            → da o saca "ver ventas de revendedores" (solo lectura)
+//   POST {accion: "panel", id, panel, dar}                      → suma o saca un panel entero (ver PANELES)
 //   POST {accion: "quitar", id}                                 → le saca todo acceso y bloquea el usuario
 //
 // El usuario nunca se borra (lo que cargó queda a su nombre): quitar = sin rol ni cuenta, y bloqueado.
 // Al autorizar se pone una contraseña al azar que nadie conoce: se entra con Google.
 // deno-lint-ignore-file no-explicit-any
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
-import { ADMINISTRAN, armarLista, conPermiso, type Fila, PERMISO_VENTAS, permisosDe, puedeTocar, type Quien, validarAlta, validarRol, validarVentas, yaTieneAcceso, type UsuarioAuth } from "./logic.ts";
+import { ADMINISTRAN, armarLista, conPermiso, type Fila, PERMISO_VENTAS, permisosDe, puedeTocar, type Quien, validarAlta, validarPanel, validarRol, validarVentas, yaTieneAcceso, type UsuarioAuth } from "./logic.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -98,6 +99,14 @@ async function darVentas(quien: Quien, b: Record<string, unknown>) {
   console.log(`ventas de revendedores ${ver ? "dado" : "sacado"}: ${f.id} por ${quien.id}`);
 }
 
+async function darPanel(quien: Quien, b: Record<string, unknown>) {
+  const f = await destino(quien, b.id);
+  const { panel, dar } = validarPanel(quien, f, b.panel, b.dar);
+  const d = ok(await db.auth.admin.getUserById(f.id)) as { user: UsuarioAuth };
+  ok(await db.auth.admin.updateUserById(f.id, { app_metadata: { permisos: conPermiso(permisosDe(d.user.app_metadata), panel, dar) } }));
+  console.log(`${panel} ${dar ? "dado" : "sacado"}: ${f.id} por ${quien.id}`);
+}
+
 async function quitar(quien: Quien, b: Record<string, unknown>) {
   const f = await destino(quien, b.id);
   // Primero el rol y la cuenta (corta el acceso en el momento) y después el bloqueo (no puede volver a ingresar).
@@ -114,7 +123,7 @@ Deno.serve(async (req) => {
     const quien = await quienLlama(req);
     if (!quien) return json({ error: "Solo dueño o administrador." }, 403);
     const b = await req.json().catch(() => ({}));
-    const acciones: Record<string, (q: Quien, b: Record<string, unknown>) => Promise<void>> = { autorizar, rol: cambiarRol, ventas: darVentas, quitar };
+    const acciones: Record<string, (q: Quien, b: Record<string, unknown>) => Promise<void>> = { autorizar, rol: cambiarRol, ventas: darVentas, panel: darPanel, quitar };
     if (b.accion !== "listar") {
       if (!Object.hasOwn(acciones, b.accion)) return json({ error: "Acción desconocida." }, 400);
       await acciones[b.accion](quien, b);

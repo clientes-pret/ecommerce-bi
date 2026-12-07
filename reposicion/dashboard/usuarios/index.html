@@ -78,6 +78,9 @@ const editable = (u) => u.id !== datos.yo.id && (u.rol !== 'dueno' || datos.yo.r
 const rolesQuePuedoDar = () => Object.keys(ROLES).filter((r) => r !== 'dueno' || datos.yo.rol === 'dueno');
 const opcionesRol = (actual, conDetalle = true) => rolesQuePuedoDar().map((r) => `<option value="${r}" ${r === actual ? 'selected' : ''}>${ROLES[r][0]}${conDetalle ? ' · ' + ROLES[r][1] : ''}</option>`).join('');
 const ventasCasilla = (u) => (u.rol === 'dueno' || u.rol === 'admin' ? '' : `<label class="us-extra"><input type="checkbox" data-ventas="${u.id}" ${u.ve_ventas ? 'checked' : ''} ${editable(u) ? '' : 'disabled'}> Ve ventas de revendedores</label>`);
+// Paneles que se suman al rol (los mismos que acepta usuarios-api). Todo lo que se puede hacer adentro queda habilitado.
+const PANELES = { panel_revendedores: ['Administra Revendedores', 'Entra a todo Revendedores: registrar pagos, cambiar margen, colchón, condiciones y precios, activar o invitar revendedores y cambiarles la contraseña.'] };
+const panelesCasillas = (u) => (u.rol === 'dueno' || u.rol === 'admin' ? '' : Object.entries(PANELES).map(([k, [t]]) => `<label class="us-extra"><input type="checkbox" data-panel="${k}" data-id="${u.id}" ${u.paneles?.includes(k) ? 'checked' : ''} ${editable(u) ? '' : 'disabled'}> ${t}</label>`).join(''));
 const quitarBtn = (u) => (editable(u) ? `<button class="btn sm danger" data-quitar="${u.id}" aria-label="Quitar acceso a ${esc(u.usuario)}">Quitar acceso</button>`
   : `<span class="muted small">${u.id === datos.yo.id ? 'Sos vos' : 'Solo otro dueño'}</span>`);
 
@@ -101,7 +104,7 @@ function pintar() {
     ${kpi('Ya usan Google', `${google} de ${conAcceso.length}`, 'entraron alguna vez con Google')}</div>
   ${tabla('Equipo', 'El rol define a qué entra cada persona', ['Nombre', 'Usuario', 'Rol', 'Entra con', 'Último ingreso', 'Acceso'],
     equipo.map((u) => `<tr><th scope="row" class="tit">${esc(u.nombre || u.usuario)}</th><td data-label="Usuario">${esc(u.usuario)}</td>
-      <td data-label="Rol">${editable(u) ? `<select class="us-rol" data-rol="${u.id}" title="${esc(ROLES[u.rol]?.[1])}" aria-label="Rol de ${esc(u.nombre || u.usuario)}">${opcionesRol(u.rol, false)}</select>` : `<span class="chip cuadro info">${esc(nombreRol(u.rol))}</span>`}${ventasCasilla(u)}</td>
+      <td data-label="Rol">${editable(u) ? `<select class="us-rol" data-rol="${u.id}" title="${esc(ROLES[u.rol]?.[1])}" aria-label="Rol de ${esc(u.nombre || u.usuario)}">${opcionesRol(u.rol, false)}</select>` : `<span class="chip cuadro info">${esc(nombreRol(u.rol))}</span>`}${panelesCasillas(u)}${u.paneles?.includes('panel_revendedores') ? '' : ventasCasilla(u)}</td>
       <td data-label="Entra con">${forma(u)}</td><td data-label="Último ingreso">${ingreso(u.ultimo_ingreso)}</td><td data-label="Acceso">${quitarBtn(u)}</td></tr>`),
     'No hay usuarios del equipo.')}
   ${tabla('Revendedores', 'Cada usuario ve solo su cuenta', ['Cuenta', 'Usuario', 'Entra con', 'Último ingreso', 'Acceso'],
@@ -125,6 +128,12 @@ function pintar() {
     if (!confirm(ver ? `¿Dejar que ${quien} vea las ventas de revendedores?\nVe cuánto vendió cada uno, a qué precio y cuánto te tiene que pagar. No puede cambiar nada.` : `¿Sacarle a ${quien} las ventas de revendedores?`)) { c.checked = !ver; return; }
     c.disabled = true;
     if (!(await hacer({ accion: 'ventas', id: u.id, ver }, ver ? `${quien} ya puede ver las ventas de revendedores.` : `${quien} ya no ve las ventas de revendedores.`))) { c.checked = !ver; c.disabled = false; }
+  }));
+  $$('[data-panel]').forEach((c) => (c.onchange = async () => {
+    const u = us.find((x) => x.id === c.dataset.id), dar = c.checked, quien = u.nombre || u.usuario, [titulo, detalle] = PANELES[c.dataset.panel];
+    if (!confirm(dar ? `¿${titulo}: se lo damos a ${quien}?\n${detalle}` : `¿Sacarle a ${quien} «${titulo}»?`)) { c.checked = !dar; return; }
+    c.disabled = true;
+    if (!(await hacer({ accion: 'panel', id: u.id, panel: c.dataset.panel, dar }, dar ? `Listo: ${quien} ya tiene «${titulo}».` : `${quien} ya no tiene «${titulo}».`))) { c.checked = !dar; c.disabled = false; }
   }));
   $$('[data-quitar]').forEach((b) => (b.onclick = async () => {
     const u = us.find((x) => x.id === b.dataset.quitar);

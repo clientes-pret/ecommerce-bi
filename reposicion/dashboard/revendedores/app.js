@@ -6,7 +6,7 @@ import { sb, $, $$, esc, qs, peso, peso0, fecha, fechaHora, hoy, parseMonto, LIN
 
 export { sb, $, $$, esc, qs, peso, peso0, fecha, fechaHora, hoy, parseMonto, LINK_RECUPERO, SUPABASE_ANON_KEY };
 import { SUPABASE_URL } from '../proveedores/app.js';
-import { veVentasRevendedores } from './permiso.js';
+import { veVentasRevendedores, administraRevendedores } from './permiso.js';
 import { apiUrl } from './api-url.js';
 
 // Función "Publicar en mi cuenta" (Edge Function rev-publicar). Para probar con la función corriendo en la compu:
@@ -88,7 +88,8 @@ async function cerrarLocal() {
   try { Object.keys(localStorage).filter((k) => k.startsWith('sb-') && k.endsWith('-auth-token')).forEach((k) => localStorage.removeItem(k)); } catch { /* sin acceso al almacenamiento */ }
 }
 
-// Verifica la sesión y quién es: un revendedor (tiene cuenta en rev_usuarios) o alguien del equipo (admin/dueño).
+// Verifica la sesión y quién es: un revendedor (tiene cuenta en rev_usuarios) o alguien del equipo (admin/dueño, o con
+// el panel Revendedores tildado en Usuarios y accesos).
 // `permitidos`: ['rev', 'admin']. Si no corresponde, redirige. Devuelve { tipo, nombre, cuenta? }.
 export async function guardRev(permitidos = ['rev', 'admin']) {
   if (SUPABASE_ANON_KEY.startsWith('PEGAR')) throw new Error('anon key sin configurar');
@@ -103,6 +104,7 @@ export async function guardRev(permitidos = ['rev', 'admin']) {
   else {
     const { data: p } = await sb.from('cc_perfiles').select('nombre,rol').eq('id', data.session.user.id).maybeSingle();
     if (p && ['admin', 'dueno'].includes(p.rol)) s = { tipo: 'admin', nombre: p.nombre };
+    else if (p && await administraRevendedores(sb)) s = { tipo: 'admin', nombre: p.nombre, soloPanel: true };
     // Equipo con permiso de solo ver ventas: va a esa pantalla (sin cerrarle la sesión).
     else if (p && await veVentasRevendedores(sb)) { location.replace('consolidado.html'); throw new Error('solo ventas'); }
   }
@@ -124,7 +126,7 @@ export function navRev(sesion, activa) {
     '<div class="links">' + (admin
       ? it('../inicio.html', '← Inicio', 'portada') + it('dashboard.html', 'Dashboard', 'dashboard') + it('vinculadas.html', 'Publicaciones vinculadas', 'vinculadas') + it('precios.html', 'Precios bajos', 'precios') + it('admin.html', 'Administración', 'admin') + it('ventas.html', 'Ventas', 'ventas') + it('entregas.html', 'Entregas del día', 'entregas') +
         '<div class="grupo">Sistema</div>' + it('estado.html', 'Estado del sistema', 'estado') + it('catalogo.html', 'Catálogo (vista revendedor)', 'catalogo') +
-        '<div class="grupo">Otras plataformas</div>' + it('../proveedores/admin.html', 'Panel de control ↗', 'panel')
+        (sesion.soloPanel ? '' : '<div class="grupo">Otras plataformas</div>' + it('../proveedores/admin.html', 'Panel de control ↗', 'panel'))
       : it('catalogo.html', 'Catálogo', 'catalogo') + it('publicaciones.html', 'Mis publicaciones', 'publicaciones') + it('precios.html', 'Precios bajos', 'precios') + it('ventas.html', 'Ventas', 'ventas') + it('configuracion.html', 'Configuración', 'configuracion') + it('cuenta.html', 'Mi cuenta', 'cuenta')) +
     '<span class="sp"></span></div>' +
     `<div class="usuario"><span>${esc(sesion.nombre)}</span><a href="#" id="salir">Salir</a></div>`;

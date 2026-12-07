@@ -5,3 +5,10 @@ export async function veVentasRevendedores(sb) {
   const permisos = data?.user?.app_metadata?.permisos;
   return Array.isArray(permisos) && permisos.includes('rev_ventas');
 }
+
+// Panel extra "Administra Revendedores": entra como un administrador. Quien decide es la base y rev-publicar.
+export async function administraRevendedores(sb) {
+  const { data } = await sb.auth.getUser();
+  const permisos = data?.user?.app_metadata?.permisos;
+  return Array.isArray(permisos) && permisos.includes('panel_revendedores');
+}
