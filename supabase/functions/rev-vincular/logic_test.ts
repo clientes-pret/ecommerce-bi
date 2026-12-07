@@ -159,3 +159,20 @@ Deno.test("si las sincronizadas dicen SKU distintos, no se adivina; un SKU propi
   const propia = vinculosDeItem({ id: "MLA1", variations: [{ id: 1, user_product_id: "MLAU4202607793", seller_custom_field: "MIO" }] });
   assertEquals(completarPorProductoDeUsuario(propia, [...propia, ...nueva1])[0].sku_ml, "MIO");
 });
+
+Deno.test("cuenta mixta: no vincula por SKU ni saca los vínculos que ya hay", () => {
+  const catalogo = new Map([["abc", "ABC"]]);
+  const v = (id: string, sku: string | null, estado: string) => ({ ml_item_id: id, ml_variation_id: null, sku_ml: sku, precio: 1, estado_ml: estado });
+  const plan = planificarVinculos(
+    [v("NUEVA", "ABC", "active"), v("PROPIA", "ABC", "active"), v("PLATAFORMA", null, "active")],
+    catalogo,
+    [
+      { id: 1, ml_item_id: "PROPIA", ml_variation_id: null, sku: null, vinculo: "auto", estado_ml: "active", precio: 1 },
+      { id: 2, ml_item_id: "PLATAFORMA", ml_variation_id: null, sku: "ABC", vinculo: "auto", estado_ml: "paused", precio: 1 },
+    ],
+    true,
+  );
+  assertEquals(plan.nuevas.map((n) => n.sku), [null]);
+  assertEquals(plan.actualizar, [{ id: 2, sku: "ABC", estado_ml: "active", precio: 1 }]);
+  assertEquals(plan.sin_cambios, 1);
+});

@@ -19,7 +19,7 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 import { COLUMNAS_REVENDEDOR, dormir, mlGet, type Revendedor, tokenValido } from "../_shared/rev_ml.ts";
 import { type FilaEstado, PREFIJO, resumirVinculacion } from "./estado.ts";
 import { leerDetalles } from "./lectura.ts";
-import { normSku, planificarVinculos, type PubExistente, type VinculoML, vinculosDeItem } from "./logic.ts";
+import { normSku, planificarVinculos, recienCreada, type PubExistente, type VinculoML, vinculosDeItem } from "./logic.ts";
 import { anotarSkus, type Cuentas, falta, type Paso, pasoInicial, resolver, separar, TANDA } from "./tandas.ts";
 
 const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -69,7 +69,7 @@ async function idsDePublicaciones(token: string, mlUserId: number): Promise<{ id
 
 type Mapa = Map<string, string>;
 
-async function guardarVinculos(rev: Revendedor, catalogo: Mapa, vinculos: VinculoML[], cuentas: Cuentas): Promise<void> {
+async function guardarVinculos(rev: Rev, catalogo: Mapa, vinculos: VinculoML[], cuentas: Cuentas): Promise<void> {
   const items = [...new Set(vinculos.map((v) => v.ml_item_id))];
   const existentes: PubExistente[] = [];
   for (let i = 0; i < items.length; i += 100) {
@@ -80,7 +80,7 @@ async function guardarVinculos(rev: Revendedor, catalogo: Mapa, vinculos: Vincul
       (q) => q.eq("revendedor_id", rev.id).in("ml_item_id", items.slice(i, i + 100)),
     ));
   }
-  const plan = planificarVinculos(vinculos, catalogo, existentes);
+  const plan = planificarVinculos(vinculos, catalogo, existentes, rev.sistema_mixto === true);
 
   for (let i = 0; i < plan.nuevas.length; i += 200) {
     const filas = plan.nuevas.slice(i, i + 200).map((n) => ({ ...n, revendedor_id: rev.id, vinculo: "auto" }));
@@ -101,7 +101,7 @@ async function guardarVinculos(rev: Revendedor, catalogo: Mapa, vinculos: Vincul
 }
 
 /** Una tanda: lee las próximas publicaciones (o, al final, resuelve las que quedaron esperando) y guarda. */
-async function hacerTanda(rev: Revendedor, catalogo: Mapa, anterior: Paso | null, limite: number): Promise<Paso> {
+async function hacerTanda(rev: Rev, catalogo: Mapa, anterior: Paso | null, limite: number): Promise<Paso> {
   const token = await tokenValido(supabase, rev);
   if (!token) throw new Error("sin credencial vigente");
 
@@ -115,14 +115,17 @@ async function hacerTanda(rev: Revendedor, catalogo: Mapa, anterior: Paso | null
   if (paso.ids.length) {
     const items = await leerDetalles(
       paso.ids.slice(0, TANDA),
-      "id,status,price,seller_custom_field,user_product_id,variations,attributes",
+      "id,status,date_created,price,seller_custom_field,user_product_id,variations,attributes",
       { get: <T>(ruta: string) => mlGet<T>(token, ruta), dormir },
       limite,
     );
     paso.ids = paso.ids.slice(TANDA);
     // Las cerradas no se pueden reactivar ni vender: no se vinculan, pero siguen diciendo qué producto es.
     anotarSkus(paso.skus, items.flatMap(vinculosDeItem));
-    const { listas, pendientes } = separar(items.filter((it) => it.status !== "closed").flatMap(vinculosDeItem));
+    // En cuentas mixtas, una publicación recién creada todavía puede estar siendo anotada por rev-publicar: si se la
+    // anotara acá primero quedaría sin vincular para siempre, así que se deja para la próxima corrida.
+    const abiertas = items.filter((it) => it.status !== "closed" && !(rev.sistema_mixto && recienCreada(it, Date.now())));
+    const { listas, pendientes } = separar(abiertas.flatMap(vinculosDeItem));
     paso.pendientes.push(...pendientes);
     await guardarVinculos(rev, catalogo, listas, paso.cuentas);
   } else {
@@ -132,14 +135,16 @@ async function hacerTanda(rev: Revendedor, catalogo: Mapa, anterior: Paso | null
   return paso;
 }
 
-const revendedoresActivos = () => leerTodo<Revendedor>("rev_revendedores", COLUMNAS_REVENDEDOR, "id", (q) => q.eq("estado", "activo"));
+type Rev = Revendedor & { sistema_mixto?: boolean | null };
+
+const revendedoresActivos = () => leerTodo<Rev>("rev_revendedores", COLUMNAS_REVENDEDOR + ",sistema_mixto", "id", (q) => q.eq("estado", "activo"));
 
 async function guardarEstado(fila: Json): Promise<void> {
   const { error } = await supabase.from("rev_sync_estado").upsert(fila, { onConflict: "clave" });
   if (error) throw new Error(`rev_sync_estado: ${error.message}`);
 }
 
-async function publicarResumen(revs: Revendedor[]): Promise<void> {
+async function publicarResumen(revs: Rev[]): Promise<void> {
   const { data, error } = await supabase.from("rev_sync_estado").select("clave,ultimo_at,resultado,detalle").like("clave", "vinculacion%");
   if (error) throw new Error(`rev_sync_estado: ${error.message}`);
   const filas = (data ?? []) as FilaEstado[];
@@ -151,7 +156,7 @@ const urlFuncion = (token: string, revId: number) => `${Deno.env.get("SUPABASE_U
 
 /** El trabajo de una llamada: una tanda de un revendedor. Si falta, lanza la siguiente; si terminó (o falló), guarda su
  *  resultado y rehace el resumen. */
-async function procesar(rev: Revendedor, revs: Revendedor[], token: string, anterior: Paso | null): Promise<void> {
+async function procesar(rev: Rev, revs: Rev[], token: string, anterior: Paso | null): Promise<void> {
   const t0 = Date.now();
   let catalogoTam = 0;
   let inicio = anterior?.inicio ?? t0;
@@ -190,7 +195,7 @@ async function procesar(rev: Revendedor, revs: Revendedor[], token: string, ante
 }
 
 /** Lanza una llamada por revendedor activo. Antes rehace el resumen: si las corridas anteriores se cortaron, se nota. */
-async function repartir(token: string, revs: Revendedor[]): Promise<Json> {
+async function repartir(token: string, revs: Rev[]): Promise<Json> {
   await publicarResumen(revs);
   const noLanzados: string[] = [];
   await Promise.all(revs.map(async (rev) => {

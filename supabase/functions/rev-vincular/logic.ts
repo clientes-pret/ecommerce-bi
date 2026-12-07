@@ -11,6 +11,7 @@ export interface AtributoML {
 
 export interface ItemML {
   id: string;
+  date_created?: string | null;
   status?: string | null;
   price?: number | null;
   seller_custom_field?: string | null;
@@ -35,6 +36,8 @@ export interface VinculoML {
    *  producto de usuario son el mismo producto y comparten stock ("Sincronizada con #…" en el panel de ML). */
   producto_usuario?: string;
 }
+
+export const recienCreada = (it: ItemML, ahora: number) => ahora - Date.parse(it.date_created ?? "") < 30 * 60_000;
 
 /** Los SKU se comparan sin distinguir mayúsculas ni espacios en los extremos (así los compara también Ecomm-App). */
 export const normSku = (s: string) => s.trim().toLowerCase();
@@ -115,11 +118,16 @@ export interface Plan {
 
 const clave = (item: string, variacion: number | null) => `${item}|${variacion ?? 0}`;
 
+/** En cuentas con "Sistema mixto" (venden también cosas propias) el SKU no alcanza para vincular: sus códigos pueden
+ *  coincidir con los nuestros y rev-sync les pisaría el stock (MAJANEHOME, 7/12/2026: 11 publicaciones propias quedaron en
+ *  0). Ahí (`soloPlataforma`) solo quedan vinculadas las creadas desde la plataforma (las anota rev-publicar al crearlas)
+ *  y las vinculadas a mano; esta función les refresca estado y precio, sin poner ni sacar vínculos.
+ */
 /** Decide qué altas y cambios hay que hacer en `rev_publicaciones`.
  *  - `catalogo`: SKU normalizado → SKU tal como está en el catálogo (solo los habilitados).
  *  - Una publicación vinculada A MANO nunca se pisa en el SKU (solo se refrescan estado y precio).
  *  - Una publicación que ya no aparece en ML no se borra: la vinculación nunca elimina filas. */
-export function planificarVinculos(vinculos: VinculoML[], catalogo: Map<string, string>, existentes: PubExistente[]): Plan {
+export function planificarVinculos(vinculos: VinculoML[], catalogo: Map<string, string>, existentes: PubExistente[], soloPlataforma = false): Plan {
   const porClave = new Map(existentes.map((e) => [clave(e.ml_item_id, e.ml_variation_id), e]));
   const plan: Plan = { nuevas: [], actualizar: [], sin_cambios: 0, sin_reconocer: 0 };
 
@@ -128,12 +136,12 @@ export function planificarVinculos(vinculos: VinculoML[], catalogo: Map<string, 
     const ex = porClave.get(clave(v.ml_item_id, v.ml_variation_id));
 
     if (!ex) {
-      plan.nuevas.push({ ml_item_id: v.ml_item_id, ml_variation_id: v.ml_variation_id, sku: reconocido, estado_ml: v.estado_ml, precio: v.precio });
-      if (!reconocido) plan.sin_reconocer++;
+      plan.nuevas.push({ ml_item_id: v.ml_item_id, ml_variation_id: v.ml_variation_id, sku: soloPlataforma ? null : reconocido, estado_ml: v.estado_ml, precio: v.precio });
+      if (soloPlataforma || !reconocido) plan.sin_reconocer++;
       continue;
     }
 
-    const skuFinal = ex.vinculo === "manual" ? ex.sku : reconocido;
+    const skuFinal = soloPlataforma || ex.vinculo === "manual" ? ex.sku : reconocido;
     if (!skuFinal) plan.sin_reconocer++;
     const cambio = skuFinal !== ex.sku || v.estado_ml !== ex.estado_ml || (v.precio ?? null) !== (ex.precio ?? null);
     if (cambio) plan.actualizar.push({ id: ex.id, sku: skuFinal, estado_ml: v.estado_ml, precio: v.precio });
