@@ -59,7 +59,7 @@ const hechas = qs('vista') === 'publicadas';
 menu(perfil, hechas ? 'hechas' : 'faltantes');
 
 const MAX_TANDA = 20, POR_PAGINA = 50;
-const f = { falta: '', q: '', conVentas: true, cuantos: POR_PAGINA };
+const f = { falta: '', q: '', conVentas: true, conStock: true, cuantos: POR_PAGINA };
 const elegidas = new Set(); // "up|opcion"
 let productos = [], publicaciones = [], config;
 
@@ -101,7 +101,7 @@ function celda(p, o) {
 const filtrados = () => {
   const q = f.q.trim().toLowerCase();
   return productos.filter((p) => (f.falta ? faltan(p).includes(f.falta) : faltan(p).length)
-    && (!f.conVentas || p.vendidas > 0) && (!q || [p.titulo, p.variante, p.sku].join(' ').toLowerCase().includes(q)));
+    && (!f.conVentas || p.vendidas > 0) && (!f.conStock || p.stock > 0) && (!q || [p.titulo, p.variante, p.sku].join(' ').toLowerCase().includes(q)));
 };
 
 function pintar() {
@@ -243,6 +243,7 @@ function armar() {
       <select id="fFalta" aria-label="Qué falta"><option value="">Les falta cualquiera</option>${OPCIONES.map((o) => `<option value="${o}">Les falta ${NOMBRE[o]}</option>`).join('')}</select>
       <input id="fQ" placeholder="Buscar producto o SKU…" aria-label="Buscar">
       <label style="display:inline-flex;gap:6px;align-items:center;margin:0;font-weight:400"><input type="checkbox" id="fVentas" checked> Solo con ventas</label>
+      <label style="display:inline-flex;gap:6px;align-items:center;margin:0;font-weight:400" title="Sin stock no se puede publicar"><input type="checkbox" id="fStock" checked> Solo con stock</label>
       <span class="muted small" id="cuenta"></span></div>
     <div id="lista"></div>
     <div style="margin-top:16px"><button type="button" class="btn" id="mas">Ver más</button></div>
@@ -264,6 +265,7 @@ function armar() {
   $('#fFalta').onchange = (e) => { f.falta = e.target.value; f.cuantos = POR_PAGINA; pintar(); };
   $('#fQ').oninput = (e) => { f.q = e.target.value; f.cuantos = POR_PAGINA; pintar(); };
   $('#fVentas').onchange = (e) => { f.conVentas = e.target.checked; f.cuantos = POR_PAGINA; pintar(); };
+  $('#fStock').onchange = (e) => { f.conStock = e.target.checked; f.cuantos = POR_PAGINA; pintar(); };
   $('#mas').onclick = () => { f.cuantos += POR_PAGINA; pintar(); };
   $('#limpiar').onclick = () => { elegidas.clear(); pintar(); };
   $('#revisar').onclick = ventana;
