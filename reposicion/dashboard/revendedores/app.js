@@ -141,8 +141,7 @@ export function navRev(sesion, activa) {
   };
   el.innerHTML = `<div class="marca"><img src="../assets/logo-white.png" alt="Pret a Home" onerror="this.remove()"><div class="titulo">${admin ? 'Admin. revendedores' : 'Revendedores'}</div></div>` +
     '<div class="links">' + (admin
-      ? it('../inicio.html', '← Inicio', 'portada') + it('dashboard.html', 'Dashboard', 'dashboard') + GRUPOS_ADMIN.map(grupo).join('') +
-        (sesion.gestion ? '<div class="grupo">Otras plataformas</div>' + it('../proveedores/admin.html', 'Panel de control ↗', 'panel') : '')
+      ? it('../inicio.html', '← Inicio', 'portada') + it('dashboard.html', 'Dashboard', 'dashboard') + GRUPOS_ADMIN.map(grupo).join('')
       : it('catalogo.html', 'Catálogo', 'catalogo') + it('publicaciones.html', 'Mis publicaciones', 'publicaciones') + it('precios.html', 'Precios bajos', 'precios') + it('ventas.html', 'Ventas', 'ventas') + it('configuracion.html', 'Configuración', 'configuracion') + it('cuenta.html', 'Mi cuenta', 'cuenta')) +
     '<span class="sp"></span></div>' +
     `<div class="usuario"><span>${esc(sesion.nombre)}</span><a href="#" id="salir">Salir</a></div>`;

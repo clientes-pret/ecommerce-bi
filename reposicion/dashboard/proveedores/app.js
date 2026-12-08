@@ -183,7 +183,6 @@ export function nav(perfil, activa) {
     grupo('ventas', 'Ventas', [['ventas.html', 'Scorecard', 'scorecard'], ['ventas-dashboard.html', 'Dashboard', 'dashboard']]) +
     grupo('proveedores', 'Proveedores', [['proveedores.html', 'Cuenta corriente', 'prov'], ['ordenes.html', 'Órdenes de compra', 'ordenes'], ['agenda.html', 'Agenda de pagos', 'agenda']]) +
     grupo('gestion', 'Gestión', [['costos.html', 'Costos', 'costos'], ['equipo.html', 'Equipo', 'equipo'], ['cashflow.html', 'Cashflow', 'cashflow'], ['pyl.html', 'P&amp;L', 'pyl']]) +
-    (puede(perfil, 'operaciones') || puede(perfil, 'marketing') ? '<div class="grupo">Otras plataformas</div>' : '') + (puede(perfil, 'operaciones') ? it('../operaciones/empaquetado.html', 'Operaciones Pret a Home ↗', 'operaciones') : '') + (puede(perfil, 'marketing') ? it('../marketing/dashboard.html', 'Marketing ↗', 'marketing') : '') +
     `<span class="sp"></span><a href="nuevo.html" class="reg ${activa === 'nuevo' ? 'on' : ''}">＋ Registrar</a></div>` +
     `<div class="usuario"><span>${esc(perfil.nombre)}</span><a href="#" id="salir">Salir</a></div>`;
   document.body.classList.add('panel');
@@ -236,7 +235,7 @@ export function navReposicion(perfil, activa) {
     grupo('pedidos', 'Pedidos', [['../pedido.html', carrito ? `Carrito (${carrito})` : 'Carrito', 'pedido'], ['../historial_pedidos.html', 'Pedidos hechos', 'pedidos'], ['pendientes.html', 'Faltante por proveedor', 'pendientes'], ['fechas.html', 'Fechas de entrega', 'fechas']]) +
     grupo('stock', 'Stock', [['ingresos.html', 'Ingresos recibidos', 'ingresos'], ['stock.html', 'Análisis de stock', 'stock'], ['../analisis_stock.html', 'Stock por categoría', 'analisis'], ['../historial_quiebres.html', 'Quiebres', 'quiebres']]) +
     it('../armado.html', 'Armado de pedidos', 'armado') +
-    (puede(perfil, 'gestion') ? '<div class="grupo">Otras plataformas</div>' + it('admin.html', 'Gestión ↗', 'panel') : '') + '<span class="sp"></span></div>' +
+    '<span class="sp"></span></div>' +
     `<div class="usuario"><span>${esc(perfil.nombre)}</span><a href="#" id="salir">Salir</a></div>`;
   document.body.classList.add('panel');
   document.body.prepend(el);
@@ -260,7 +259,7 @@ export function navOperaciones(perfil, activa) {
   el.innerHTML = '<div class="marca"><img src="../assets/logo-white.png" alt="Pret a Home" onerror="this.remove()"><div class="titulo">Operaciones</div></div>' +
     '<div class="links">' + it('../inicio.html', '← Inicio', 'portada') + (puede(perfil, 'mercadolibre') ? it('mercadolibre.html', 'Mercado Libre', 'mercadolibre') : '') +
       (puede(perfil, 'operaciones') ? it('empaquetado.html', 'Empaquetado', 'empaquetado') + it('perdido.html', 'Stock perdido', 'perdido') + it('devoluciones.html', 'Devoluciones', 'devoluciones') : '') +
-      (puede(perfil, 'gestion') ? '<div class="grupo">Otras plataformas</div>' + it('../proveedores/admin.html', 'Panel de control ↗', 'panel') : '') + '<span class="sp"></span></div>' +
+      '<span class="sp"></span></div>' +
     `<div class="usuario"><span>${esc(perfil.nombre)}</span><a href="#" id="salir">Salir</a></div>`;
   document.body.classList.add('panel');
   document.body.prepend(el);
