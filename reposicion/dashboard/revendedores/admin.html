@@ -13,6 +13,7 @@
 <script type="module">
 import { sb, $, $$, esc, peso0, fecha, hoy, fechaHora, num, guardRev, navRev, parseMonto, apiPublicar } from './app.js';
 import { pintarVentas } from './ventas-consolidadas.js';
+import { pintarMargenSku } from './margen-sku.js';
 
 const sesion = await guardRev(['admin']);
 navRev(sesion, 'admin');
@@ -263,6 +264,7 @@ async function cargar() {
     <form id="fc" class="row wrapRow"><div style="width:140px"><label for="cl" style="margin-top:0">Unidades por producto</label><input id="cl" type="number" min="0" max="100" step="1" value="${esc(String(resumen?.config?.colchon ?? ''))}" required></div>
     <button class="btn primary" style="align-self:flex-end">Guardar colchón</button><span id="clMsg" class="small" style="align-self:flex-end;padding-bottom:12px"></span></form>
   </section>
+  <section class="card" id="margenSku" hidden></section>
   <section class="card tabla" id="revSec"></section>
   <section class="card"><h2 style="margin-top:0">Conectar un revendedor</h2>
     <p class="muted small" style="margin-top:0">Creá una invitación para una persona y pasale el link: lo abre con su cuenta de Mercado Libre y autoriza la conexión. Si es nueva, aparece arriba como «Esperando tu aprobación» y no se le manda stock ni se registran sus ventas hasta que la apruebes. También sirve para que uno que se desconectó vuelva a conectarse.</p>
@@ -289,6 +291,8 @@ async function cargar() {
   };
   verVentas();
   pintarRevendedores(revs, cuenta);
+  // Muestra costos: solo con el sistema Gestión (la base además lo controla).
+  if (sesion.gestion) { $('#margenSku').hidden = false; pintarMargenSku($('#margenSku')); }
   prepararInvitacion();
   $('#fc').onsubmit = async (e) => {
     e.preventDefault();

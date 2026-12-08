@@ -112,7 +112,8 @@ export async function cuentaPuedePublicar(rev: Revendedor): Promise<boolean> {
 }
 
 /** Datos de negocio de cada SKU para UN revendedor, leídos por el servicio: catálogo habilitado, mínimo, stock que se le
- *  ofrece (stock de Ecomm-App − su colchón) y su costo mayorista (con su margen). Colchón y margen son por revendedor
+ *  ofrece (stock de Ecomm-App − su colchón) y su costo mayorista (con el margen
+ *  propio del producto si tiene; si no, el del revendedor). Colchón y margen son por revendedor
  *  desde el 19/11/2026; si no tiene propios, los generales. */
 export async function datosSkus(skus: string[], conCosto: boolean, revId: number) {
   const [{ data: cat }, { data: stock }, { data: info }, { data: colchonRev }] = await Promise.all([
@@ -123,7 +124,7 @@ export async function datosSkus(skus: string[], conCosto: boolean, revId: number
   ]);
   const costo = new Map<string, number | null>();
   for (const r of (info ?? []) as { sku: string; costo: number | null }[]) {
-    const { data } = await supabase.rpc("rev_precio_mayorista_de", { p_costo: r.costo, p_rev: revId });
+    const { data } = await supabase.rpc("rev_precio_mayorista_sku", { p_sku: r.sku, p_costo: r.costo, p_rev: revId });
     costo.set(r.sku, data == null ? null : Number(data));
   }
   const catPor = new Map((cat ?? []).map((c) => [c.sku as string, c as { habilitado: boolean; precio_minimo: number | null; colchon_override: number | null }]));

@@ -126,12 +126,14 @@ interface ItemVivo {
 
 async function mayoristaDe(skus: string[], revId: number): Promise<number | null> {
   const { data } = await supabase.from("rev_catalogo_info").select("sku,costo").in("sku", skus);
-  const costos = ((data ?? []) as { costo: number | null }[]).map((x) => Number(x.costo)).filter((x) => x > 0);
-  if (!costos.length) return null;
-  // Publicación con varios colores y un solo precio: se toma el costo más alto.
-  const { data: m, error } = await supabase.rpc("rev_precio_mayorista_de", { p_costo: Math.max(...costos), p_rev: revId });
-  if (error) throw new Error(error.message);
-  return Number(m) > 0 ? Number(m) : null;
+  // Publicación con varios colores y un solo precio: se toma el precio mayorista más alto.
+  const precios = await Promise.all(((data ?? []) as { sku: string; costo: number | null }[]).map(async (x) => {
+    const { data: m, error } = await supabase.rpc("rev_precio_mayorista_sku", { p_sku: x.sku, p_costo: x.costo, p_rev: revId });
+    if (error) throw new Error(error.message);
+    return Number(m) || 0;
+  }));
+  const mayor = Math.max(0, ...precios);
+  return mayor > 0 ? mayor : null;
 }
 
 /** El envío de una publicación activa a otro precio (ver envioDePublicacion en precios.ts). */
