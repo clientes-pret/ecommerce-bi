@@ -379,6 +379,7 @@ function renderNav(activeKey) {
   }));
   document.body.classList.add("con-menu");
   document.body.insertBefore(nav, document.body.firstChild);
+  import("./menu-movil.js"); // menú hamburguesa en el celular
   nav.querySelector("#rmSalir").addEventListener("click", (e) => { e.preventDefault(); rmSalirSesion(); });
   // En el celular los links se deslizan: deja a la vista el de la pantalla actual.
   const links = nav.querySelector(".rm-links"), on = nav.querySelector("a.on");

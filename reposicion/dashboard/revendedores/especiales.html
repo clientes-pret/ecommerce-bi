@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Precios especiales · Revendedores</title>
+  <link rel="icon" href="../proveedores/icon-192.png">
+  <meta name="theme-color" content="#F5F4F0">
+  <link rel="stylesheet" href="../proveedores/estilo.css?v=12">
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<script type="module">
+import { $, guardRev, navRev } from './app.js';
+import { pintarMargenSku } from './margen-sku.js';
+
+const sesion = await guardRev(['admin']);
+// Muestra costos: solo con el sistema Gestión (la base además lo controla).
+if (!sesion.gestion) { location.replace('dashboard.html'); throw new Error('sin acceso a costos'); }
+navRev(sesion, 'especiales');
+
+$('#app').innerHTML = `<div class="cabecera"><div><h1>Precios especiales</h1><p>Productos que cobrás con otro % sobre el costo. Vale para todos los revendedores (también los que tienen margen propio) y cuenta para las ventas nuevas.</p></div></div>
+  <section class="card" id="margenSku"></section>`;
+pintarMargenSku($('#margenSku'));
+</script>
+</body>
+</html>

@@ -1,5 +1,5 @@
 // reposicion/dashboard/revendedores/ventas-consolidadas.js — «Ventas por revendedor»: el mismo bloque para
-// Administración (admin.html) y para la vista de solo lectura (consolidado.html). No cambia nada: solo muestra.
+// el Dashboard (dashboard.html) y para la vista de solo lectura (consolidado.html). No cambia nada: solo muestra.
 // `resumen` = { revendedores, ventas, pagos, titulos, config: { modo } } o { error }. `estado` = { revSel, gran }.
 import { $, $$, esc, peso0, num } from './app.js';
 import { agrupar, etiquetaMes, etiquetaSemana, mesDe, saldo, semanaDe, totales } from './admin-lib.js';

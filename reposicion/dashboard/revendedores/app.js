@@ -113,19 +113,35 @@ export async function guardRev(permitidos = ['rev', 'admin']) {
   return s;
 }
 
+// Menú del administrador en grupos desplegables (8/12/2026, pedido del usuario). Quedan cerrados salvo el de la pantalla
+// actual y los que la persona dejó abiertos (se recuerda en el navegador). En el celular se ven todos en la fila.
+const GRUPOS_ADMIN = [
+  ['publicaciones', 'Publicaciones', [['vinculadas.html', 'Vinculadas', 'vinculadas'], ['especiales.html', 'Precios especiales', 'especiales'], ['precios.html', 'Precios bajos', 'precios'], ['catalogo.html', 'Catálogo revendedor', 'catalogo']]],
+  ['ventas', 'Ventas', [['ventas.html', 'Todas las ventas', 'ventas'], ['entregas.html', 'Entregas del día', 'entregas']]],
+  ['config', 'Configuración', [['admin.html', 'Administración', 'admin'], ['estado.html', 'Estado del sistema', 'estado']]],
+];
+const ABIERTOS = 'rev_menu_abierto';
+const leerAbiertos = () => { try { const v = JSON.parse(localStorage.getItem(ABIERTOS)); return Array.isArray(v) ? v : []; } catch { return []; } };
+
 // Menú lateral (en el celular se vuelve una fila que se desliza, igual que el panel de control).
 export function navRev(sesion, activa) {
-  const it = (href, txt, k) => `<a href="${href}" class="${activa === k ? 'on' : ''}"${activa === k ? ' aria-current="page"' : ''}>${txt}</a>`;
+  const it = (href, txt, k, cls = '') => `<a href="${href}" class="${[cls, activa === k ? 'on' : ''].filter(Boolean).join(' ')}"${activa === k ? ' aria-current="page"' : ''}>${txt}</a>`;
   const el = document.createElement('nav');
   el.className = 'side';
   el.setAttribute('aria-label', 'Portal de revendedores');
   const admin = sesion.tipo === 'admin';
-  // Revendedor: su catálogo, sus publicaciones, sus ventas y su cuenta. Administrador (19/11/2026, pedido del usuario):
-  // Dashboard, Publicaciones vinculadas, Administración y Ventas de todos los revendedores.
+  // Revendedor: su catálogo, sus publicaciones, sus ventas y su cuenta. Administrador: Dashboard y GRUPOS_ADMIN.
+  const abiertos = leerAbiertos();
+  const grupo = ([id, titulo, items]) => {
+    // «Precios especiales» muestra costos: solo con el sistema Gestión.
+    const ver = items.filter(([, , k]) => k !== 'especiales' || sesion.gestion);
+    const abierto = abiertos.includes(id) || ver.some(([, , k]) => k === activa);
+    return `<button type="button" class="grupo" data-grupo="${id}" aria-expanded="${abierto}" aria-controls="menu-${id}">${titulo}</button>` +
+      `<div class="items" id="menu-${id}">${ver.map(([h, t, k]) => it(h, t, k, 'sub')).join('')}</div>`;
+  };
   el.innerHTML = `<div class="marca"><img src="../assets/logo-white.png" alt="Pret a Home" onerror="this.remove()"><div class="titulo">${admin ? 'Admin. revendedores' : 'Revendedores'}</div></div>` +
     '<div class="links">' + (admin
-      ? it('../inicio.html', '← Inicio', 'portada') + it('dashboard.html', 'Dashboard', 'dashboard') + it('vinculadas.html', 'Publicaciones vinculadas', 'vinculadas') + it('precios.html', 'Precios bajos', 'precios') + it('admin.html', 'Administración', 'admin') + it('ventas.html', 'Ventas', 'ventas') + it('entregas.html', 'Entregas del día', 'entregas') +
-        '<div class="grupo">Sistema</div>' + it('estado.html', 'Estado del sistema', 'estado') + it('catalogo.html', 'Catálogo (vista revendedor)', 'catalogo') +
+      ? it('../inicio.html', '← Inicio', 'portada') + it('dashboard.html', 'Dashboard', 'dashboard') + GRUPOS_ADMIN.map(grupo).join('') +
         (sesion.gestion ? '<div class="grupo">Otras plataformas</div>' + it('../proveedores/admin.html', 'Panel de control ↗', 'panel') : '')
       : it('catalogo.html', 'Catálogo', 'catalogo') + it('publicaciones.html', 'Mis publicaciones', 'publicaciones') + it('precios.html', 'Precios bajos', 'precios') + it('ventas.html', 'Ventas', 'ventas') + it('configuracion.html', 'Configuración', 'configuracion') + it('cuenta.html', 'Mi cuenta', 'cuenta')) +
     '<span class="sp"></span></div>' +
@@ -134,6 +150,12 @@ export function navRev(sesion, activa) {
   document.body.prepend(el);
   const links = $('.links', el), on = $('a.on', el);
   if (links && on) links.scrollLeft = Math.max(0, on.offsetLeft - 24);
+  $$('button[data-grupo]', el).forEach((b) => (b.onclick = () => {
+    const abrir = b.getAttribute('aria-expanded') !== 'true';
+    b.setAttribute('aria-expanded', abrir);
+    const otros = leerAbiertos().filter((g) => g !== b.dataset.grupo);
+    try { localStorage.setItem(ABIERTOS, JSON.stringify(abrir ? [...otros, b.dataset.grupo] : otros)); } catch { /* vale solo en esta pantalla */ }
+  }));
   $('#salir').onclick = (e) => { e.preventDefault(); salir(); };
   if (sesion.cuenta?.modo === 'sombra') {
     const b = document.createElement('div');

@@ -1,4 +1,4 @@
-// Margen mayorista propio por producto (8/12/2026, pedido del usuario). Sección de admin.html: se buscan productos, se
+// Margen mayorista propio por producto (8/12/2026, pedido del usuario). Pantalla especiales.html: se buscan productos, se
 // tildan y se les pone un % distinto del general; vale para todos los revendedores (migración 20261208120000).
 import { sb, $, $$, esc, peso0, num, parseMonto } from './app.js';
 
@@ -11,9 +11,7 @@ const plata = (v) => (v == null ? '—' : peso0(v));
 export async function pintarMargenSku(box) {
   let filas = [], texto = '', pedido = 0;
   const marcados = new Set();
-  box.innerHTML = `<h2 style="margin-top:0">Margen propio por producto</h2>
-    <p class="muted small" style="margin-top:0">Para los productos que quieras cobrar con otro % sobre el costo. Vale para todos los revendedores (también los que tienen margen propio) y cuenta para las ventas nuevas.</p>
-    <form id="msF" class="row wrapRow" style="gap:8px"><input id="msQ" placeholder="Buscar por SKU o nombre" aria-label="Buscar por SKU o nombre" style="flex:1;min-width:220px"><button class="btn primary">Buscar</button><button class="btn" type="button" id="msVer">Ver los que ya tienen</button></form>
+  box.innerHTML = `<form id="msF" class="row wrapRow" style="gap:8px"><input id="msQ" placeholder="Buscar por SKU o nombre" aria-label="Buscar por SKU o nombre" style="flex:1;min-width:220px"><button class="btn primary">Buscar</button><button class="btn" type="button" id="msVer">Ver los que ya tienen</button></form>
     <p class="small" id="msInfo"></p>
     <div id="msTabla"></div>
     <div id="msAcciones" hidden><div class="row wrapRow" style="gap:8px;margin-top:10px;align-items:flex-end">

@@ -1,4 +1,5 @@
 // reposicion/dashboard/proveedores/app.js — helpers compartidos por todas las pantallas de Proveedores.
+import '../menu-movil.js'; // menú hamburguesa en el celular
 import { puede, sistemaDePagina } from '../sistemas.js';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY, LECTURA_IA } from './config.js';

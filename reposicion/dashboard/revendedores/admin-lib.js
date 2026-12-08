@@ -1,5 +1,5 @@
 // reposicion/dashboard/revendedores/admin-lib.js — cuentas del portal de ADMINISTRADOR de revendedores (sin red ni
-// pantalla, para poder probarlas: reposicion/tests/js/admin_lib_test.js). Las usan dashboard.html y admin.html.
+// pantalla, para poder probarlas: reposicion/tests/js/admin_lib_test.js). Las usa dashboard.html (y ventas-consolidadas.js).
 //
 // Una "línea" es una fila de rev_ordenes (una venta de ML × SKU): cantidad, precio_unitario (al que vendió el
 // revendedor), precio_mayorista (lo que le paga a Pret a Home por unidad; queda fijo al registrar la venta) y estado.

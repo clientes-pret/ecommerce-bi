@@ -26,7 +26,8 @@
 <script type="module">
 // Dashboard del portal de ADMINISTRADOR de revendedores (19/11/2026): cómo va el proyecto. Datos de rev-publicar
 // /admin/resumen; las cuentas (semanas, totales, saldo) en admin-lib.js. En modo prueba las ventas son simuladas.
-import { $, esc, peso0, num, guardRev, navRev, apiPublicar } from './app.js';
+import { sb, $, esc, peso0, num, hoy, parseMonto, guardRev, navRev, apiPublicar } from './app.js';
+import { pintarVentas } from './ventas-consolidadas.js';
 import { agrupar, etiquetaSemana, saldo, semanaDe, totales, ultimasSemanas, diaAR } from './admin-lib.js';
 
 const sesion = await guardRev(['admin']);
@@ -81,10 +82,16 @@ ${prueba ? `<div class="card" style="background:var(--warn-bg)">${enVivo.length
     <div class="scroll"><table style="min-width:520px;margin-top:8px"><thead><tr><th scope="col">Semana del</th><th scope="col" class="r">Ventas</th><th scope="col" class="r">Unidades</th><th scope="col" class="r">Vendido</th><th scope="col" class="r">Costo mayorista</th></tr></thead>
     <tbody>${serie.slice().reverse().map((x) => `<tr><td>${etiquetaSemana(x.k)}</td><td class="r num">${x.ventas}</td><td class="r num">${x.unidades}</td><td class="r num">${peso0(x.vendido)}</td><td class="r num">${peso0(x.costo)}</td></tr>`).join('')}</tbody></table></div></details>
 </section>
+<div id="ventasRev" style="scroll-margin-top:12px"></div>
+<section class="card"><h2 style="margin-top:0">Registrar un pago recibido</h2>
+  <form id="fp"><label for="pRev">Revendedor</label><select id="pRev" required>${revs.map((r) => `<option value="${r.id}">${esc(r.nickname || 'ID ' + r.id)}</option>`).join('')}</select>
+  <div class="campos"><div><label for="pFecha">Fecha</label><input id="pFecha" type="date" value="${hoy()}" required></div><div><label for="pMonto">Monto ($)</label><input id="pMonto" inputmode="decimal" placeholder="0" required></div></div>
+  <label for="pNota">Nota (opcional)</label><input id="pNota" placeholder="Transferencia, semana del…">
+  <div class="pie"><span id="pMsg" class="small"></span><button class="btn primary">Registrar pago</button></div></form></section>
 <div class="apilado">
-  <section class="card tabla"><div class="cab"><div><h2>Revendedores</h2><span class="muted">últimos 30 días</span></div><a class="btn sm" href="admin.html">Administración →</a></div>
+  <section class="card tabla"><div class="cab"><div><h2>Revendedores</h2><span class="muted">últimos 30 días</span></div><a class="btn sm" href="admin.html">Administrar →</a></div>
     <div class="scroll"><table class="rank"><thead><tr><th scope="col">Revendedor</th><th scope="col" class="r">Publicaciones</th><th scope="col" class="r">Ventas</th><th scope="col" class="r">Vendido</th><th scope="col" class="r">Te debe</th></tr></thead>
-    <tbody>${ranking.map((x) => `<tr><th scope="row" style="font-weight:500"><a href="admin.html?r=${x.r.id}">${esc(nick.get(x.r.id))}</a><div class="muted small">${x.r.estado === 'activo' ? 'conectado' : esc(x.r.estado)}</div></th>
+    <tbody>${ranking.map((x) => `<tr><th scope="row" style="font-weight:500"><a href="dashboard.html?r=${x.r.id}" title="Ver sus ventas">${esc(nick.get(x.r.id))}</a><div class="muted small">${x.r.estado === 'activo' ? 'conectado' : esc(x.r.estado)}</div></th>
       <td class="r num">${num.format(x.r.publicaciones.vinculadas)}<div class="muted small">${x.r.publicaciones.activas} activas</div></td><td class="r num">${x.ventas}</td><td class="r num">${peso0(x.vendido)}</td><td class="r num" style="font-weight:600">${peso0(x.saldo)}</td></tr>`).join('')
       || '<tr><td colspan="5" class="muted">Todavía no hay revendedores conectados.</td></tr>'}</tbody></table></div></section>
   <section class="card tabla"><div class="cab"><div><h2>Productos más vendidos</h2><span class="muted">últimos 30 días</span></div></div>
@@ -98,6 +105,20 @@ ${prueba ? `<div class="card" style="background:var(--warn-bg)">${enVivo.length
     return `<span>${t}: <b>${p ? new Date(p.ultimo_at).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—'}</b></span>`;
   }).join('')}<span>Ventas registradas en total: <b>${num.format(tTodo.ventas)}</b></span></div>
 </section>`;
+
+// Ventas por revendedor y pagos recibidos (estaban en Administración; 8/12/2026, pedido del usuario).
+const elegido = new URLSearchParams(location.search).get('r') || '';
+pintarVentas($('#ventasRev'), d, { revSel: elegido, gran: 'semana' });
+if (elegido) { $('#pRev').value = elegido; $('#ventasRev').scrollIntoView(); }
+$('#fp').onsubmit = async (e) => {
+  e.preventDefault();
+  const monto = parseMonto($('#pMonto').value);
+  if (!(monto > 0)) { $('#pMsg').className = 'small err'; $('#pMsg').textContent = 'Poné un monto mayor a cero.'; return; }
+  const { error } = await sb.rpc('rev_registrar_pago', { p_revendedor: Number($('#pRev').value), p_fecha: $('#pFecha').value, p_monto: monto, p_nota: $('#pNota').value });
+  $('#pMsg').className = 'small ' + (error ? 'err' : 'ok-t');
+  $('#pMsg').textContent = error ? error.message : 'Pago registrado.';
+  if (!error) setTimeout(() => location.reload(), 600);
+};
 
 // Gráfico de barras (una serie: el título la nombra). Barras finas con la punta redondeada, separación entre barras,
 // grilla tenue y un cartel al pasar el mouse (o tocar) cada barra.
