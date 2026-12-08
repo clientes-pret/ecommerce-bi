@@ -195,7 +195,7 @@ async function ventana() {
         bien++;
         publicaciones.push(j.publicacion);
         elegidas.delete(`${up}|${opcion}`);
-        res.innerHTML = `<span class="chip ok">Publicada</span> ${j.publicacion.permalink ? `<a href="${esc(j.publicacion.permalink)}" target="_blank" rel="noopener">Ver ↗</a>` : ''}`;
+        res.innerHTML = `<span class="chip ok">Publicada</span> ${j.publicacion.permalink ? `<a href="${esc(j.publicacion.permalink)}" target="_blank" rel="noopener">Ver ↗</a>` : ''}${j.publicacion.aviso ? `<div class="cu-aviso">${esc(j.publicacion.aviso)}</div>` : ''}`;
       } catch (e) {
         mal++;
         frenada = e.frenar;

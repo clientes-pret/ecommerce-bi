@@ -90,10 +90,9 @@ export async function revisar(d: Deps, pedido: { up: unknown }) {
   };
 }
 
-export function cuerpoNuevo(origen: any, up: string, precio: number, opcion: string, sku?: string) {
+// Solo las condiciones de venta: fotos, ficha y condición las pone el producto, y ML rechaza el pedido si se mandan.
+export function cuerpoNuevo(origen: any, up: string, precio: number, opcion: string) {
   const { listing_type_id, etiqueta } = (EN_ML as any)[opcion];
-  const v = variante(origen, up);
-  const fotos = v?.picture_ids?.length ? v.picture_ids : (origen.pictures ?? []).map((f: any) => f.id);
   const envio = origen.shipping ?? {};
   return {
     category_id: origen.category_id,
@@ -101,16 +100,22 @@ export function cuerpoNuevo(origen: any, up: string, precio: number, opcion: str
     price: precio,
     listing_type_id,
     buying_mode: "buy_it_now",
-    condition: origen.condition ?? "new",
     channels: ["marketplace"],
-    pictures: fotos.slice(0, 12).map((id: string) => ({ id })),
     sale_terms: (origen.sale_terms ?? []).filter((s: any) => s.value_name).map((s: any) => ({ id: s.id, value_name: s.value_name })),
-    shipping: { mode: envio.mode ?? "me2", local_pick_up: !!envio.local_pick_up, free_shipping: !!envio.free_shipping },
+    shipping: { mode: envio.mode ?? "me2", free_shipping: !!envio.free_shipping },
     // El stock es del producto y lo comparten sus publicaciones: se manda el mismo. El de Full lo maneja ML.
-    ...(envio.logistic_type === "fulfillment" ? {} : { available_quantity: Number((v ?? origen).available_quantity) }),
+    ...(envio.logistic_type === "fulfillment" ? {} : { available_quantity: Number((variante(origen, up) ?? origen).available_quantity) }),
     ...(etiqueta ? { tags: [etiqueta] } : {}),
-    ...(sku ? { attributes: [{ id: "SELLER_SKU", value_name: sku }] } : {}),
   };
+}
+
+const skuDe = (item: any) => (item.attributes ?? []).find((a: any) => a.id === "SELLER_SKU")?.value_name || item.seller_custom_field || null;
+
+// Sin SKU la publicación nueva no se sincroniza con el stock ni cuenta en las ventas: si no lo heredó, se le pone.
+async function asegurarSku(d: Deps, item: any, sku: string): Promise<string | null> {
+  if (!sku || skuDe(item)) return null;
+  const r = await d.ml("PUT", `/items/${item.id}`, { attributes: [{ id: "SELLER_SKU", value_name: sku }] }).catch(() => null);
+  return r?.status === 200 ? null : `Se publicó, pero quedó sin SKU: cargale ${sku} en Mercado Libre.${r ? ` ${textoML(r)}` : ""}`;
 }
 
 function comoQuedo(item: any, up: string, opcion: string): string | null {
@@ -140,7 +145,7 @@ export async function publicar(d: Deps, pedido: { up: unknown; opcion?: unknown;
   const dudoso = "No sé si Mercado Libre llegó a crear la publicación. Buscala en tus publicaciones antes de volver a intentar.";
   let creado: Respuesta;
   try {
-    creado = await d.ml("POST", `/user-products/${hoy.up}/items`, cuerpoNuevo(hoy.item, hoy.up, precio, opcion, hoy.sku));
+    creado = await d.ml("POST", `/user-products/${hoy.up}/items`, cuerpoNuevo(hoy.item, hoy.up, precio, opcion));
   } catch {
     return await dudar(dudoso);
   }
@@ -162,7 +167,8 @@ export async function publicar(d: Deps, pedido: { up: unknown; opcion?: unknown;
     const pausa = await d.ml("PUT", `/items/${id}`, { status: "paused" }).catch(() => null);
     return await dudar(`La publicación ${id} se creó pero ${mal}. ${pausa?.status === 200 ? "La dejé pausada." : "No pude pausarla: pausala en Mercado Libre."}`, { ml_item_id: id });
   }
-  return { publicacion: await d.cambiar(hoy.up, opcion, { estado: "publicada", ml_item_id: id, permalink: item.permalink ?? null, aviso: null }) };
+  const aviso = await asegurarSku(d, item, hoy.sku);
+  return { publicacion: await d.cambiar(hoy.up, opcion, { estado: "publicada", ml_item_id: id, permalink: item.permalink ?? null, aviso }) };
 }
 
 // Para destrabar una que quedó en duda, después de mirar en Mercado Libre.

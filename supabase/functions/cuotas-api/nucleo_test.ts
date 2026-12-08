@@ -69,6 +69,11 @@ Deno.test("publica 3 cuotas sobre el mismo producto", async () => {
   const [, path, cuerpo] = f.llamadas.find(([m]) => m === "POST")!;
   assertEquals(path, "/user-products/MLAU1/items");
   assertEquals([cuerpo.listing_type_id, cuerpo.tags, cuerpo.price, cuerpo.available_quantity], ["gold_pro", ["3x_campaign"], 56800, 4]);
+  // ML rechazó estos (8/12/2026): los hereda del producto.
+  assertEquals(["condition", "pictures", "attributes"].filter((k) => k in cuerpo), []);
+  assert(!("local_pick_up" in cuerpo.shipping));
+  // La creada no trajo SKU: se le pone.
+  assert(f.llamadas.some(([m, p, c]) => m === "PUT" && p === "/items/MLA9" && c.attributes[0].value_name === "S1"));
 });
 
 Deno.test("no repite una opción que ya existe en Mercado Libre", async () => {
