@@ -66,6 +66,10 @@ verify_jwt = false
 [functions.kits-api]
 verify_jwt = false
 
+# Generador de cuotas (Generador de Publicaciones ML): la función valida ella la sesión y el acceso.
+[functions.cuotas-api]
+verify_jwt = false
+
 # Plataforma Usuarios y accesos (dar y quitar ingresos): la función valida ella la sesión y el rol (ver index.ts).
 [functions.usuarios-api]
 verify_jwt = false

@@ -1,0 +1,27 @@
+name: Cuotas de Mercado Libre — faltantes
+
+# Arma la lista de productos de Pret a Home sin Clásica, 3, 6 o 12 cuotas (tabla cuotas_ml). Solo LEE Mercado Libre:
+# publicar lo hace una persona desde Generador de Publicaciones ML. GitHub suele arrancar los crons con horas de retraso.
+on:
+  schedule:
+    - cron: "10 11 * * *"  # 08:10 AR
+  workflow_dispatch: {}
+
+concurrency:
+  group: cuotas-ml
+  cancel-in-progress: false
+
+jobs:
+  cuotas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r reposicion/requirements.txt
+      - run: python3 -m reposicion.cuotas_ml_sync --aplicar
+        env:
+          CONFIG_JSON: ${{ secrets.CONFIG_JSON }}
+          ML_PRET_CLIENT_SECRET: ${{ secrets.ML_PRET_CLIENT_SECRET }}

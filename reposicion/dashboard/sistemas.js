@@ -10,7 +10,7 @@ export const SISTEMAS = [
   ['operaciones', 'Operaciones'],
   ['mercadolibre', 'Mercado Libre'],
   ['recepcion', 'Recepción de mercadería'],
-  ['kits', 'Kits Mercado Libre'],
+  ['kits', 'Generador de Publicaciones ML'],
   ['revendedores', 'Revendedores'],
 ];
 

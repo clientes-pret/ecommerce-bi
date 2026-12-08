@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Generador de cuotas · Pret a Home</title>
+  <link rel="icon" href="../proveedores/icon-192.png">
+  <meta name="theme-color" content="#F5F4F0">
+  <link rel="stylesheet" href="../proveedores/estilo.css?v=12">
+  <style>
+    .btn[hidden], .cu-barra[hidden], .cu-aviso[hidden] { display: none; }
+    .cu-ajustes { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+    .cu-ajustes label { margin: 0 0 4px; }
+    .cu-ajustes input { width: 90px; }
+    .cu-ajustes select { width: auto; max-width: 100%; }
+    .cu-filtros { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0; align-items: center; }
+    .cu-filtros > select, .cu-filtros > input { width: auto; max-width: 100%; }
+    .cu-fila { display: grid; grid-template-columns: minmax(0, 1fr) repeat(4, 112px); gap: 10px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
+    .cu-cab { background: none; border: 0; padding-top: 0; padding-bottom: 0; margin-bottom: 4px; font-size: 12px; color: var(--muted); text-align: center; }
+    .cu-cab > :first-child { text-align: left; }
+    .cu-prod { display: flex; gap: 10px; align-items: center; min-width: 0; }
+    .cu-prod img { width: 52px; height: 52px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); background: #fff; flex: none; }
+    .cu-prod .t { font-size: 13px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .cu-op { text-align: center; font-size: 13px; font-variant-numeric: tabular-nums; }
+    .cu-op .nombre { display: none; }
+    .cu-op label { display: flex; flex-direction: column; align-items: center; gap: 2px; margin: 0; padding: 6px 2px; cursor: pointer; border: 1px dashed var(--line-strong); border-radius: 8px; }
+    .cu-op label.si { border: 2px solid var(--brand); padding: 5px 1px; }
+    .cu-op input { width: 18px; height: 18px; }
+    .cu-barra { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 16px; padding: 12px 16px; background: var(--card); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: 0 -4px 16px rgba(0,0,0,.08); }
+    .cu-barra > span { flex: 1 1 240px; }
+    .cu-aviso { background: var(--warn-bg); color: var(--warn); border-radius: 8px; padding: 10px 12px; font-size: 13px; overflow-wrap: anywhere; }
+    .cu-aviso.malo { background: var(--bad-bg); color: var(--bad); }
+    dialog.cu-dlg { width: min(620px, calc(100vw - 24px)); max-height: calc(100vh - 24px); border: 0; border-radius: 14px; padding: 0; color: var(--ink); }
+    dialog.cu-dlg::backdrop { background: rgba(0,0,0,.45); }
+    .cu-dlg .cuerpo { padding: 20px; display: flex; flex-direction: column; gap: 12px; }
+    .cu-rev { border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+    .cu-linea { display: grid; grid-template-columns: 24px 80px 120px minmax(0, 1fr); gap: 8px; align-items: center; font-size: 13px; }
+    .cu-linea input[type=checkbox] { width: 20px; height: 20px; }
+    .cu-linea .res { grid-column: 3 / -1; }
+    .cu-pie { position: sticky; bottom: 0; background: var(--card); padding: 12px 0 4px; display: flex; flex-direction: column; gap: 10px; }
+    @media (max-width: 760px) {
+      .cu-fila { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .cu-cab { display: none; }
+      .cu-prod { grid-column: 1 / -1; }
+      .cu-op .nombre { display: block; font-size: 11px; color: var(--muted); }
+    }
+  </style>
+</head>
+<body>
+<div class="wrap" id="app"><p class="muted"><span class="spin"></span> Cargando productos…</p></div>
+<dialog class="cu-dlg" id="dlg" aria-labelledby="dlgTit"></dialog>
+<script type="module">
+import { sb, $, $$, esc, qs, guard, peso0, fechaHora, leerTodo, SUPABASE_URL, SUPABASE_ANON_KEY } from '../proveedores/app.js';
+import { menu } from './menu.js';
+import { OPCIONES, NOMBRE, precioNuevo } from './cuotas-calc.js';
+const perfil = await guard(['admin', 'dueno']);
+
+const hechas = qs('vista') === 'publicadas';
+menu(perfil, hechas ? 'hechas' : 'faltantes');
+
+const MAX_TANDA = 20, POR_PAGINA = 50;
+const f = { falta: '', q: '', conVentas: true, cuantos: POR_PAGINA };
+const elegidas = new Set(); // "up|opcion"
+let productos = [], publicaciones = [], config;
+
+try {
+  const [p, h, c] = await Promise.all([
+    leerTodo('cuotas_ml', '*', ['up']),
+    leerTodo('cuotas_ml_publicaciones', '*', ['up', 'opcion']),
+    sb.from('cuotas_ml_config').select('*').eq('id', 1).single(),
+  ]);
+  if (c.error) throw c.error;
+  [productos, publicaciones, config] = [p, h, c.data];
+} catch (e) {
+  $('#app').innerHTML = `<h1>Generador de cuotas</h1><p class="err">No pude cargar la lista: ${esc(e.message)}</p>`;
+  throw e;
+}
+productos.sort((a, b) => b.vendidas - a.vendidas || b.stock - a.stock || a.up.localeCompare(b.up));
+
+const hecha = (up, o) => publicaciones.find((x) => x.up === up && x.opcion === o);
+const faltan = (p) => OPCIONES.filter((o) => !p.tienen.includes(o) && hecha(p.up, o)?.estado !== 'publicada');
+// La primera se publica sola: hasta ahí no se sabe si Mercado Libre la acepta como se la mandamos.
+const probado = () => publicaciones.some((x) => x.estado === 'publicada');
+const tope = () => (probado() ? MAX_TANDA : 1);
+
+const nombreProducto = (p) => [p.titulo, p.variante].filter(Boolean).join(' · ');
+const cabezaProducto = (p) => `<div class="cu-prod">${p.foto ? `<img src="${esc(p.foto)}" alt="" loading="lazy">` : '<img alt="">'}<div class="grow">
+  <div class="t">${esc(nombreProducto(p))}</div>
+  <div class="small muted">${esc(p.sku || p.up)} · ${p.vendidas} vendidas en 90 días · stock ${p.stock}${p.full ? ' Full' : ''}</div>
+  ${p.con_variantes ? '<span class="chip" title="Hoy está dentro de una publicación con variantes">En publicación con variantes</span>' : ''}${p.catalogo ? '<span class="chip info">Catálogo</span>' : ''}</div></div>`;
+
+function celda(p, o) {
+  const x = hecha(p.up, o), nombre = `<span class="nombre">${NOMBRE[o]}</span>`;
+  if (x?.estado === 'publicada') return `<div class="cu-op">${nombre}<a href="${esc(x.permalink || `https://articulo.mercadolibre.com.ar/${x.ml_item_id?.replace('MLA', 'MLA-')}`)}" target="_blank" rel="noopener">Publicada ↗</a></div>`;
+  if (x) return `<div class="cu-op">${nombre}<button type="button" class="btn sm" data-trabada="${o}">Revisar</button></div>`;
+  if (p.tienen.includes(o)) return `<div class="cu-op muted">${nombre}✓ Ya está</div>`;
+  const si = elegidas.has(`${p.up}|${o}`);
+  return `<div class="cu-op">${nombre}<label class="${si ? 'si' : ''}"><input type="checkbox" data-op="${o}" ${si ? 'checked' : ''} ${!si && elegidas.size >= tope() ? 'disabled' : ''} aria-label="Publicar ${NOMBRE[o]}"><b>${peso0(precioNuevo(p, o, config))}</b></label></div>`;
+}
+
+const filtrados = () => {
+  const q = f.q.trim().toLowerCase();
+  return productos.filter((p) => (f.falta ? faltan(p).includes(f.falta) : faltan(p).length)
+    && (!f.conVentas || p.vendidas > 0) && (!q || [p.titulo, p.variante, p.sku].join(' ').toLowerCase().includes(q)));
+};
+
+function pintar() {
+  const v = filtrados();
+  $('#cuenta').textContent = `${v.length} productos · les faltan ${v.reduce((s, p) => s + (f.falta ? 1 : faltan(p).length), 0)} publicaciones`;
+  $('#lista').innerHTML = v.length ? `<div class="cu-fila cu-cab"><div>Producto (los que más venden primero)</div>${OPCIONES.map((o) => `<div>${NOMBRE[o]}</div>`).join('')}</div>`
+    + v.slice(0, f.cuantos).map((p) => `<div class="cu-fila" data-up="${p.up}">${cabezaProducto(p)}${OPCIONES.map((o) => celda(p, o)).join('')}</div>`).join('')
+    : `<p class="muted">${productos.length ? 'No hay productos con ese filtro.' : 'Todavía no hay datos: la lista se arma una vez por día.'}</p>`;
+  $('#mas').hidden = v.length <= f.cuantos;
+  const n = elegidas.size;
+  $('#barra').hidden = !n && probado();
+  $('#nElegidas').textContent = !probado() ? 'Empezá publicando una sola: después de que salga bien se habilitan las tandas.' : `${n} ${n === 1 ? 'publicación elegida' : 'publicaciones elegidas'} (hasta ${MAX_TANDA})`;
+  $('#limpiar').disabled = !n;
+  $('#revisar').disabled = !n;
+}
+
+async function api(datos) {
+  const { data } = await sb.auth.getSession();
+  let r;
+  try {
+    r = await fetch(`${SUPABASE_URL}/functions/v1/cuotas-api`, { method: 'POST', headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${data.session?.access_token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(datos) });
+  } catch {
+    throw Object.assign(new Error('Se cortó la conexión. Si estabas publicando, revisá en Mercado Libre antes de reintentar.'), { frenar: true });
+  }
+  const j = await r.json().catch(() => null);
+  if (!r.ok || !j) throw Object.assign(new Error(r.status === 404 ? 'La función que publica las cuotas todavía no está publicada.' : j?.error || j?.message || `Error ${r.status}`), { frenar: j?.frenar !== false });
+  return j;
+}
+async function releer(up, opcion) {
+  const { data, error } = await sb.from('cuotas_ml_publicaciones').select('*').eq('up', up).eq('opcion', opcion).maybeSingle();
+  if (error) return;
+  publicaciones = publicaciones.filter((x) => !(x.up === up && x.opcion === opcion)).concat(data ? [data] : []);
+}
+
+const dlg = $('#dlg');
+let publicando = false;
+dlg.addEventListener('cancel', (e) => { if (publicando) e.preventDefault(); });
+dlg.addEventListener('close', () => { if (publicando) dlg.showModal(); });
+window.addEventListener('beforeunload', (e) => { if (publicando) e.preventDefault(); });
+
+// Revisa con lo de hoy cada producto elegido y publica una atrás de otra; un rechazo de Mercado Libre frena todo.
+async function ventana() {
+  const porProducto = new Map();
+  for (const k of elegidas) { const [up, o] = k.split('|'); porProducto.set(up, [...(porProducto.get(up) || []), o]); }
+  const grupos = [...porProducto].map(([up, ops]) => ({ p: productos.find((p) => p.up === up), ops }));
+  dlg.innerHTML = `<form class="cuerpo" novalidate><h2 id="dlgTit" style="margin:0">Revisar y publicar</h2>
+    <p class="small muted" style="margin:0">Se crea una publicación nueva por cada opción en la cuenta de Pret a Home, sobre el mismo producto y stock. «Te queda» es el precio menos lo que cobra Mercado Libre, antes de envío e impuestos.</p>
+    ${grupos.map(({ p }) => `<section class="cu-rev" data-up="${p.up}">${cabezaProducto(p)}<p class="muted small" data-cuerpo><span class="spin"></span> Leyendo en Mercado Libre…</p></section>`).join('')}
+    <div class="cu-pie"><div class="cu-aviso" data-resumen role="status" hidden></div><div class="row wrapRow" style="justify-content:flex-end">
+      <button type="button" class="btn" data-cerrar>Cancelar</button><button type="submit" class="btn primary" data-ok disabled>Leyendo…</button></div></div></form>`;
+  dlg.showModal();
+  const caja = dlg.firstElementChild, ok = $('[data-ok]', caja);
+  $('[data-cerrar]', caja).onclick = () => dlg.close();
+  const lineas = () => $$('[data-incluir]:checked', caja).map((c) => c.closest('.cu-linea'));
+  const boton = () => { const n = lineas().length; ok.disabled = !n; ok.textContent = n === 1 ? 'Publicar 1' : `Publicar ${n}`; };
+
+  for (const { p, ops } of grupos) {
+    const cuerpo = $(`.cu-rev[data-up="${p.up}"] [data-cuerpo]`, caja);
+    try {
+      const r = await api({ accion: 'revisar', up: p.up });
+      if (!caja.isConnected || !dlg.open) return;
+      const opciones = ops.filter((o) => r.precios[o]);
+      const problemas = [...r.problemas, ...ops.filter((o) => !r.precios[o]).map((o) => `Ya tiene ${NOMBRE[o]}.`)];
+      cuerpo.outerHTML = `${problemas.length ? `<div class="cu-aviso malo">${problemas.map(esc).join('<br>')}</div>` : ''}
+        <div class="small muted">Sale de ${NOMBRE[r.origen.opcion]}: ${peso0(r.origen.lista)} de lista${r.origen.hoy ? `, ${peso0(r.origen.hoy)} hoy` : ''}</div>
+        ${r.problemas.length ? '' : opciones.map((o) => `<div class="cu-linea" data-up="${p.up}" data-opcion="${o}">
+          <input type="checkbox" data-incluir checked aria-label="Incluir ${NOMBRE[o]}"><b>${NOMBRE[o]}</b>
+          <input type="number" data-precio min="1" step="1" value="${r.precios[o].precio}" aria-label="Precio en ${NOMBRE[o]}">
+          <span class="muted">${r.precios[o].te_queda == null ? '' : `Te queda ${peso0(r.precios[o].te_queda)}`}</span>
+          <div class="res" role="status"></div></div>`).join('')}`;
+    } catch (e) {
+      cuerpo.outerHTML = `<div class="cu-aviso malo">${esc(e.message)}</div>`;
+    }
+    $$('[data-incluir]', caja).forEach((c) => (c.onchange = boton));
+  }
+  boton();
+
+  caja.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const tanda = lineas();
+    if (!tanda.length) return;
+    publicando = true;
+    $$('input, [data-ok], [data-cerrar]', caja).forEach((x) => (x.disabled = true));
+    let bien = 0, mal = 0, i = 0, frenada = false;
+    for (; i < tanda.length && !frenada; i++) {
+      const l = tanda[i], { up, opcion } = l.dataset, res = $('.res', l);
+      ok.textContent = `Publicando ${i + 1} de ${tanda.length}…`;
+      res.innerHTML = '<span class="spin"></span>';
+      try {
+        const j = await api({ accion: 'publicar', up, opcion, precio: Number($('[data-precio]', l).value) });
+        bien++;
+        publicaciones.push(j.publicacion);
+        elegidas.delete(`${up}|${opcion}`);
+        res.innerHTML = `<span class="chip ok">Publicada</span> ${j.publicacion.permalink ? `<a href="${esc(j.publicacion.permalink)}" target="_blank" rel="noopener">Ver ↗</a>` : ''}`;
+      } catch (e) {
+        mal++;
+        frenada = e.frenar;
+        res.innerHTML = `<div class="cu-aviso malo">${esc(e.message)}</div>`;
+        await releer(up, opcion);
+      }
+    }
+    const resumen = $('[data-resumen]', caja), sin = tanda.length - i;
+    resumen.hidden = false;
+    resumen.textContent = [`${bien} publicadas`, mal ? `${mal} con error` : '', sin ? `${sin} sin intentar` : ''].filter(Boolean).join(' · ') + (frenada ? '. Se frenó para no repetir el error.' : '.');
+    ok.hidden = true;
+    const cerrar = $('[data-cerrar]', caja);
+    cerrar.disabled = false; cerrar.textContent = 'Cerrar';
+    publicando = false;
+    pintar();
+  };
+}
+
+async function destrabar(up, opcion) {
+  const x = hecha(up, opcion);
+  if (!confirm(`${x.aviso || 'Quedó a medias.'}\n\n¿Ya la revisaste en Mercado Libre y no quedó ninguna publicación activa de más? Si aceptás, se puede volver a intentar.`)) return;
+  try {
+    await api({ accion: 'liberar', up, opcion });
+    publicaciones = publicaciones.filter((y) => y !== x);
+    pintar();
+  } catch (e) { alert(e.message); }
+}
+
+function listaHechas() {
+  const v = [...publicaciones].sort((a, b) => String(b.publicado_at).localeCompare(String(a.publicado_at)));
+  $('#app').innerHTML = `<div class="cabecera"><div><h1>Cuotas publicadas</h1><p>Pret a Home · lo que se creó desde acá</p></div></div>
+    ${v.length ? v.map((x) => `<div class="card" style="margin-top:8px"><b>${NOMBRE[x.opcion]}</b> · ${esc(x.titulo || x.up)} <span class="muted small">${esc(x.sku || '')}</span>
+      <div class="small">${peso0(x.precio)} · ${fechaHora(x.publicado_at)} · ${esc(x.publicado_por || '')} ${x.permalink ? `· <a href="${esc(x.permalink)}" target="_blank" rel="noopener">${esc(x.ml_item_id)} ↗</a>` : esc(x.ml_item_id || '')}</div>
+      ${x.aviso ? `<div class="cu-aviso malo">${esc(x.aviso)}</div>` : ''}</div>`).join('') : '<p class="muted">Todavía no publicaste ninguna.</p>'}`;
+}
+
+function armar() {
+  const ultima = productos.reduce((m, p) => (p.visto_at > m ? p.visto_at : m), '');
+  $('#app').innerHTML = `<div class="cabecera"><div><h1>Generador de cuotas</h1><p>Pret a Home · Clásica, 3, 6 y 12 cuotas${ultima ? ` · actualizado ${fechaHora(ultima)}` : ''}</p></div></div>
+    <form class="card cu-ajustes" id="ajustes" style="margin-top:16px">
+      ${['3', '6', '12'].map((o) => `<div><label for="r${o}">Recargo ${o} cuotas (%)</label><input id="r${o}" name="recargo_${o}" type="number" min="0" max="100" step="0.1" required value="${config[`recargo_${o}`]}"></div>`).join('')}
+      <div><label for="base">Calcular sobre la Clásica</label><select id="base" name="base"><option value="hoy">Precio de hoy (con promoción)</option><option value="lista">Precio de lista (sin promoción)</option></select></div>
+      <button type="submit" class="btn">Guardar</button><span class="small muted" id="guardado" role="status"></span></form>
+    <div class="cu-filtros">
+      <select id="fFalta" aria-label="Qué falta"><option value="">Les falta cualquiera</option>${OPCIONES.map((o) => `<option value="${o}">Les falta ${NOMBRE[o]}</option>`).join('')}</select>
+      <input id="fQ" placeholder="Buscar producto o SKU…" aria-label="Buscar">
+      <label style="display:inline-flex;gap:6px;align-items:center;margin:0;font-weight:400"><input type="checkbox" id="fVentas" checked> Solo con ventas</label>
+      <span class="muted small" id="cuenta"></span></div>
+    <div id="lista"></div>
+    <div style="margin-top:16px"><button type="button" class="btn" id="mas">Ver más</button></div>
+    <div class="cu-barra" id="barra"><span class="grow small" id="nElegidas" role="status"></span>
+      <button type="button" class="btn sm" id="limpiar">Quitar selección</button>
+      <button type="button" class="btn primary" id="revisar">Revisar y publicar</button></div>`;
+  $('#base').value = config.base;
+  $('#ajustes').onsubmit = async (e) => {
+    e.preventDefault();
+    const boton = $('button', e.target);
+    boton.disabled = true;
+    try {
+      config = (await api({ accion: 'ajustes', ...Object.fromEntries(new FormData(e.target)) })).config;
+      $('#guardado').textContent = 'Guardado: los precios de la lista ya cambiaron.';
+      pintar();
+    } catch (err) { $('#guardado').textContent = err.message; }
+    boton.disabled = false;
+  };
+  $('#fFalta').onchange = (e) => { f.falta = e.target.value; f.cuantos = POR_PAGINA; pintar(); };
+  $('#fQ').oninput = (e) => { f.q = e.target.value; f.cuantos = POR_PAGINA; pintar(); };
+  $('#fVentas').onchange = (e) => { f.conVentas = e.target.checked; f.cuantos = POR_PAGINA; pintar(); };
+  $('#mas').onclick = () => { f.cuantos += POR_PAGINA; pintar(); };
+  $('#limpiar').onclick = () => { elegidas.clear(); pintar(); };
+  $('#revisar').onclick = ventana;
+  $('#lista').onchange = (e) => {
+    const c = e.target.closest('[data-op]');
+    if (!c) return;
+    const { up } = c.closest('[data-up]').dataset, o = c.dataset.op;
+    if (c.checked) elegidas.add(`${up}|${o}`); else elegidas.delete(`${up}|${o}`);
+    pintar();
+    $(`[data-up="${up}"] [data-op="${o}"]`)?.focus({ preventScroll: true });
+  };
+  $('#lista').onclick = (e) => {
+    const b = e.target.closest('[data-trabada]');
+    if (b) destrabar(b.closest('[data-up]').dataset.up, b.dataset.trabada);
+  };
+  pintar();
+}
+
+if (hechas) listaHechas(); else armar();
+</script>
+</body>
+</html>

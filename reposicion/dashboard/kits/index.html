@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Kits Mercado Libre · Pret a Home</title>
+  <title>Generador de kits · Pret a Home</title>
   <link rel="icon" href="../proveedores/icon-192.png">
   <meta name="theme-color" content="#F5F4F0">
   <link rel="stylesheet" href="../proveedores/estilo.css?v=12">
@@ -48,8 +48,9 @@
 <div class="wrap" id="app"><p class="muted"><span class="spin"></span> Cargando kits…</p></div>
 <dialog class="kt-dlg" id="dlg" aria-labelledby="dlgTit"></dialog>
 <script type="module">
-import { sb, $, $$, esc, qs, guard, salir, peso0, fechaHora, leerTodo, SUPABASE_URL, SUPABASE_ANON_KEY } from '../proveedores/app.js';
+import { sb, $, $$, esc, qs, guard, peso0, fechaHora, leerTodo, SUPABASE_URL, SUPABASE_ANON_KEY } from '../proveedores/app.js';
 import { MAX_TANDA, ventanaTanda } from './tanda.js';
+import { menu } from './menu.js';
 const perfil = await guard(['admin', 'dueno']);
 
 // Mismas claves que REGLAS en reposicion/kits_ml_core.py (un test controla que no falte ninguna).
@@ -67,21 +68,7 @@ const POR_PAGINA = 24;
 // Cada vista del menú es esta misma página con ?vista=…
 const vista = Object.hasOwn(VISTAS, qs('vista') || '') ? qs('vista') : 'propuesta';
 
-// Menú propio de la plataforma. Misma sesión y mismo estilo que el resto.
-function menu() {
-  const el = document.createElement('nav');
-  el.className = 'side';
-  el.setAttribute('aria-label', 'Kits Mercado Libre');
-  el.innerHTML = '<div class="marca"><img src="../assets/logo-white.png" alt="Pret a Home" onerror="this.remove()"><div class="titulo">Kits Mercado Libre</div></div>' +
-    '<div class="links"><a href="../inicio.html">← Inicio</a>' +
-    Object.keys(VISTAS).map((k) => `<a href="index.html${k === 'propuesta' ? '' : '?vista=' + k}" data-menu="${k}" class="${k === vista ? 'on' : ''}"${k === vista ? ' aria-current="page"' : ''}>${VISTAS[k]}</a>`).join('') +
-    `<span class="sp"></span></div><div class="usuario"><span>${esc(perfil.nombre)}</span><a href="#" id="salir">Salir</a></div>`;
-  document.body.classList.add('panel');
-  document.body.prepend(el);
-  $('.links', el).scrollLeft = Math.max(0, $('a.on', el).offsetLeft - 24); // en el celular el menú se desliza
-  $('#salir').onclick = (e) => { e.preventDefault(); salir(); };
-}
-menu();
+menu(perfil, vista);
 
 const f = { vista, full: '', familia: '', regla: '', talle: '', q: '', conviene: false, cuantos: POR_PAGINA };
 let kits = [];
@@ -90,7 +77,7 @@ const elegidos = new Set(); // ids marcados para publicar en tanda
 try {
   kits = await leerTodo('kits_ml', '*', ['id']);
 } catch (e) {
-  $('#app').innerHTML = `<h1>Kits Mercado Libre</h1><p class="err">No pude cargar los kits: ${esc(e.message)}</p>`;
+  $('#app').innerHTML = `<h1>Generador de kits</h1><p class="err">No pude cargar los kits: ${esc(e.message)}</p>`;
   throw e;
 }
 
@@ -182,7 +169,7 @@ function barraTanda() {
 function pintar() {
   for (const id of elegidos) if (!kits.some((k) => k.id === id && k.estado === 'propuesta')) elegidos.delete(id);
   const v = filtrados();
-  $$('[data-menu]').forEach((a) => {
+  $$('[data-menu]').filter((a) => a.dataset.menu in VISTAS).forEach((a) => {
     const n = kits.filter((k) => k.estado === a.dataset.menu || (a.dataset.menu === 'publicada' && k.estado === 'publicando')).length;
     a.textContent = `${VISTAS[a.dataset.menu]} (${n})`;
   });

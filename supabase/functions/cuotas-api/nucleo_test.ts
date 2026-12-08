@@ -1,0 +1,115 @@
+// deno test --allow-read supabase/functions/cuotas-api/nucleo_test.ts
+// deno-lint-ignore-file no-explicit-any
+import { assert, assertEquals, assertRejects } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { type Deps, publicar, revisar } from "./nucleo.ts";
+import { precioNuevo } from "./cuotas-calc.js";
+
+const CONFIG = { recargo_3: 13.6, recargo_6: 22.2, recargo_12: 41.5, base: "hoy" };
+const PRODUCTO = { up: "MLAU1", sku: "S1", titulo: "Sábana", tienen: ["C"], origen_item: "MLA1", origen_opcion: "C", origen_lista: 60000, origen_hoy: 50000 };
+const ORIGEN = {
+  id: "MLA1", status: "active", user_product_id: "MLAU1", listing_type_id: "gold_special", tags: [], price: 60000,
+  available_quantity: 4, category_id: "MLA30", pictures: [{ id: "F1" }], shipping: { mode: "me2", logistic_type: "cross_docking" },
+};
+
+function falso(opciones: { crear?: () => any; quedo?: Record<string, unknown>; extra?: any[] } = {}) {
+  const llamadas: [string, string, any][] = [];
+  const filas = new Map<string, any>();
+  const items: Record<string, any> = { MLA1: ORIGEN, ...Object.fromEntries((opciones.extra ?? []).map((i) => [i.id, i])) };
+  const d: Deps = {
+    ml(metodo, path, cuerpo: any) {
+      llamadas.push([metodo, path, cuerpo]);
+      const ok = (body: any, status = 200) => Promise.resolve({ status, body });
+      if (path.includes("/items/search")) return ok({ results: Object.keys(items) });
+      if (path.includes("/sale_price")) return ok({ amount: 50000 });
+      if (path.includes("/listing_prices")) return ok({ sale_fee_amount: 10000 });
+      if (metodo === "POST") {
+        if (opciones.crear) return Promise.resolve(opciones.crear());
+        items.MLA9 = { id: "MLA9", status: "active", user_product_id: "MLAU1", listing_type_id: cuerpo.listing_type_id, tags: cuerpo.tags ?? [], permalink: "http://x", ...opciones.quedo };
+        return ok({ id: "MLA9" }, 201);
+      }
+      if (metodo === "PUT") return ok({});
+      return ok(items[path.split("/")[2].split("?")[0]]);
+    },
+    vendedor: () => Promise.resolve("1"),
+    producto: () => Promise.resolve({ ...PRODUCTO }),
+    config: () => Promise.resolve(CONFIG),
+    guardarConfig: (c) => Promise.resolve(c),
+    publicacion: (up, o) => Promise.resolve(filas.get(up + o) ?? null),
+    tomar: (f: any) => Promise.resolve(!filas.has(f.up + f.opcion) && !!filas.set(f.up + f.opcion, { ...f, estado: "publicando" })),
+    cambiar: (up, o, c) => Promise.resolve(filas.set(up + o, { ...filas.get(up + o), ...c }).get(up + o)),
+    soltar: (up, o) => Promise.resolve(void filas.delete(up + o)),
+    esperar: () => Promise.resolve(),
+  };
+  return { d, llamadas, filas, creaciones: () => llamadas.filter(([m]) => m === "POST").length };
+}
+const pedido = (opcion: string, precio: number) => ({ up: "MLAU1", opcion, precio });
+const quien = { nombre: "Prueba" };
+
+Deno.test("la copia de las cuentas es igual a la de la pantalla", async () => {
+  const leer = (r: string) => Deno.readTextFile(new URL(r, import.meta.url));
+  assertEquals(await leer("./cuotas-calc.js"), await leer("../../../reposicion/dashboard/kits/cuotas-calc.js"));
+});
+
+Deno.test("precios: sobre la Clásica de hoy o de lista, y desde una Premium", () => {
+  assertEquals(precioNuevo(PRODUCTO, "3", CONFIG), 56800);
+  assertEquals(precioNuevo(PRODUCTO, "6", { ...CONFIG, base: "lista" }), 73320);
+  assertEquals(precioNuevo({ origen_opcion: "6", origen_lista: 61100, origen_hoy: 61100 }, "C", CONFIG), 50000);
+});
+
+Deno.test("revisar propone solo lo que falta", async () => {
+  const r = await revisar(falso().d, { up: "MLAU1" });
+  assertEquals(Object.keys(r.precios), ["3", "6", "12"]);
+  assertEquals(r.precios["3"], { precio: 56800, cargo: 10000, te_queda: 46800 });
+});
+
+Deno.test("publica 3 cuotas sobre el mismo producto", async () => {
+  const f = falso();
+  const r = await publicar(f.d, pedido("3", 56800), quien);
+  assertEquals(r.publicacion.estado, "publicada");
+  const [, path, cuerpo] = f.llamadas.find(([m]) => m === "POST")!;
+  assertEquals(path, "/user-products/MLAU1/items");
+  assertEquals([cuerpo.listing_type_id, cuerpo.tags, cuerpo.price, cuerpo.available_quantity], ["gold_pro", ["3x_campaign"], 56800, 4]);
+});
+
+Deno.test("no repite una opción que ya existe en Mercado Libre", async () => {
+  const f = falso({ extra: [{ id: "MLA2", status: "paused", user_product_id: "MLAU1", listing_type_id: "gold_pro", tags: [] }] });
+  await assertRejects(() => publicar(f.d, pedido("6", 61100), quien), Error, "ya tiene 6 cuotas");
+  assertEquals(f.creaciones(), 0);
+});
+
+Deno.test("mira todos los productos de ML del mismo SKU antes de publicar", async () => {
+  const f = falso();
+  f.d.producto = () => Promise.resolve({ ...PRODUCTO, ups: ["MLAU1", "MLAU2"] });
+  await revisar(f.d, { up: "MLAU1" });
+  assertEquals(f.llamadas.filter(([, p]) => p.includes("/items/search")).map(([, p]) => p.split("user_product_id=")[1].split("&")[0]), ["MLAU1", "MLAU2"]);
+});
+
+Deno.test("no publica dos veces ni con un precio disparatado", async () => {
+  const f = falso();
+  await assertRejects(() => publicar(f.d, pedido("3", 5680), quien), Error, "muy lejos");
+  assertEquals(f.creaciones(), 0);
+  await publicar(f.d, pedido("3", 56800), quien);
+  await assertRejects(() => publicar(f.d, pedido("3", 56800), quien));
+  assertEquals(f.creaciones(), 1);
+});
+
+Deno.test("si ML la rechaza no queda nada trabado", async () => {
+  const f = falso({ crear: () => ({ status: 400, body: { message: "falta algo" } }) });
+  await assertRejects(() => publicar(f.d, pedido("3", 56800), quien), Error, "falta algo");
+  assertEquals(f.filas.size, 0);
+});
+
+Deno.test("si no se sabe qué pasó, queda para revisar", async () => {
+  const f = falso({ crear: () => ({ status: 500, body: null }) });
+  await assertRejects(() => publicar(f.d, pedido("3", 56800), quien), Error, "No sé si");
+  assertEquals(f.filas.get("MLAU13").estado, "revisar");
+});
+
+Deno.test("si queda en otras cuotas o en otro producto, se pausa", async () => {
+  for (const quedo of [{ tags: [] }, { user_product_id: "MLAU2" }]) {
+    const f = falso({ quedo });
+    await assertRejects(() => publicar(f.d, pedido("3", 56800), quien), Error, "La dejé pausada");
+    assert(f.llamadas.some(([m, p, c]) => m === "PUT" && p === "/items/MLA9" && c.status === "paused"));
+    assertEquals(f.filas.get("MLAU13").estado, "revisar");
+  }
+});
