@@ -21,3 +21,16 @@ Deno.test("solo el rechazo de contenido de ML es definitivo", () => {
   assertFalse(falloDefinitivo({ ...base, error: "No se pudo crear: HTTP 500" }));
   assertFalse(falloDefinitivo({ ...base, ok: true, ml_item_id: "MLA1", error: undefined }));
 });
+
+import { conAtributosFijos } from "./nucleo.ts";
+Deno.test("Cannon: se suma TOWEL_TYPE si falta, sin tocar lo demás", () => {
+  const r = conAtributosFijos({ attributes: [{ id: "BRAND", value_name: "Cannon" } as { id: string; value_name?: string; value_id?: string }] }, "TT-CANNONGRIS");
+  assert(r.attributes.some((a) => a.id === "TOWEL_TYPE" && a.value_id === "53803223"));
+  assert(r.attributes.some((a) => a.id === "BRAND"));
+});
+Deno.test("no pisa un TOWEL_TYPE que ya viene, ni toca otros SKU", () => {
+  const ya = { attributes: [{ id: "TOWEL_TYPE", value_id: "53803221", value_name: "Toalla" }] };
+  assert(conAtributosFijos(ya, "TT-CANNONROJO") === ya);
+  const otro = { attributes: [] };
+  assert(conAtributosFijos(otro, "SAB-123") === otro);
+});

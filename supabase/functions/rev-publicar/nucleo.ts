@@ -323,10 +323,10 @@ export async function publicarProducto(rev: Revendedor, tokRev: string, tokPret:
       if (fuera.length) console.log(`${col.sku}: ${fuera.length} foto(s) de marca o sin revisar no se copiaron`);
       const guardadas = await medidasGuardadas(col.sku); // si la publicación de Pret no trae las medidas del paquete
       for (const tv of pendientes) {
-        await crear(col.sku, "tradicional", tv, conMedidas(payloadTradicional(item, {
+        await crear(col.sku, "tradicional", tv, conAtributosFijos(conMedidas(payloadTradicional(item, {
           variacion: col.variacion, fotos: combinarFotos(quedan.map((i) => pics.get(i)!), cfg.fotos.filter((f): f is string => !!f)), precio: 0,   // el precio lo pone crear()
           cantidad: p.cantidades.get(col.sku)!, tipoVenta: tv, marca: p.marca, titulo: p.titulo, modelo: p.modelo,
-        }), guardadas), descripcion);
+        }), guardadas), col.sku), descripcion);
       }
     }
   }
@@ -406,6 +406,21 @@ async function liberarTrabados() {
 export const repetido = (a: Resultado, b: Resultado) =>
   !a.ok && !b.ok && !a.ml_item_id && !b.ml_item_id && a.sku === b.sku && a.tipo === b.tipo && a.tipo_venta === b.tipo_venta
   && (a.error ?? null) === (b.error ?? null) && (a.aviso ?? null) === (b.aviso ?? null);
+
+/** Atributos que Mercado Libre exige y las publicaciones de Pret no traen, por prefijo de SKU (ver ATRIBUTOS_FIJOS).
+ *  TOWEL_TYPE (categoría de toallas): sin él ML rechaza toda publicación de las Cannon (9/12/2026). */
+export const ATRIBUTOS_FIJOS: { prefijo: string; atributo: Atributo }[] = [
+  { prefijo: "TT-CANNON", atributo: { id: "TOWEL_TYPE", value_id: "53803223", value_name: "Toalla y toallon" } },
+];
+/** Suma esos atributos al payload solo si el producto no los trae (nunca pisa lo que ya tiene). */
+export function conAtributosFijos<T extends { attributes?: unknown }>(payload: T, sku: string): T {
+  const extra = ATRIBUTOS_FIJOS.filter((a) => sku.startsWith(a.prefijo)).map((a) => a.atributo);
+  if (!extra.length) return payload;
+  const attrs = ((payload.attributes as Atributo[] | undefined) ?? []);
+  const faltan = extra.filter((e) => !attrs.some((x) => x.id === e.id && (x.value_id || x.value_name)));
+  if (!faltan.length) return payload;
+  return { ...payload, attributes: [...attrs.filter((x) => !faltan.some((f) => f.id === x.id)), ...faltan] };
+}
 
 /** Rechazo de contenido de Mercado Libre (falta un atributo, medidas, etc.): reintentar igual no lo arregla. */
 export const falloDefinitivo = (r: Resultado) => !r.ok && !r.ml_item_id && /^Mercado Libre no lo acepta:/.test(r.error ?? "");
