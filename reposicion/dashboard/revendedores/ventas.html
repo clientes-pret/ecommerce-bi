@@ -169,19 +169,21 @@ function pintar() {
   $('#selTxt').textContent = `${sel.size} ${sel.size === 1 ? 'venta elegida' : 'ventas elegidas'}`;
 }
 
-// La etiqueta llega en PDF: se abre en otra pestaña para imprimir (la pestaña se abre antes de pedirla, así el
-// navegador no la bloquea).
+// La etiqueta llega en PDF. Antes se abría en una pestaña en blanco abierta de antemano, pero el navegador a veces no
+// la deja cargar (quedaba en about:blank y ML ya la daba por impresa). Ahora se descarga el archivo y queda un link
+// para abrirlo, sin depender de ninguna pestaña.
 async function imprimir(ordenes) {
-  const w = window.open('', '_blank');
   $('#aviso').className = 'muted small'; $('#aviso').textContent = 'Pidiendo la etiqueta a Mercado Libre…';
   try {
     const blob = await apiPublicarArchivo('etiquetas', { ordenes: ordenes.map(Number) });
-    const url = URL.createObjectURL(blob);
-    if (w) w.location.href = url; else location.href = url;
-    $('#aviso').textContent = `Listo: ${ordenes.length === 1 ? 'etiqueta' : ordenes.length + ' etiquetas'} en otra pestaña.`;
+    if (!blob.size) throw new Error('Mercado Libre devolvió la etiqueta vacía. Probá de nuevo en un rato.');
+    const url = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
+    const nombre = `etiquetas-${new Date().toISOString().slice(0, 10)}.pdf`;
+    const a = document.createElement('a'); a.href = url; a.download = nombre; document.body.appendChild(a); a.click(); a.remove();
+    const cant = ordenes.length === 1 ? 'etiqueta' : ordenes.length + ' etiquetas';
+    $('#aviso').innerHTML = `Listo: ${cant} descargada${ordenes.length === 1 ? '' : 's'} (${esc(nombre)}). <a href="${url}" target="_blank" rel="noopener">Abrir para imprimir</a>`;
     setTimeout(cargar, 3000); // ML la marca como impresa
   } catch (e) {
-    if (w) w.close();
     $('#aviso').className = 'err small'; $('#aviso').textContent = e.message;
   }
 }
