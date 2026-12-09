@@ -407,6 +407,9 @@ export const repetido = (a: Resultado, b: Resultado) =>
   !a.ok && !b.ok && !a.ml_item_id && !b.ml_item_id && a.sku === b.sku && a.tipo === b.tipo && a.tipo_venta === b.tipo_venta
   && (a.error ?? null) === (b.error ?? null) && (a.aviso ?? null) === (b.aviso ?? null);
 
+/** Rechazo de contenido de Mercado Libre (falta un atributo, medidas, etc.): reintentar igual no lo arregla. */
+export const falloDefinitivo = (r: Resultado) => !r.ok && !r.ml_item_id && /^Mercado Libre no lo acepta:/.test(r.error ?? "");
+
 async function procesarFila(f: FilaCola, tokPret: string, cupo: { restantes: number }) {
   const op = f.opciones;
   const { data: revRow } = await supabase.from("rev_revendedores").select(COLUMNAS_REVENDEDOR).eq("id", f.revendedor_id).maybeSingle();
@@ -431,7 +434,9 @@ async function procesarFila(f: FilaCola, tokPret: string, cupo: { restantes: num
   const marcaOk = !!op.marca && !!item && esMarcaPropia(marcaDe(item), await marcasPropias());
 
   const previos = [...f.resultados];
-  const hechos = new Set(previos.filter((r) => r.ok).map((r) => claveResultado(r.sku, r.tipo, r.tipo_venta)));
+  // Lo ya publicado y lo que ML rechazó por su contenido no se vuelve a intentar: antes cada corrida gastaba su cupo
+  // en reintentar los mismos rechazos y nunca llegaba al resto (9/12/2026).
+  const hechos = new Set(previos.filter((r) => r.ok || falloDefinitivo(r)).map((r) => claveResultado(r.sku, r.tipo, r.tipo_venta)));
   const nuevos: Resultado[] = [];
   const precios = new Map<string, number>(), cantidades = new Map<string, number>(), validos: string[] = [];
   const costos = new Map<string, number>(), minimos = new Map<string, number>();
@@ -500,7 +505,16 @@ export async function procesarCola(presupuestoMs = 100_000): Promise<{ procesado
     } catch (e) {
       if (e instanceof PausaRitmo || e instanceof LimiteML) {
         // No es un error del producto: vuelve a la cola tal como estaba (sin gastar un intento) y se sigue después.
-        await supabase.from("rev_publicar_cola").update({ estado: "pendiente", intentos: f.intentos }).eq("id", f.id);
+        // Salvo que la corrida no haya avanzado nada (ni una publicación ni un resultado nuevo): ahí sí cuenta un intento,
+        // así una fila que da vueltas sin avanzar termina en error en vez de repetirse cada minuto para siempre.
+        const { data: ahora } = await supabase.from("rev_publicar_cola").select("resultados").eq("id", f.id).maybeSingle();
+        const sinAvance = e instanceof PausaRitmo && ((ahora?.resultados as unknown[] | undefined)?.length ?? 0) <= f.resultados.length;
+        const intentos = sinAvance ? f.intentos + 1 : f.intentos;
+        if (sinAvance && intentos >= 3) {
+          await supabase.from("rev_publicar_cola").update({ estado: "error", error: "Dio vueltas sin avanzar; se frenó para no sobrecargar el sistema.", terminado_at: new Date().toISOString() }).eq("id", f.id);
+        } else {
+          await supabase.from("rev_publicar_cola").update({ estado: "pendiente", intentos }).eq("id", f.id);
+        }
         if (e instanceof LimiteML) {
           frenado = true;
           const veces = (pausa.veces ?? 0) + 1;

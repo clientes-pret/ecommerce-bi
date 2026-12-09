@@ -14,3 +14,10 @@ Deno.test("distinto motivo, tipo de venta o producto no es repetido", () => {
 Deno.test("una publicación lograda nunca cuenta como repetida", () => {
   assertFalse(repetido({ ...base, ok: true, ml_item_id: "MLA1" }, { ...base, ok: true, ml_item_id: "MLA1" }));
 });
+
+import { falloDefinitivo } from "./nucleo.ts";
+Deno.test("solo el rechazo de contenido de ML es definitivo", () => {
+  assert(falloDefinitivo({ ...base, error: "Mercado Libre no lo acepta: falta TOWEL_TYPE" }));
+  assertFalse(falloDefinitivo({ ...base, error: "No se pudo crear: HTTP 500" }));
+  assertFalse(falloDefinitivo({ ...base, ok: true, ml_item_id: "MLA1", error: undefined }));
+});
