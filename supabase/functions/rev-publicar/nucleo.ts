@@ -402,6 +402,11 @@ async function liberarTrabados() {
   }
 }
 
+/** Mismo fallo ya anotado: igual producto, tipo, tipo de venta y motivo (error o aviso). */
+export const repetido = (a: Resultado, b: Resultado) =>
+  !a.ok && !b.ok && !a.ml_item_id && !b.ml_item_id && a.sku === b.sku && a.tipo === b.tipo && a.tipo_venta === b.tipo_venta
+  && (a.error ?? null) === (b.error ?? null) && (a.aviso ?? null) === (b.aviso ?? null);
+
 async function procesarFila(f: FilaCola, tokPret: string, cupo: { restantes: number }) {
   const op = f.opciones;
   const { data: revRow } = await supabase.from("rev_revendedores").select(COLUMNAS_REVENDEDOR).eq("id", f.revendedor_id).maybeSingle();
@@ -462,7 +467,13 @@ async function procesarFila(f: FilaCola, tokPret: string, cupo: { restantes: num
       marca: marcaOk ? op.marca : null, tiposVenta: op.tipos_venta, pausada: op.pausada,
       recargoCuotas: Number(op.recargo_cuotas ?? 0) || 0, comision,
       ganancia: op.regla.tipo === "margen" ? op.regla.valor : undefined, bajar33: op.regla.tipo !== "margen" && op.bajar_33 === true, costos, minimos,
-    }, hechos, async (r) => { nuevos.push(r); await guardar(); }, cupo);
+    }, hechos, async (r) => {
+      // Un error que ya figura (mismo producto, tipo y motivo) no se vuelve a anotar: un producto que ML rechaza siempre
+      // se reintenta en cada corrida, y sin esto la lista crecía sin fin (11.129 filas con 5 productos, 9/12/2026) y
+      // cada guardado reescribía todo.
+      if (!r.ok && !r.ml_item_id && [...previos, ...nuevos].some((x) => repetido(x, r))) return;
+      nuevos.push(r); await guardar();
+    }, cupo);
   }
   const todos = [...previos, ...nuevos].filter((r) => r.ml_item_id || r.error); // los avisos no cuentan para el estado
   const sinNada = !todos.length;
