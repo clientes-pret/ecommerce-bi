@@ -13,6 +13,8 @@ import { apiUrl } from './api-url.js';
 // Función "Publicar en mi cuenta" (Edge Function rev-publicar). Para probar con la función corriendo en la compu:
 // abrir la página en localhost y agregar ?api=http://localhost:8000 (publicada, ese parámetro se ignora).
 const API_PUBLICAR = apiUrl(location, `${SUPABASE_URL}/functions/v1/rev-publicar`);
+// Tienda Nube del revendedor (Edge Function rev-tn, 10/12/2026).
+const API_TN = `${SUPABASE_URL}/functions/v1/rev-tn`;
 // Sesión cerrada en el servidor (por ejemplo, alguien tocó "Salir" en otro dispositivo con la versión vieja, que
 // cerraba todas): se borra la copia local y se manda a ingresar de nuevo, en vez de quedar trabado en "sesión venció".
 async function sesionCerrada() {
@@ -22,11 +24,11 @@ async function sesionCerrada() {
 }
 
 // POST a rev-publicar con la sesión actual. Ante un 401 intenta renovar la sesión una vez; si tampoco sirve, a ingresar.
-async function postPublicar(ruta, body) {
+async function postPublicar(ruta, body, base = API_PUBLICAR) {
   for (let intento = 0; intento < 2; intento++) {
     const { data } = intento === 0 ? await sb.auth.getSession() : await sb.auth.refreshSession();
     if (!data?.session) return sesionCerrada();
-    const r = await fetch(`${API_PUBLICAR}/${ruta}`, {
+    const r = await fetch(`${base}/${ruta}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${data.session.access_token}` },
       body: JSON.stringify(body),
@@ -43,6 +45,16 @@ export async function apiPublicar(ruta, body) {
   if (!r.ok) throw new Error(j?.error || `No se pudo (HTTP ${r.status}).`);
   return j;
 }
+
+// Igual que apiPublicar, contra la función de Tienda Nube (rutas /panel/...).
+export async function apiTN(ruta, body) {
+  const r = await postPublicar(`panel/${ruta}`, body, API_TN);
+  let j = null;
+  try { j = await r.json(); } catch { /* sin cuerpo */ }
+  if (!r.ok) throw new Error(j?.error || `No se pudo (HTTP ${r.status}).`);
+  return j;
+}
+export const URL_CONECTAR_TN = `${API_TN}/conectar`;
 
 // Igual que apiPublicar, para respuestas que son un archivo (la etiqueta de envío en PDF).
 export async function apiPublicarArchivo(ruta, body) {
@@ -101,7 +113,12 @@ export async function guardRev(permitidos = ['rev', 'admin']) {
   if (eu && (eu.status === 401 || eu.status === 403 || /session/i.test(eu.message))) { await sesionCerrada(); throw new Error('sesión cerrada'); }
   const { data: cu } = await sb.rpc('rev_mi_cuenta');
   let s = null;
-  if (cu?.length) s = { tipo: 'rev', nombre: cu[0].nickname || data.session.user.email, cuenta: cu[0] };
+  if (cu?.length) {
+    s = { tipo: 'rev', nombre: cu[0].nickname || data.session.user.email, cuenta: cu[0] };
+    // "Mi Tienda Nube" solo para los revendedores habilitados (10/12/2026: por ahora solo Florinda).
+    const { data: tn } = await sb.rpc('rev_tn_habilitado');
+    s.tiendanube = tn === true;
+  }
   else {
     const { data: p } = await sb.from('cc_perfiles').select('nombre,rol,sistemas').eq('id', data.session.user.id).maybeSingle();
     if (puede(p, 'revendedores')) s = { tipo: 'admin', nombre: p.nombre, gestion: puede(p, 'gestion') };
@@ -123,7 +140,7 @@ const GRUPOS_ADMIN = [
 // Menú del revendedor (10/12/2026, pedido del usuario). Ventas y Mi cuenta van sueltos, debajo de los grupos.
 const GRUPOS_REV = [
   ['precios', 'Precios', [['precios.html', 'Precios bajos', 'precios'], ['minimos.html', 'Precios mínimos', 'minimos']]],
-  ['publicaciones', 'Publicaciones', [['catalogo.html', 'Catálogo PAH', 'catalogo'], ['publicaciones.html', 'Mis publicaciones', 'publicaciones'], ['configuracion.html', 'Configuración', 'configuracion']]],
+  ['publicaciones', 'Publicaciones', [['catalogo.html', 'Catálogo PAH', 'catalogo'], ['publicaciones.html', 'Mis publicaciones', 'publicaciones'], ['tiendanube.html', 'Mi Tienda Nube', 'tiendanube'], ['configuracion.html', 'Configuración', 'configuracion']]],
 ];
 const ABIERTOS = 'rev_menu_abierto', CERRADOS = 'rev_menu_cerrado';
 const leerLista = (clave) => { try { const v = JSON.parse(localStorage.getItem(clave)); return Array.isArray(v) ? v : []; } catch { return []; } };
@@ -140,7 +157,7 @@ export function navRev(sesion, activa) {
   const abiertos = leerAbiertos(), cerrados = leerCerrados();
   const grupo = ([id, titulo, items]) => {
     // «Precios especiales» muestra costos: solo con el sistema Gestión.
-    const ver = items.filter(([, , k]) => k !== 'especiales' || sesion.gestion);
+    const ver = items.filter(([, , k]) => (k !== 'especiales' || sesion.gestion) && (k !== 'tiendanube' || sesion.tiendanube));
     // Al revendedor los grupos le arrancan abiertos (son pocos); al administrador, cerrados.
     const abierto = (admin ? abiertos.includes(id) : !cerrados.includes(id)) || ver.some(([, , k]) => k === activa);
     return `<button type="button" class="grupo" data-grupo="${id}" aria-expanded="${abierto}" aria-controls="menu-${id}">${titulo}</button>` +

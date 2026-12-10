@@ -44,6 +44,11 @@ verify_jwt = false
 [functions.rev-catalogo]
 verify_jwt = false
 
+# Revendedores en Tienda Nube: la abren los revendedores (conectar), la llama Tienda Nube (avisos firmados con HMAC) y
+# pg_cron (/sync, con el token de Vault). Cada ruta se protege sola.
+[functions.rev-tn]
+verify_jwt = false
+
 # Costos de Ecomm-App para el Scorecard de Mercado Libre: la llama el job con la clave de servicio.
 [functions.scorecard-costos]
 verify_jwt = true

@@ -67,6 +67,14 @@ def filas_desde(products, fuente):
                 "sku": sku, "titulo": titulo, "descripcion": desc, "fotos": fotos[:12],
                 "costo": _num(v.get("cost")), "precio_sugerido": _num(v.get("price")),
                 "fuente": fuente, "actualizado_at": datetime.now(timezone.utc).isoformat(),
+                # Cómo está armado en Tienda Nube: para publicar el producto con sus variantes en la Tienda Nube de un
+                # revendedor (rev-tn /panel/publicar, 10/12/2026). Mismos datos ya leídos: no hay lecturas nuevas.
+                "tn_producto": p.get("id"), "tn_nombre": nombre or None,
+                "tn_atributos": [_es(a) for a in (p.get("attributes") or [])],
+                "tn_valores": valores,
+                "descripcion_html": _es(p.get("description")) or None,
+                "peso": _num(v.get("weight")), "alto": _num(v.get("height")),
+                "ancho": _num(v.get("width")), "profundidad": _num(v.get("depth")),
             }
     return filas
 

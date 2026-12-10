@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <link rel="icon" type="image/png" sizes="32x32" href="../assets/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="../assets/icon-192.png">
+  <link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mi Tienda Nube · Revendedores</title>
+  <meta name="theme-color" content="#F5F4F0">
+  <link rel="stylesheet" href="../proveedores/estilo.css?v=12">
+  <style>
+    .foto { width: 52px; height: 52px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); background: var(--line-soft); display: block; }
+    .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 18px 0 12px; }
+    .tabs button[aria-selected="true"] { background: var(--ink, #1d1d1b); color: #fff; border-color: transparent; }
+    .vars { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+    .vars span { font-size: 12px; border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; }
+    .vars span.cero { opacity: .5; }
+    .conexion { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; justify-content: space-between; padding: 18px 24px; }
+  </style>
+</head>
+<body>
+<div class="wrap" id="app"><p class="muted"><span class="spin"></span> Cargando…</p></div>
+<script type="module">
+// Mi Tienda Nube (portal del REVENDEDOR, 10/12/2026). Conectar su tienda y elegir qué productos del catálogo publicar
+// ahí: solo lo publicado (o vinculado a mano por mismo SKU) recibe stock. Nunca se copia la tienda ni se vincula solo.
+// Datos: rpc rev_tn_* y Edge Function rev-tn /panel/...
+import { sb, $, esc, peso0, num, guardRev, navRev, apiTN, URL_CONECTAR_TN } from './app.js';
+
+const sesion = await guardRev(['rev']);
+if (!sesion.tiendanube) { location.replace('catalogo.html'); throw new Error('Tienda Nube no habilitada'); }
+navRev(sesion, 'tiendanube');
+const POR_PAG = 30;
+let q = '', desde = 0, filas = []; // estado del catálogo (antes de armar(), que lo usa)
+
+const { data: tiendas, error: et } = await sb.rpc('rev_tn_mi_tienda');
+if (et) { $('#app').innerHTML = `<p class="err">No pude leer tu Tienda Nube: ${esc(et.message)}</p>`; throw et; }
+const tienda = (tiendas || []).find((t) => t.estado === 'activa');
+
+$('#app').innerHTML = `<div class="cabecera"><div><h1>Mi Tienda Nube</h1><p>Publicá productos del catálogo de Pret a Home en tu Tienda Nube. A lo que publiques desde acá se le mantiene el stock solo.</p></div></div>
+<section class="card"><div class="conexion" id="conexion"></div></section>
+<div id="cuerpo"></div>`;
+
+async function conectar(b) {
+  b.disabled = true;
+  const { data, error } = await sb.rpc('rev_tn_mi_link');
+  if (error) { b.disabled = false; alert(error.message); return; }
+  location.href = `${URL_CONECTAR_TN}?i=${encodeURIComponent(data)}`;
+}
+
+if (!tienda) {
+  const antes = (tiendas || []).length;
+  $('#conexion').innerHTML = `<div><b>${antes ? 'Tu Tienda Nube se desconectó' : 'Todavía no conectaste tu Tienda Nube'}</b>
+    <div class="muted small">Te vamos a llevar a Tienda Nube para que aceptes los permisos (crear productos y ver tus ventas). Tenés que estar logueado en el administrador de tu tienda.</div></div>
+    <button class="btn primary" id="conectar">Conectar mi Tienda Nube</button>`;
+  $('#conectar').onclick = (e) => conectar(e.currentTarget);
+} else {
+  $('#conexion').innerHTML = `<div><b>${esc(tienda.nombre || 'Tienda Nube')}</b> <span class="chip ok">Conectada</span>
+    <div class="muted small"><a href="${esc(tienda.url || '#')}" target="_blank" rel="noopener">${esc(tienda.url || '')} ↗</a> · ${num.format(tienda.vinculadas)} variantes vinculadas</div>
+    ${tienda.sincroniza ? '' : '<div class="small" style="color:#6B4E00;margin-top:4px">La actualización automática del stock todavía no está activada: Pret a Home la activa después de revisar tus primeras publicaciones.</div>'}</div>
+    <button class="btn sm" id="reconectar">Volver a conectar</button>`;
+  $('#reconectar').onclick = (e) => conectar(e.currentTarget);
+  armar();
+}
+
+function armar() {
+  $('#cuerpo').innerHTML = `<div class="tabs" role="tablist">
+    <button class="btn sm" role="tab" data-tab="catalogo" aria-selected="true">Publicar desde el catálogo</button>
+    <button class="btn sm" role="tab" data-tab="mias" aria-selected="false">En mi tienda</button>
+    <button class="btn sm" role="tab" data-tab="sku" aria-selected="false">Ya los tengo cargados (mismo SKU)</button></div>
+  <div id="panel"></div>`;
+  const tabs = { catalogo: tabCatalogo, mias: tabMias, sku: tabSku };
+  $('.tabs').onclick = (e) => {
+    const b = e.target.closest('[data-tab]'); if (!b) return;
+    document.querySelectorAll('.tabs [data-tab]').forEach((x) => x.setAttribute('aria-selected', x === b));
+    tabs[b.dataset.tab]();
+  };
+  tabCatalogo();
+}
+
+// ── Publicar desde el catálogo ─────────────────────────────────────────────────────────────────────────────────
+function tabCatalogo() {
+  $('#panel').innerHTML = `<section class="card tabla"><div class="cab"><div><h2>Catálogo</h2><span class="muted" id="cuenta"></span></div>
+    <div class="row wrapRow filtros"><input id="q" class="busca" placeholder="Buscar por producto o SKU…" aria-label="Buscar" value="${esc(q)}"></div></div>
+    <p class="muted small" style="padding:0 24px">Se publica el producto con todas sus variantes, nuestras fotos y descripción, al precio sugerido (después lo cambiás libremente en tu tienda: nunca lo tocamos). Como costo se carga tu precio mayorista.</p>
+    <div class="scroll"><table class="apilar" style="min-width:820px"><thead><tr><th scope="col" style="width:60px"></th><th scope="col">Producto</th><th scope="col" class="r">Stock</th><th scope="col" class="r">Mayorista</th><th scope="col" class="r">Sugerido</th><th scope="col"></th></tr></thead><tbody id="tb"></tbody></table></div>
+    <div class="row between pager" style="padding:12px 24px;flex-wrap:wrap"><span class="muted small" id="pagInfo"></span><div class="row"><button class="btn sm" id="ant">← Anterior</button><button class="btn sm" id="sig">Siguiente →</button></div></div></section>`;
+  let t; $('#q').oninput = () => { clearTimeout(t); t = setTimeout(() => { q = $('#q').value.trim(); desde = 0; cargarCatalogo(); }, 300); };
+  $('#ant').onclick = () => { desde = Math.max(0, desde - POR_PAG); cargarCatalogo(); };
+  $('#sig').onclick = () => { desde += POR_PAG; cargarCatalogo(); };
+  $('#tb').onclick = publicar;
+  cargarCatalogo();
+}
+
+const rango = (xs) => {
+  const v = xs.filter((x) => x != null).map(Number);
+  if (!v.length) return '—';
+  const a = Math.min(...v), b = Math.max(...v);
+  return a === b ? peso0(a) : `${peso0(a)} – ${peso0(b)}`;
+};
+async function cargarCatalogo() {
+  $('#tb').innerHTML = '<tr><td colspan="6" class="muted"><span class="spin"></span> Cargando…</td></tr>';
+  const { data, error } = await sb.rpc('rev_tn_catalogo', { p_q: q, p_desde: desde, p_limite: POR_PAG });
+  if (error) { $('#tb').innerHTML = `<tr><td colspan="6" class="err">${esc(error.message)}</td></tr>`; return; }
+  filas = data || [];
+  const total = Number(filas[0]?.total || 0);
+  $('#cuenta').textContent = `${num.format(total)} productos`;
+  $('#pagInfo').textContent = total ? `${desde + 1}–${desde + filas.length} de ${num.format(total)}` : '';
+  $('#ant').disabled = desde === 0; $('#sig').disabled = desde + POR_PAG >= total;
+  $('#tb').innerHTML = filas.map((p, i) => {
+    const vs = p.variantes || [];
+    const chips = vs.length > 1 ? `<div class="vars">${vs.map((v) => `<span class="${v.stock > 0 ? '' : 'cero'}" title="${esc(v.sku)}">${esc((v.valores || []).join(' / ') || v.sku)} · ${num.format(v.stock)}</span>`).join('')}</div>` : `<div class="muted small">${esc(vs[0]?.sku || '')}</div>`;
+    return `<tr data-i="${i}">
+      <td>${p.foto ? `<img class="foto" loading="lazy" src="${esc(p.foto)}" alt="">` : '<div class="foto"></div>'}</td>
+      <th scope="row" style="font-weight:500"><b>${esc(p.nombre)}</b>${chips}</th>
+      <td class="r num" data-label="Stock">${num.format(p.stock_total)}</td>
+      <td class="r num" data-label="Mayorista">${rango(vs.map((v) => v.mayorista))}</td>
+      <td class="r num" data-label="Sugerido">${rango(vs.map((v) => v.sugerido))}</td>
+      <td class="full">${p.publicado ? '<span class="chip ok">En tu tienda</span>' : '<button class="btn sm primary" data-pub>Publicar</button>'}<div class="small err" data-e></div></td></tr>`;
+  }).join('') || '<tr><td colspan="6" class="muted">No hay productos con esa búsqueda.</td></tr>';
+}
+
+async function publicar(e) {
+  const b = e.target.closest('[data-pub]'); if (!b) return;
+  const tr = b.closest('tr'), p = filas[Number(tr.dataset.i)];
+  b.disabled = true; b.textContent = 'Publicando…';
+  try {
+    await apiTN('publicar', { grupo: p.grupo });
+    p.publicado = true;
+    $('td.full', tr).innerHTML = '<span class="chip ok">Publicado</span>';
+  } catch (err) {
+    b.disabled = false; b.textContent = 'Publicar';
+    $('[data-e]', tr).textContent = err.message;
+  }
+}
+
+// ── En mi tienda ───────────────────────────────────────────────────────────────────────────────────────────────
+async function tabMias() {
+  $('#panel').innerHTML = '<p class="muted"><span class="spin"></span> Cargando…</p>';
+  const { data, error } = await sb.rpc('rev_tn_mis_vinculadas');
+  if (error) { $('#panel').innerHTML = `<p class="err">${esc(error.message)}</p>`; return; }
+  const vs = data || [];
+  const VINC = { creada: ['Publicada desde acá', 'ok'], manual: ['Vinculada por SKU', 'info'], auto: ['Automática', ''] };
+  $('#panel').innerHTML = `<section class="card tabla"><div class="cab"><div><h2>En mi tienda</h2><span class="muted">${num.format(vs.length)} variantes que reciben stock</span></div></div>
+    <div class="scroll"><table class="apilar" style="min-width:760px"><thead><tr><th scope="col">Producto</th><th scope="col">SKU</th><th scope="col">Cómo</th><th scope="col" class="r">Stock disponible</th><th scope="col" class="r">Último enviado</th><th scope="col"></th></tr></thead><tbody>
+    ${vs.map((v) => { const [t, c] = VINC[v.vinculo] || [v.vinculo, '']; return `<tr data-v="${v.variant_id}">
+      <th scope="row" style="font-weight:500">${esc(v.titulo)}</th><td data-label="SKU">${esc(v.sku)}</td>
+      <td data-label="Cómo"><span class="chip ${c}">${esc(t)}</span></td>
+      <td class="r num" data-label="Stock disponible">${v.stock_ofrecido != null ? num.format(v.stock_ofrecido) : '—'}</td>
+      <td class="r num" data-label="Último enviado">${v.ultima_cantidad_enviada != null ? num.format(v.ultima_cantidad_enviada) : '—'}</td>
+      <td class="full"><button class="btn sm danger" data-d>Dejar de sincronizar</button><div class="small err" data-e></div></td></tr>`; }).join('') || '<tr><td colspan="6" class="muted">Todavía no publicaste ni vinculaste nada.</td></tr>'}
+    </tbody></table></div></section>`;
+  $('#panel tbody').onclick = async (e) => {
+    const b = e.target.closest('[data-d]'); if (!b) return;
+    const tr = b.closest('tr');
+    if (!confirm('¿Dejar de actualizar el stock de esta variante?\n\nEn tu Tienda Nube queda como está, con el stock que tenga ahora.')) return;
+    b.disabled = true;
+    try { await apiTN('desvincular', { variant_ids: [Number(tr.dataset.v)] }); tr.remove(); }
+    catch (err) { b.disabled = false; $('[data-e]', tr).textContent = err.message; }
+  };
+}
+
+// ── Ya los tengo cargados (mismo SKU) ─────────────────────────────────────────────────────────────────────────
+function tabSku() {
+  $('#panel').innerHTML = `<section class="card" style="padding:18px 24px">
+    <p style="margin-top:0">Si ya tenés cargados en tu tienda productos nuestros <b>con el mismo SKU</b>, buscalos y elegí cuáles querés que reciban stock. No se vincula nada hasta que lo elijas.</p>
+    <button class="btn primary" id="buscar">Buscar productos con el mismo SKU</button> <span class="muted small" id="estadoB"></span>
+    <div id="res" style="margin-top:14px"></div></section>`;
+  $('#buscar').onclick = async (e) => {
+    const b = e.currentTarget; b.disabled = true; $('#estadoB').innerHTML = '<span class="spin"></span> Revisando tu tienda… (puede tardar un poco)';
+    try {
+      const r = await apiTN('coincidencias', {});
+      $('#estadoB').textContent = '';
+      const cs = r.coincidencias || [];
+      if (!cs.length) { $('#res').innerHTML = '<p class="muted">No encontramos productos de tu tienda con SKU de nuestro catálogo sin vincular.</p>'; return; }
+      $('#res').innerHTML = `<p class="small"><label><input type="checkbox" id="todas"> Elegir todas (${num.format(cs.length)})</label></p>
+        <div class="scroll"><table><thead><tr><th></th><th>Producto en tu tienda</th><th>Variante</th><th>SKU</th></tr></thead><tbody>
+        ${cs.map((c, i) => `<tr><td><input type="checkbox" data-c="${i}" aria-label="Elegir"></td><td>${esc(c.producto)}</td><td>${esc(c.variante || '—')}</td><td>${esc(c.sku)}</td></tr>`).join('')}
+        </tbody></table></div><p><button class="btn primary" id="vincular" disabled>Vincular las elegidas</button> <span class="small" id="estadoV"></span></p>`;
+      const marcas = () => [...document.querySelectorAll('[data-c]')];
+      const actualizar = () => { const n = marcas().filter((x) => x.checked).length; $('#vincular').disabled = !n; $('#vincular').textContent = n ? `Vincular ${num.format(n)}` : 'Vincular las elegidas'; };
+      $('#res').onchange = (ev) => { if (ev.target.id === 'todas') marcas().forEach((x) => (x.checked = ev.target.checked)); actualizar(); };
+      $('#vincular').onclick = async (ev) => {
+        const bv = ev.currentTarget; bv.disabled = true;
+        const elegidas = marcas().filter((x) => x.checked).map((x) => cs[Number(x.dataset.c)]);
+        try {
+          const rv = await apiTN('vincular', { variantes: elegidas.map((c) => ({ product_id: c.product_id, variant_id: c.variant_id })) });
+          $('#res').innerHTML = `<p class="ok-t"><b>Listo: ${num.format(rv.vinculadas)} variantes vinculadas.</b>${rv.descartadas ? ` ${num.format(rv.descartadas)} ya no coincidían y no se vincularon.` : ''}</p>`;
+        } catch (err) { bv.disabled = false; $('#estadoV').innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+      };
+    } catch (err) { $('#estadoB').innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+    finally { b.disabled = false; }
+  };
+}
+</script>
+</body>
+</html>
