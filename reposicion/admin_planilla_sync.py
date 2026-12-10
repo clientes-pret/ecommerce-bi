@@ -152,6 +152,8 @@ def sincronizar(config, hojas, aplicar, forzar, detalle, prueba=False):
     r = core.resumen(plan)
     if not (r["nuevas"] or r["reconocidas"] or r["corregidas"] or r["anuladas"]):
         registrar(config, "sin_cambios", None, plan)
+        if aplicar:  # un mes nuevo de un costo que se repite puede haberse cargado después de la última corrida
+            db.rpc(config, "cf_admin_costos_reales", {}, timeout=60)
         return "sin_cambios"
     pedido = core.pedido_aplicar(plan, hoy)
     pedido["corrida"] = {k: v for k, v in r.items() if k != "iguales"}
