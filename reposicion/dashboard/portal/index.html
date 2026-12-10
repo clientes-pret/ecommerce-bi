@@ -165,8 +165,9 @@ const contestado = (f) => !!f.respuesta && !f.respuesta.vieja;
 const oculto = (f) => contestado(f) && f.respuesta.no_entrega && !vista.recuperados.has(f.sku);
 const hacenFalta = () => datos.productos.filter((f) => f.necesito > 0);
 const visibles = () => hacenFalta().filter((f) => !oculto(f));
-const unidad = (f) => (f.pend_u || !f.pend_b ? 'u.' : 'bultos');
-const sugerido = (f) => (unidad(f) === 'bultos' ? f.pend_b : f.necesito || f.pend_u) || '';
+// Las entregas siempre se contestan en unidades (pedido del usuario 10/12/2026), aunque lo ya pedido esté en bultos.
+const unidad = () => 'u.';
+const sugerido = (f) => f.necesito || f.pend_u || '';
 const enDias = (n) => new Date(Date.parse(hoy() + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10);
 // Escribió una cantidad pero no dijo para cuándo.
 const sinFecha = (b) => !!b && !b.no_entrega && !!b.cantidad && !b.fecha;
