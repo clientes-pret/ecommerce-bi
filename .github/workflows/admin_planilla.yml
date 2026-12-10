@@ -1,0 +1,41 @@
+name: Agenda de pagos — planilla de administración
+
+# Sin "schedule" a propósito: lo dispara pg_cron de Supabase (supabase/migrations/20261209120100_admin_planilla_horarios.sql).
+# El registro es público: el job no imprime nombres ni importes.
+on:
+  workflow_dispatch:
+    inputs:
+      simular:
+        description: "Solo probar: no cambia la Agenda, deja el plan completo en la base (cf_admin_corridas)"
+        type: boolean
+        default: false
+      forzar:
+        description: "Aplicar aunque se pasen los topes de cantidad de cambios"
+        type: boolean
+        default: false
+
+concurrency:
+  group: admin-planilla
+  cancel-in-progress: false
+
+jobs:
+  admin_planilla:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r reposicion/requirements.txt google-auth
+      - run: |
+          ARGS="--aplicar"
+          if [ "$SIMULAR" = "true" ]; then ARGS="--prueba"; fi
+          if [ "$FORZAR" = "true" ]; then ARGS="$ARGS --forzar"; fi
+          python3 -m reposicion.admin_planilla_sync $ARGS
+        env:
+          CONFIG_JSON: ${{ secrets.CONFIG_JSON }}
+          GOOGLE_SA_PLANILLA_JSON: ${{ secrets.GOOGLE_SA_PLANILLA_JSON }}
+          ADMIN_PLANILLA_ID: ${{ secrets.ADMIN_PLANILLA_ID }}
+          SIMULAR: ${{ inputs.simular }}
+          FORZAR: ${{ inputs.forzar }}
