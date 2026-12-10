@@ -28,7 +28,7 @@ const masDias = (s, n) => new Date(Date.parse(s + 'T00:00:00Z') + n * DAY).toISO
 const lunes = (s) => { const dow = new Date(s + 'T00:00:00Z').getUTCDay(); return masDias(s, dow === 0 ? -6 : 1 - dow); };
 const dm = (s) => `${s.slice(8, 10)}/${s.slice(5, 7)}`;
 const DIAS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
-const IMPUTACION = { mercaderia: 'Mercadería', prestamo: 'Préstamo', impuestos: 'Impuestos', alquiler: 'Alquiler', sueldos: 'Sueldos', servicios: 'Servicios', otro: 'Otro' };
+const IMPUTACION = { mercaderia: 'Mercadería', prestamo: 'Préstamo', impuestos: 'Impuestos', alquiler: 'Alquiler', sueldos: 'Sueldos', servicios: 'Servicios', otro: 'Otro', logistica: 'Logística', publicidad: 'Publicidad' };
 const MEDIO = { echeq: 'E-cheq', cheque: 'Cheque', transferencia: 'Transferencia', debito: 'Débito automático', efectivo: 'Efectivo', otro: 'Otro' };
 const opciones = (obj, sel) => Object.entries(obj).map(([k, t]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${t}</option>`).join('');
 
@@ -56,27 +56,28 @@ function pintar() {
   // Agrupado por semana (lunes a domingo); los pendientes vencidos van primero, aparte.
   const grupos = new Map();
   for (const x of vis) {
-    const k = x.estado === 'pendiente' && x.fecha < HOY ? 'vencidos' : lunes(x.fecha);
+    const k = x.estado === 'sin_fecha' ? 'sinfecha' : x.estado === 'pendiente' && x.fecha < HOY ? 'vencidos' : lunes(x.fecha);
     if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(x);
   }
-  const titulo = (k) => k === 'vencidos' ? 'Con fecha pasada: confirmá si ya se debitaron'
+  const titulo = (k) => k === 'sinfecha' ? 'Sin fecha ("a definir" en la planilla de administración)' : k === 'vencidos' ? 'Con fecha pasada: confirmá si ya se debitaron'
     : `Semana del ${dm(k)} al ${dm(masDias(k, 6))}${k === lunes(HOY) ? ' · esta semana' : ''}`;
   const fila = (x) => {
     const acciones = x.estado === 'pendiente'
       ? `<button class="btn sm" data-pagado="${x.id}">✓ Pagado</button> <button class="btn sm danger" data-anular="${x.id}">Anular</button> <button class="btn sm" data-editar="${x.id}">Editar</button>`
       : `<span class="chip ${x.estado === 'pagado' ? 'ok' : ''}">${x.estado === 'pagado' ? 'Pagado' : 'Anulado'}${x.estado_fecha ? ' el ' + dm(x.estado_fecha) : ''}</span> <button class="btn sm" data-reabrir="${x.id}">Volver a pendiente</button>`;
     return `<tr><td class="num" style="white-space:nowrap">${DIAS[new Date(x.fecha + 'T00:00:00Z').getUTCDay()]} ${dm(x.fecha)}${x.fecha.slice(0, 4) !== HOY.slice(0, 4) ? '/' + x.fecha.slice(2, 4) : ''}</td>
-      <td>${x.proveedor_id ? `<a href="proveedor.html?id=${x.proveedor_id}"><b>${esc(x.beneficiario)}</b></a>` : `<b>${esc(x.beneficiario)}</b> <span class="chip" title="No está vinculado a un proveedor del panel: tocá Editar para elegirlo">sin vincular</span>`}${x.imputacion !== 'mercaderia' ? ` <span class="chip info">${IMPUTACION[x.imputacion] || x.imputacion}</span>` : ''}${x.nota ? `<div class="small muted">${esc(x.nota)}</div>` : ''}</td>
+      <td>${x.proveedor_id ? `<a href="proveedor.html?id=${x.proveedor_id}"><b>${esc(x.beneficiario)}</b></a>` : x.imputacion !== 'mercaderia' ? `<b>${esc(x.beneficiario)}</b>` : `<b>${esc(x.beneficiario)}</b> <span class="chip" title="No está vinculado a un proveedor del panel: tocá Editar para elegirlo">sin vincular</span>`}${x.imputacion !== 'mercaderia' ? ` <span class="chip info">${IMPUTACION[x.imputacion] || x.imputacion}</span>` : ''}${x.nota ? `<div class="small muted">${esc(x.nota)}</div>` : ''}</td>
       <td style="white-space:nowrap">${MEDIO[x.medio] || x.medio}${x.banco ? ' · ' + esc(x.banco) : ''}${x.cheque_nro ? ' · N° ' + esc(x.cheque_nro) : ''}</td>
       <td class="r num"><b>${peso0(x.monto)}</b></td><td class="r" style="white-space:nowrap">${acciones}</td></tr>`;
   };
   const tabla = [...grupos.entries()].map(([k, xs]) => `<tr><th colspan="3" scope="rowgroup" style="padding-top:18px;${k === 'vencidos' ? 'color:var(--warn)' : ''}">${titulo(k)}</th>
       <th class="r num" style="padding-top:18px">${peso0(suma(xs))}</th><th></th></tr>${xs.map(fila).join('')}`).join('');
   const e = editId ? items.find((x) => x.id === editId) : null;
-  const seg = [['pendiente', 'Pendientes'], ['pagado', 'Pagados'], ['anulado', 'Anulados'], ['todos', 'Todos']]
+  const seg = [['pendiente', 'Pendientes'], ['sin_fecha', 'Sin fecha'], ['pagado', 'Pagados'], ['anulado', 'Anulados'], ['todos', 'Todos']]
     .map(([k, t]) => `<button type="button" data-filtro="${k}" aria-pressed="${filtro === k}">${t}</button>`).join('');
-  // Próximos meses: lo agendado pendiente por mes.
-  const porMes = {}; for (const x of pend) { const m = x.fecha < HOY ? HOY.slice(0, 7) : x.fecha.slice(0, 7); porMes[m] = (porMes[m] || 0) + x.monto; }
+  // Próximos meses: lo agendado pendiente por mes. Un cheque con fecha pasada se da por debitado (igual que en el Cashflow).
+  const porDebitar = pend.filter((x) => !(x.fecha < HOY && (x.medio === 'echeq' || x.medio === 'cheque')));
+  const porMes = {}; for (const x of porDebitar) { const m = x.fecha < HOY ? HOY.slice(0, 7) : x.fecha.slice(0, 7); porMes[m] = (porMes[m] || 0) + x.monto; }
   const meses = Object.keys(porMes).sort().slice(0, 6);
 
   $('#app').innerHTML = `<p class="small"><a href="proveedores.html">← Proveedores</a></p>
@@ -88,7 +89,7 @@ function pintar() {
     <div class="cc-card"><div class="cc-label">Total pendiente</div><div class="cc-valor num">${peso0(suma(pend))}</div><div class="cc-sub">${pend.length} pagos${pend.length ? `, el último el ${fFecha(pend[pend.length - 1].fecha)}` : ''}</div></div>
     <div class="cc-card ${vencidos.length ? 'alerta' : ''}"><div class="cc-label">Con fecha pasada sin confirmar</div><div class="cc-valor num">${peso0(suma(vencidos))}</div><div class="cc-sub">${vencidos.length ? `${vencidos.length} pagos: marcalos como pagados o anulados` : 'nada pendiente'}</div></div>
   </div>
-  ${meses.length ? `<section class="card tabla"><div class="cab"><div><h2>Por mes</h2><span class="muted">Pendiente de debitar (lo de fecha pasada cuenta en el mes en curso)</span></div></div>
+  ${meses.length ? `<section class="card tabla"><div class="cab"><div><h2>Por mes</h2><span class="muted">Pendiente de debitar (los cheques con fecha pasada se dan por debitados; lo demás sin confirmar cuenta en el mes en curso)</span></div></div>
     <div class="scroll"><table><thead><tr>${meses.map((m) => `<th scope="col" class="r">${MESN[+m.slice(5) - 1]} ${m.slice(0, 4)}</th>`).join('')}</tr></thead><tbody><tr>${meses.map((m) => `<td class="r num"><b>${peso0(porMes[m])}</b></td>`).join('')}</tr></tbody></table></div></section>` : ''}
   <section class="card" id="form" ${formAbierto || e ? '' : 'hidden'}><h2 style="margin-top:0">${e ? 'Editar pago' : 'Agendar un pago a un proveedor'}</h2>
     ${e && !e.proveedor_id ? `<p class="cc-nota">En la planilla figura como "${esc(e.beneficiario)}": elegí a qué proveedor corresponde.</p>` : ''}
@@ -108,7 +109,7 @@ function pintar() {
       <div style="min-width:220px"><label for="busca" style="position:absolute;left:-9999px">Buscar</label><input id="busca" placeholder="Buscar proveedor o nota" value="${esc(busca)}"></div></div>
     <div class="scroll"><table style="min-width:860px"><thead><tr><th scope="col">Fecha</th><th scope="col">Proveedor</th><th scope="col">Medio</th><th scope="col" class="r">Importe</th><th scope="col" class="r"><span style="position:absolute;left:-9999px">Acciones</span></th></tr></thead>
     <tbody>${tabla || '<tr><td colspan="5" class="muted">No hay pagos para mostrar.</td></tr>'}</tbody></table></div></section>
-  <p class="muted small" style="line-height:1.6">Los cheques y e-cheqs emitidos se cargaron de la planilla "CASH FLOW PH" (hoja "Cheques x Proveedor"). Marcar un pago como pagado lo saca de la proyección del Cashflow; lo pagado de verdad se sigue registrando con "Registrar pago" en Proveedores. Los e-cheqs de préstamos que trae la planilla quedan con la marca "Préstamo" y en el Cashflow van en su propia línea.</p>`;
+  <p class="muted small" style="line-height:1.6">Los cheques y e-cheqs emitidos se cargaron de la planilla "CASH FLOW PH" (hoja "Cheques x Proveedor"). Marcar un pago como pagado lo saca de la proyección del Cashflow. Un cheque o e-cheq con fecha pasada se da por debitado aunque no esté marcado: si no se debitó, cambiale la fecha. Lo pagado a proveedores se sigue registrando con "Registrar pago" en Proveedores. Los e-cheqs de préstamos que trae la planilla quedan con la marca "Préstamo" y en el Cashflow van en su propia línea. Desde la planilla de administración: lo que está ahí se actualiza solo varias veces por día (lo que pasa a FINALIZADO queda pagado y lo que se borra, anulado), así que los cambios se hacen en la planilla.</p>`;
 
   $$('[data-filtro]').forEach((b) => (b.onclick = () => { filtro = b.dataset.filtro; pintar(); }));
   $('#busca').oninput = (ev) => { busca = ev.target.value; const pos = ev.target.selectionStart; pintar(); const i = $('#busca'); i.focus(); i.setSelectionRange(pos, pos); };

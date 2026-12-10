@@ -51,7 +51,7 @@ const MP_DE = { pret: 'mp_pret', lavan: 'mp_lavan' };
 await sb.rpc('cc_costos_al_dia');
 const desde = '2026-05-01';
 const HOY = hoy(), ACTUAL = HOY.slice(0, 7);
-let filas, ads, movs, costos, reglas, adelantos, lib, pend, saldos, egresos, medios, pn, agenda;
+let filas, ads, movs, costos, reglas, adelantos, lib, pend, saldos, egresos, medios, pn, agenda, sinFecha;
 async function cargar() {
   [filas, ads, movs, costos, reglas, adelantos, lib, pend, saldos, egresos, medios, pn, agenda] = await Promise.all([
     leerTodo('scorecard_canal_dia', 'fecha,marca,canal,ventas,facturacion_neta,costo_envio,local_gastado', ['fecha', 'marca', 'canal'], (q) => q.gte('fecha', desde)),
@@ -67,11 +67,18 @@ async function cargar() {
     leerTodo('cf_mp_egresos', 'cuenta,movimiento,fecha,categoria,monto,descripcion', ['fecha', 'cuenta', 'movimiento'], (q) => q.gte('fecha', desde)),
     leerTodo('cf_tn_medios', 'fecha,tienda,medio,total', ['fecha', 'tienda', 'medio'], (q) => q.gte('fecha', desde)),
     leerTodo('cf_pagonube_movimientos', 'tienda,descripcion,numero_venta,fecha_creacion,fecha_disponible,neto,estimado,importado_at', ['tienda', 'clave'], (q) => q.gte('fecha_creacion', desde)),
-    leerTodo('cf_compromisos', 'id,fecha,imputacion,monto', ['fecha', 'id'], (q) => q.eq('estado', 'pendiente')),
+    leerTodo('cf_compromisos', 'id,fecha,imputacion,medio,banco,monto,estado,estado_fecha,origen,recurrente_id,created_at', ['fecha', 'id'], (q) => q.in('estado', ['pendiente', 'pagado', 'sin_fecha'])),
   ]);
   // Pago Nube: lo calculado desde las órdenes cede ante el reporte importado que trae esa misma venta.
   const importadas = new Set(pn.filter((r) => !r.estimado).map((r) => `${r.tienda}|${r.numero_venta}`));
   pn = pn.filter((r) => !r.estimado || !importadas.has(`${r.tienda}|${r.numero_venta}`));
+  // Planilla de administración: lo que tiene fecha "a definir" no entra en la proyección día a día; se muestra aparte.
+  sinFecha = agenda.filter((c) => c.estado === 'sin_fecha');
+  // Historia de la planilla de administración (lo pagado antes de noviembre 2026, cargado el 9/12/2026): se ve en la
+  // Agenda pero el Cashflow no lo suma, así octubre queda como estaba (tiene sus costos cargados aparte). Los cheques
+  // que ya estaban en la Agenda antes de esa carga siguen contando.
+  const historia = (c) => c.origen === 'admin' && c.estado === 'pagado' && c.fecha < '2026-11-01' && c.created_at > '2026-12-10T01:50:00Z';
+  agenda = agenda.filter((c) => c.estado !== 'sin_fecha' && !historia(c));
 }
 await cargar();
 
@@ -87,6 +94,18 @@ const ENT = ['Mercado Libre · Pret', 'Mercado Libre · Laván', 'Otros cobros e
 const SAL = ['Pagos a proveedores', 'Préstamos (agenda de pagos)', 'Impuestos y otros pagos agendados', 'Envíos Tienda Nube', 'Publicidad', 'Factura de Mercado Libre', 'Cuotas de Mercado Crédito', 'Pagos y transferencias desde MercadoPago',
   'Costos fijos', 'Costos variables', 'Adelantos de sueldo', 'Adelantos descontados del sueldo', 'Gastos pagados con la caja del local'];
 const CAT_MP = { ventas_ml: null, otros_cobros: 'Otros cobros en MercadoPago', deudas_ml: 'Factura de Mercado Libre', credito: 'Cuotas de Mercado Crédito', pagos_mp: 'Pagos y transferencias desde MercadoPago' };
+// Agenda de pagos: línea de cada imputación (alquiler, sueldos y servicios no figuran porque ya los proyecta Costos).
+// Un cheque o e-cheq se debita solo: pasada su fecha se da por debitado aunque nadie lo haya marcado como pagado.
+// Desde la planilla de administración (origen 'admin') también entran logística, publicidad, alquiler, sueldos y
+// servicios. Si el pago es de un costo que se repite (recurrente_id), no va a la agenda: reemplaza ese mes la estimación
+// del costo (ver montoRegla). Alquiler, sueldos y servicios cargados a mano siguen sin sumarse (ya los proyecta Costos).
+const LINEA_AG = { mercaderia: 'Pagos a proveedores', prestamo: 'Préstamos (agenda de pagos)', impuestos: 'Impuestos y otros pagos agendados', otro: 'Impuestos y otros pagos agendados',
+  logistica: 'Impuestos y otros pagos agendados', publicidad: 'Impuestos y otros pagos agendados' };
+const SOLO_PLANILLA = { alquiler: 'Impuestos y otros pagos agendados', sueldos: 'Impuestos y otros pagos agendados', servicios: 'Impuestos y otros pagos agendados' };
+const lineaAg = (c) => (c.recurrente_id ? null : LINEA_AG[c.imputacion] || (c.origen === 'admin' ? SOLO_PLANILLA[c.imputacion] : null));
+const esCheque = (c) => c.medio === 'echeq' || c.medio === 'cheque';
+const chequeSinConfirmar = (c) => c.estado === 'pendiente' && esCheque(c) && c.fecha < HOY;
+const debitado = (c) => c.estado === 'pagado' || chequeSinConfirmar(c);
 // Las líneas que salen día a día (para el promedio diario de lo que viene); costos y adelantos van aparte.
 const DIARIAS = [...ENT, 'Pagos a proveedores', 'Envíos Tienda Nube', 'Publicidad', 'Factura de Mercado Libre', 'Cuotas de Mercado Crédito', 'Pagos y transferencias desde MercadoPago', 'Gastos pagados con la caja del local'];
 
@@ -153,13 +172,24 @@ function calcular() {
   // ML Ads lo cobra Mercado Libre en su factura, del saldo de MercadoPago: donde MP es real ya está en "Factura de Mercado Libre".
   for (const a of ads) if (a.inversion != null && !(a.plataforma === 'ml' && esReal(MP_DE[a.marca], a.fecha))) sumar(a.fecha, 'Publicidad', -Number(a.inversion));
   for (const m of movs) sumar(m.fecha, 'Pagos a proveedores', -Number(m.pago));
+  // Préstamos, impuestos y otros de la agenda ya debitados: van en su fecha porque ninguna otra línea los registra.
+  // La mercadería no se suma acá: ya está en cc_movimientos.
+  // Lo pagado desde MercadoPago ya figura en los movimientos reales de MP, y lo pagado en efectivo puede haber salido de
+  // la caja del local ("Gastos pagados con la caja del local"): esos dos no se suman acá para no contarlos dos veces.
+  for (const c of agenda) {
+    const n = lineaAg(c);
+    if (n && c.imputacion !== 'mercaderia' && c.banco !== 'MercadoPago' && c.medio !== 'efectivo' && debitado(c)) sumar(c.fecha > HOY ? c.estado_fecha || HOY : c.fecha, n, -Number(c.monto));
+  }
 
   // Mensual: lo real hasta hoy.
   const fila = () => Object.fromEntries(MESES.map((m) => [m, 0]));
   const lin = Object.fromEntries([...ENT, ...SAL].map((n) => [n, fila()]));
   for (const [dia, o] of Object.entries(real)) for (const [n, v] of Object.entries(o)) if (dia.slice(0, 7) in lin[n]) lin[n][dia.slice(0, 7)] += v;
   // Costos: se toman como pagados en su mes (el mes en curso entero); meses futuros, los que se repiten + promedio.
-  for (const c of costos) { const m = c.periodo.slice(0, 7); if (!proyectado(m) && m in lin['Costos fijos']) lin[c.tipo === 'fijo' ? 'Costos fijos' : 'Costos variables'][m] -= Number(c.monto); }
+  // Un pago de la planilla de administración que corresponde a un costo que se repite reemplaza ese mes su estimación.
+  const repMes = {}; for (const c of agenda) if (c.recurrente_id) { const k = `${c.recurrente_id}|${c.fecha.slice(0, 7)}`; repMes[k] = (repMes[k] || 0) + Number(c.monto); }
+  const montoRegla = (id, m, monto) => (repMes[`${id}|${m}`] ?? Number(monto));
+  for (const c of costos) { const m = c.periodo.slice(0, 7); if (!proyectado(m) && m in lin['Costos fijos']) lin[c.tipo === 'fijo' ? 'Costos fijos' : 'Costos variables'][m] -= c.recurrente_id ? montoRegla(c.recurrente_id, m, c.monto) : Number(c.monto); }
   for (const a of adelantos) {
     if (a.fecha.slice(0, 7) in lin['Adelantos de sueldo']) lin['Adelantos de sueldo'][a.fecha.slice(0, 7)] -= Number(a.monto);
     if (a.descuenta_mes.slice(0, 7) in lin['Adelantos descontados del sueldo']) lin['Adelantos descontados del sueldo'][a.descuenta_mes.slice(0, 7)] += Number(a.monto);
@@ -171,14 +201,15 @@ function calcular() {
   for (const n of DIARIAS) { let s = 0; for (const [dia, o] of Object.entries(real)) if (BASE.includes(dia.slice(0, 7))) s += o[n] || 0; promDia[n] = diasBase ? s / diasBase : 0; }
   const pendDia = {}; for (const p of pend) (pendDia[p.fecha] ??= {})[p.cuenta] = Number(p.monto);
   const promNoRec = (t) => (BASE.length ? BASE.reduce((a, m) => a - costos.filter((c) => c.tipo === t && !c.recurrente_id && c.periodo.slice(0, 7) === m).reduce((x, c) => x + Number(c.monto), 0), 0) / BASE.length : 0);
-  const costoMes = (t, m) => { const d = m + '-01'; return -reglas.filter((r) => r.tipo === t && r.desde <= d && (!r.hasta || r.hasta >= d)).reduce((a, r) => a + Number(r.monto), 0) + promNoRec(t); };
+  const costoMes = (t, m) => { const d = m + '-01'; return -reglas.filter((r) => r.tipo === t && r.desde <= d && (!r.hasta || r.hasta >= d)).reduce((a, r) => a + montoRegla(r.id, m, r.monto), 0) + promNoRec(t); };
 
-  // Agenda de pagos (cf_compromisos pendientes): lo de fecha pasada sin confirmar se toma para mañana. Mercadería va a
-  // "Pagos a proveedores": cada mes sale lo agendado o el promedio, lo que sea mayor (el promedio cubre lo que todavía
-  // no se agendó). Préstamos e impuestos/otros, solo lo agendado. Alquiler, sueldos y servicios no: ya los proyecta Costos.
+  // Agenda de pagos pendiente: los cheques con fecha pasada ya salieron del banco (no se proyectan); lo demás con fecha
+  // pasada sin confirmar (transferencias, etc.) y lo de hoy se toma para mañana. Mercadería va a "Pagos a proveedores":
+  // cada mes sale lo agendado o el promedio, lo que sea mayor (el promedio cubre lo que todavía no se agendó).
+  // Préstamos e impuestos/otros, solo lo agendado.
   const MANANA = masDias(HOY, 1);
-  const agDia = {}, LINEA_AG = { mercaderia: 'Pagos a proveedores', prestamo: 'Préstamos (agenda de pagos)', impuestos: 'Impuestos y otros pagos agendados', otro: 'Impuestos y otros pagos agendados' };
-  for (const c of agenda) { const n = LINEA_AG[c.imputacion]; if (!n) continue; const d = c.fecha < MANANA ? MANANA : c.fecha; ((agDia[d] ??= {})[n] = (agDia[d]?.[n] || 0) + Number(c.monto)); }
+  const agDia = {};
+  for (const c of agenda) { const n = lineaAg(c); if (!n || debitado(c)) continue; const d = c.fecha < MANANA ? MANANA : c.fecha; ((agDia[d] ??= {})[n] = (agDia[d]?.[n] || 0) + Number(c.monto)); }
   const extraProv = {};   // mes -> lo que falta para llegar al promedio, repartido en los días que quedan del mes
   for (let d = MANANA; d <= FIN; d = masDias(d, 1)) { const m = d.slice(0, 7); (extraProv[m] ??= { dias: 0, ag: 0 }).dias += 1; extraProv[m].ag += agDia[d]?.['Pagos a proveedores'] || 0; }
   for (const x of Object.values(extraProv)) x.porDia = Math.max(0, -promDia['Pagos a proveedores'] * x.dias - x.ag) / x.dias;
@@ -233,7 +264,8 @@ function calcular() {
   const inicial = Object.fromEntries(MESES.map((m) => { const prev = sumarMes(m, -1); return [m, prev in cierre ? cierre[prev] : (Object.keys(saldoAl(finMes(prev))).length ? Object.values(saldoAl(finMes(prev))).reduce((a, s) => a + Number(s.saldo), 0) : null)]; }));
   const prox = Object.entries(futuro).slice(0, 30);
   const p30 = { ent: prox.reduce((a, [, o]) => a + o.ent, 0), sal: prox.reduce((a, [, o]) => a + o.sal, 0), agendado: prox.reduce((a, [, o]) => a + o.agendado, 0), pagosAgendados: prox.reduce((a, [, o]) => a + o.pagosAgendados, 0) };
-  return { ent, sal, totEnt, totSal, neto, cierre, inicial, retiros, ultHoy, saldoHoy, minimo, p30, ratio, mpDesde, pnRango, pendPN };
+  const sinConfirmar = agenda.filter((c) => lineaAg(c) && chequeSinConfirmar(c));
+  return { ent, sal, totEnt, totSal, neto, cierre, inicial, retiros, ultHoy, saldoHoy, minimo, p30, ratio, mpDesde, pnRango, pendPN, sinConfirmar };
 }
 
 function pintar() {
@@ -294,17 +326,24 @@ function pintar() {
   const alerta = cajaMin > 0 && r.minimo.v < cajaMin
     ? `<div class="card" role="status" style="background:#FDF0E6;border-color:#F3C9A6;color:#5A2A06;margin-top:0"><strong>El ${fFecha(r.minimo.d)} el saldo proyectado (${peso0(r.minimo.v)}) queda debajo de la caja mínima (${peso0(cajaMin)}).</strong></div>` : '';
 
+  const nSC = r.sinConfirmar.length;
+  const avisoAgenda = nSC
+    ? `<div class="card" role="status" style="background:#FDF6E3;border-color:#EBD59A;color:#5A4306;margin-top:0"><strong>${nSC === 1 ? '1 cheque' : `${nSC} cheques`} con fecha pasada sin confirmar (${peso0(r.sinConfirmar.reduce((a, c) => a + Number(c.monto), 0))}): se ${nSC === 1 ? 'toma' : 'toman'} como ya ${nSC === 1 ? 'debitado' : 'debitados'}.</strong> Si alguno no se debitó, cambiale la fecha en la <a href="agenda.html">agenda de pagos</a> para que vuelva a contar.</div>` : '';
+
   $('#app').innerHTML = `<div class="cabecera"><div><h1>Cashflow</h1><p>Plata que entra y sale · Pret a Home + Casa Laván · MercadoPago real, Tienda Nube estimado</p></div>
     <div class="row wrapRow"><label for="cmin" style="margin:0">Caja mínima</label><input id="cmin" inputmode="decimal" value="${cajaMin ? cajaMin.toLocaleString('es-AR') : ''}" placeholder="sin definir" style="width:140px">
     <label for="pml" style="margin:0 0 0 8px">Liberación ML</label><input id="pml" type="number" min="0" max="60" value="${plazoML}" style="width:72px"><span class="muted small">días</span>
     <label for="ptn" style="margin:0 0 0 8px">Liberación TN</label><input id="ptn" type="number" min="0" max="60" value="${plazoTN}" style="width:72px"><span class="muted small">días</span></div></div>
+  ${avisoAgenda}
+  ${sinFecha.length ? `<div class="card" role="status" style="background:#F3F5FC;border-color:#CED6F0;margin-top:0"><strong>Deuda sin fecha: ${peso0(sinFecha.reduce((a, c) => a + Number(c.monto), 0))}</strong> (${sinFecha.length} ${sinFecha.length === 1 ? 'pago' : 'pagos'} "a definir" en la planilla de administración). No entra en la proyección hasta que tenga fecha.</div>` : ''}
   ${alerta}
   <div class="centro-comando">
     <div class="cc-card"><div class="cc-label">Saldo hoy</div><div class="cc-valor num">${peso0(r.saldoHoy)}</div><div class="cc-sub">MercadoPago ${peso0(mpTot)}${manualTot ? ` · Pago Nube y bancos ${peso0(manualTot)}` : ''}${faltan.length ? ` · falta cargar ${faltan.join(', ')}` : ''}</div></div>
-    <div class="cc-card"><div class="cc-label">Entra en los próximos 30 días</div><div class="cc-valor num">${peso0(r.p30.ent)}</div><div class="cc-sub">${peso0(r.p30.agendado)} ya agendado en MercadoPago y Pago Nube</div></div>
+    <div class="cc-card"><div class="cc-label">Entra en los próximos 30 días *</div><div class="cc-valor num">${peso0(r.p30.ent)}</div><div class="cc-sub">${peso0(r.p30.agendado)} confirmado · ${peso0(r.p30.ent - r.p30.agendado)} estimado</div></div>
     <div class="cc-card"><div class="cc-label">Sale en los próximos 30 días</div><div class="cc-valor num">${peso0(-r.p30.sal)}</div><div class="cc-sub"><a href="agenda.html">${peso0(r.p30.pagosAgendados)} en la agenda de pagos</a> + costos recurrentes y promedio de lo demás</div></div>
     <div class="cc-card ${cajaMin > 0 && r.minimo.v < cajaMin ? 'alerta' : ''}"><div class="cc-label">Punto más bajo hasta ${nom(MESES[MESES.length - 1])}</div><div class="cc-valor num">${peso0(r.minimo.v)}</div><div class="cc-sub">${r.minimo.d === HOY ? 'hoy' : fFecha(r.minimo.d)}${cajaMin > 0 ? ` · mínimo ${peso0(cajaMin)}` : ' · definí la caja mínima arriba'}</div></div>
   </div>
+  <p class="muted small" style="line-height:1.6;margin-top:0">* <b>Confirmado</b>: lo que MercadoPago y Pago Nube ya tienen agendado para liberar en esos días, de ventas ya hechas. <b>Estimado</b>: el resto, con el promedio diario de ${BASE.map(nom).join(', ') || 'los meses completos'}. Incluye las ventas que todavía no se hicieron, Tienda Nube cobrada por otros medios, el local y otros cobros en MercadoPago. Cada día cuenta lo agendado o el promedio, lo que sea mayor.</p>
   <section class="card tabla"><div class="cab"><div><h2>Saldos de las cuentas</h2><span class="muted">MercadoPago se actualiza solo todos los días${ultActualizado ? ` (última vez ${fechaHora(ultActualizado)})` : ''}. Pago Nube y bancos: cargá el saldo de hoy.</span></div></div>
     <div class="row wrapRow" style="gap:8px 12px;padding:0 24px 12px">
       <label for="pnArchivo" class="btn sm" style="cursor:pointer">Importar reporte de Pago Nube</label>
@@ -323,7 +362,7 @@ function pintar() {
   ${egMes.length ? `<section class="card tabla"><div class="cab"><div><h2>Salidas desde MercadoPago en ${nom(ACTUAL)}</h2><span class="muted">Las más grandes, sin retiros a bancos</span></div></div>
     <div class="scroll"><table><thead><tr><th scope="col">Fecha</th><th scope="col">Cuenta</th><th scope="col">Qué fue</th><th scope="col" class="r">Monto</th></tr></thead><tbody>
     ${egMes.map((e) => `<tr><td>${fFecha(e.fecha)}</td><td>${CUENTAS[e.cuenta].nombre}</td><td>${esc(e.descripcion || '')}</td><td class="r num">${peso0(e.monto)}</td></tr>`).join('')}</tbody></table></div></section>` : ''}
-  <p class="muted small" style="line-height:1.6">MercadoPago${mpInicio ? ` (desde el ${fFecha(mpInicio)})` : ''}: movimientos reales de las cuentas de Pret y Laván. "Mercado Libre" es lo liberado de las ventas, ya neto de comisiones, impuestos, envíos, reclamos y devoluciones. "Otros cobros" es lo demás que entra a la cuenta: Tienda Nube pagado con Mercado Pago, transferencias recibidas, QR, rendimientos. "Factura de Mercado Libre" son los cobros automáticos que ML hace del saldo por lo que no descuenta en cada venta (ML Ads, Full y otros cargos); por eso, desde esa fecha, ML Ads no se suma en Publicidad. Los pagos y transferencias hechos desde MercadoPago pueden repetir algo de Pagos a proveedores si se pagó desde ahí. Antes de esa fecha, Mercado Libre se estima con la facturación neta del scorecard corrida por el plazo de liberación. Tienda Nube: lo cobrado con Pago Nube sale del reporte importado (cada cobro el día que queda disponible, menos devoluciones y contracargos) y, para las ventas que todavía no están en un reporte, se calcula desde las órdenes con las tasas del último reporte (al día siguiente en transferencias, a los 7 días con tarjeta; diferencia medida en octubre: 0,1 % en Pret, 0,8 % en Laván); lo demás y los días que el reporte no cubre, facturación neta corrida por el plazo de liberación, sin lo pagado con Mercado Pago (ya figura en "Otros cobros") ni las ventas "offline", que son las del local (ya figuran en "Local (cobrado)"); días sin neta, ventas × % neto (ML Pret ${pctNeto('pret_ml')}, ML Laván ${pctNeto('lavan_ml')}, TN Pret ${pctNeto('pret_tn')}). Los costos de Costos se toman como pagados en su mes; los adelantos salen el día que se dan. Lo que viene: lo que MercadoPago y Pago Nube ya agendaron para liberar (o el promedio diario, si es mayor); los pagos de la agenda (cheques y pagos programados; en mercadería, cada mes lo agendado o el promedio, lo que sea mayor; lo de fecha pasada sin confirmar se toma para mañana), costos recurrentes y adelantos cargados; el resto, promedio diario de ${BASE.map(nom).join(', ') || 'los meses completos'}. El saldo de cierre proyectado parte del saldo de hoy de todas las cuentas cargadas: si faltan Pago Nube o bancos, queda corto.</p>`;
+  <p class="muted small" style="line-height:1.6">MercadoPago${mpInicio ? ` (desde el ${fFecha(mpInicio)})` : ''}: movimientos reales de las cuentas de Pret y Laván. "Mercado Libre" es lo liberado de las ventas, ya neto de comisiones, impuestos, envíos, reclamos y devoluciones. "Otros cobros" es lo demás que entra a la cuenta: Tienda Nube pagado con Mercado Pago, transferencias recibidas, QR, rendimientos. "Factura de Mercado Libre" son los cobros automáticos que ML hace del saldo por lo que no descuenta en cada venta (ML Ads, Full y otros cargos); por eso, desde esa fecha, ML Ads no se suma en Publicidad. Los pagos y transferencias hechos desde MercadoPago pueden repetir algo de Pagos a proveedores si se pagó desde ahí. Antes de esa fecha, Mercado Libre se estima con la facturación neta del scorecard corrida por el plazo de liberación. Tienda Nube: lo cobrado con Pago Nube sale del reporte importado (cada cobro el día que queda disponible, menos devoluciones y contracargos) y, para las ventas que todavía no están en un reporte, se calcula desde las órdenes con las tasas del último reporte (al día siguiente en transferencias, a los 7 días con tarjeta; diferencia medida en octubre: 0,1 % en Pret, 0,8 % en Laván); lo demás y los días que el reporte no cubre, facturación neta corrida por el plazo de liberación, sin lo pagado con Mercado Pago (ya figura en "Otros cobros") ni las ventas "offline", que son las del local (ya figuran en "Local (cobrado)"); días sin neta, ventas × % neto (ML Pret ${pctNeto('pret_ml')}, ML Laván ${pctNeto('lavan_ml')}, TN Pret ${pctNeto('pret_tn')}). Los costos de Costos se toman como pagados en su mes; los adelantos salen el día que se dan. Lo que viene: lo que MercadoPago y Pago Nube ya agendaron para liberar (o el promedio diario, si es mayor); los pagos de la agenda (cheques y pagos programados; en mercadería, cada mes lo agendado o el promedio, lo que sea mayor; los cheques con fecha pasada se dan por debitados y lo demás sin confirmar se toma para mañana; los préstamos y otros ya debitados figuran en su mes), costos recurrentes y adelantos cargados; el resto, promedio diario de ${BASE.map(nom).join(', ') || 'los meses completos'}. El saldo de cierre proyectado parte del saldo de hoy de todas las cuentas cargadas: si faltan Pago Nube o bancos, queda corto.</p>`;
 
   $('#pml').onchange = (e) => { plazoML = Math.max(0, Math.min(60, Math.round(+e.target.value || 0))); guardarNum('cf_plazo_ml', plazoML); pintar(); };
   $('#ptn').onchange = (e) => { plazoTN = Math.max(0, Math.min(60, Math.round(+e.target.value || 0))); guardarNum('cf_plazo_tn', plazoTN); pintar(); };

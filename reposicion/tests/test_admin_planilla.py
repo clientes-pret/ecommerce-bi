@@ -79,16 +79,19 @@ def test_plan_primera_vez():
              _pago(8, "21/12/2026", "AGUINALDOS BLANCO APROX", "Sueldos", " $4.450.000,00")]
     finalizado = [_pago(2, "04/12/2026", "SUELDOS BLANCO", "Sueldos", " $8.584.538,00"),
                   _pago(3, "23/10/2026", "CDI", "Mercaderia", " $50,00", "ECHEQ CREDICOOP"),
-                  _pago(4, "20/09/2026", "VIEJO", "Otros", " $1,00")]
+                  _pago(4, "20/09/2026", "VIEJO", "Otros", " $1,00"),
+                  _pago(5, "02/03/2025", "CHEQUE VIEJO", "Mercaderia", " $500,00", "ECHEQ CREDICOOP")]
     agenda = [{"id": 1, "fecha": dt.date(2026, 12, 14), "beneficiario": "MULINT S.R.L", "monto": Decimal("100"),
                "estado": "pendiente", "origen": "planilla", "imputacion": "mercaderia"},
               {"id": 2, "fecha": dt.date(2026, 10, 23), "beneficiario": "CDI", "monto": Decimal("50"),
                "estado": "pendiente", "origen": "planilla", "imputacion": "mercaderia"},
               {"id": 3, "fecha": dt.date(2026, 11, 27), "beneficiario": "OTRO", "monto": Decimal("9"),
-               "estado": "pendiente", "origen": "manual", "imputacion": "otro"}]
+               "estado": "pendiente", "origen": "manual", "imputacion": "otro"},
+              {"id": 4, "fecha": dt.date(2025, 3, 3), "beneficiario": "Cheque viejo", "monto": Decimal("500"),
+               "estado": "pagado", "origen": "planilla", "imputacion": "mercaderia"}]
     plan = core.calcular(hoja1, finalizado, agenda, REGLAS, [], HOY)
     nuevas = {f["beneficiario"]: f for f in plan["insertar"]}
-    assert set(nuevas) == {"LUNA BONITA", "MAURO", "ALQUILER LACROZE 4144", "AGUINALDOS BLANCO APROX", "SUELDOS BLANCO"}
+    assert set(nuevas) == {"LUNA BONITA", "MAURO", "ALQUILER LACROZE 4144", "AGUINALDOS BLANCO APROX", "SUELDOS BLANCO", "VIEJO"}  # toda la historia; el cheque ya pagado no se duplica
     assert nuevas["LUNA BONITA"]["estado"] == "sin_fecha"
     assert nuevas["MAURO"]["imputacion"] == "logistica" and nuevas["MAURO"]["banco"] == "MercadoPago"
     assert nuevas["ALQUILER LACROZE 4144"]["recurrente_id"] == 7
@@ -107,6 +110,7 @@ def test_plan_primera_vez():
         guardadas.append(dict(f, id=f.get("id", 100 + i), fecha=dt.date.fromisoformat(f["fecha"]), monto=Decimal(f["monto"])))
     guardadas.append({"id": 3, "fecha": dt.date(2026, 11, 27), "beneficiario": "OTRO", "monto": Decimal("9"),
                       "estado": "pendiente", "origen": "manual", "imputacion": "otro"})
+    guardadas.append(agenda[3])
     hoja1b = [h for h in hoja1 if h["beneficiario"] not in ("MULINT S.R.L", "AGUINALDOS BLANCO APROX")]
     plan2 = core.calcular(hoja1b, finalizado + [dict(hoja1[5], fila=9)], guardadas, REGLAS, [], HOY)
     assert not plan2["insertar"] and not plan2["reconocer"]
