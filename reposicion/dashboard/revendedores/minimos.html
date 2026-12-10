@@ -11,12 +11,15 @@
   <link rel="stylesheet" href="../proveedores/estilo.css?v=12">
   <style>
     tr.bajomin td { background: var(--warn-bg); }
+    .cambiar { display: grid; gap: 6px; justify-items: start; min-width: 230px; }
+    .cambiar .otro { display: flex; gap: 6px; align-items: center; }
+    .cambiar input { width: 120px; min-height: 32px; padding: 4px 8px; }
   </style>
 </head>
 <body>
 <div class="wrap" id="app"></div>
 <script type="module">
-import { sb, $, $$, esc, peso0, num, guardRev, navRev, leerRpc, quitarAcentos } from './app.js';
+import { sb, $, $$, esc, peso0, num, guardRev, navRev, leerRpc, quitarAcentos, apiPublicar, parseMonto } from './app.js';
 
 const POR_PAG = 50;
 const ESTADO_ML = { active: ['Activa', 'ok'], paused: ['Pausada', 'warn'], closed: ['Cerrada', ''], under_review: ['En revisión', 'warn'] };
@@ -30,13 +33,16 @@ $('#app').innerHTML = `<div class="cabecera"><div><h1>Precios mínimos</h1><p>Al
 <section class="card tabla"><div class="cab"><div><h2 id="titulo"></h2><span class="muted" id="cuenta"></span></div>
   <div class="row wrapRow filtros"><div class="seg gris full" role="group" aria-label="Qué ver">${[['bajo', 'Por debajo'], ['todos', 'Todos con mínimo']].map(([k, t]) => `<button type="button" data-v="${k}" aria-pressed="${k === 'bajo'}">${t}</button>`).join('')}</div></div></div>
   <div style="padding:0 24px 12px"><input id="q" class="busca" type="search" placeholder="Buscar por producto, SKU o publicación…" aria-label="Buscar" autocomplete="off" style="width:100%;max-width:420px"></div>
-  <div class="scroll"><table class="apilar" style="min-width:860px"><thead id="th"></thead><tbody id="tb"><tr><td class="muted">Cargando…</td></tr></tbody></table></div>
+  <div class="scroll"><table class="apilar" style="min-width:1060px"><thead id="th"></thead><tbody id="tb"><tr><td class="muted">Cargando…</td></tr></tbody></table></div>
   <div class="row between pager" style="padding:12px 24px;flex-wrap:wrap"><span class="muted small" id="pagInfo"></span><div class="row"><button class="btn sm" id="ant">← Anterior</button><button class="btn sm" id="sig">Siguiente →</button></div></div>
 </section>`;
 
 if (sesion.tipo === 'admin') $('#app').insertAdjacentHTML('afterbegin', '<div class="card" style="background:var(--brand-bg)">Estás viendo el portal como administrador: las publicaciones son de cada revendedor, así que acá solo aparecen los productos con mínimo. Las que están por debajo se ven en <a href="vinculadas.html">Vinculadas</a>.</div>');
 
 let bajos = [], productos = [], vista = sesion.tipo === 'admin' ? 'todos' : 'bajo', pag = 0;
+// Por publicación (en Mercado Libre el precio es uno solo, aunque tenga varios colores): el mínimo que le corresponde (el
+// más alto de sus productos), el resultado del último cambio y lo que la persona escribió.
+const minimoDe = new Map(), hecho = new Map(), escrito = new Map(), enCurso = new Set();
 
 try {
   const [catalogo, pubs] = await Promise.all([leerRpc('rev_catalogo_listar'), leerRpc('rev_mis_publicaciones')]);
@@ -46,27 +52,36 @@ try {
     const mias = porSku.get(p.sku) || [];
     return { ...p, mias, bajas: mias.filter((m) => m.bajo_minimo).length, hay: quitarAcentos([p.sku, p.titulo, ...mias.map((m) => m.ml_item_id)].join(' ')) };
   }).sort((a, b) => b.bajas - a.bajas || b.mias.length - a.mias.length || String(a.titulo || a.sku).localeCompare(String(b.titulo || b.sku), 'es'));
+  for (const p of pubs) if (p.precio_minimo != null) minimoDe.set(p.ml_item_id, Math.max(minimoDe.get(p.ml_item_id) || 0, Math.ceil(Number(p.precio_minimo))));
   // Primero las activas (se están vendiendo) y, entre ellas, las que más les falta para llegar al mínimo.
   bajos = pubs.filter((p) => p.bajo_minimo).map((p) => ({ ...p, falta: Number(p.precio_minimo) - Number(p.precio), hay: quitarAcentos([p.sku, p.titulo, p.ml_item_id].join(' ')) }))
     .sort((a, b) => (b.estado_ml === 'active') - (a.estado_ml === 'active') || b.falta - a.falta);
-  const publicados = productos.filter((p) => p.mias.length).length;
-  $('#kpis').innerHTML = [
-    ['Por debajo del mínimo', num.format(bajos.length), bajos.length ? `activas: ${num.format(bajos.filter((p) => p.estado_ml === 'active').length)} · subí el precio` : 'ninguna'],
-    ['Productos con mínimo', num.format(productos.length), 'en el catálogo'],
-    ['De esos, ya publicaste', num.format(publicados), publicados === 1 ? 'producto' : 'productos'],
-  ].map(([l, v, s], i) => `<div class="cc-card ${i === 0 && bajos.length ? 'alerta' : ''}"><div class="cc-label">${l}</div><div class="cc-valor num">${v}</div><div class="cc-sub">${s}</div></div>`).join('');
+  kpis();
   pintar();
 } catch (e) {
   $('#tb').innerHTML = `<tr><td class="err">No pude cargar los precios mínimos: ${esc(e.message)}</td></tr>`;
 }
 
+function kpis() {
+  const quedan = bajos.filter((p) => p.falta > 0), publicados = productos.filter((p) => p.mias.length).length;
+  $('#kpis').innerHTML = [
+    ['Por debajo del mínimo', num.format(quedan.length), quedan.length ? `activas: ${num.format(quedan.filter((p) => p.estado_ml === 'active').length)} · subí el precio` : 'ninguna'],
+    ['Productos con mínimo', num.format(productos.length), 'en el catálogo'],
+    ['De esos, ya publicaste', num.format(publicados), publicados === 1 ? 'producto' : 'productos'],
+  ].map(([l, v, s], i) => `<div class="cc-card ${i === 0 && quedan.length ? 'alerta' : ''}"><div class="cc-label">${l}</div><div class="cc-valor num">${v}</div><div class="cc-sub">${s}</div></div>`).join('');
+}
+
 function filaBajo(p) {
   const [et, ec] = ESTADO_ML[p.estado_ml] || [p.estado_ml || '—', ''];
-  return `<tr class="bajomin"><th scope="row" class="tit" style="font-weight:500"><b>${esc(p.titulo || p.sku)}</b><div class="muted small">${esc(p.sku)} · <a href="${linkML(p.ml_item_id)}" target="_blank" rel="noopener">${esc(p.ml_item_id)} ↗</a></div></th>
+  const id = p.ml_item_id, h = hecho.get(id), min = minimoDe.get(id), ocupado = enCurso.has(id);
+  const botones = h?.ok ? '' : `<button class="btn sm primary" data-min="${esc(id)}" ${ocupado ? 'disabled' : ''}>Llevar al mínimo (${peso0(min)})</button>
+      <div class="otro"><input type="text" inputmode="numeric" placeholder="Otro precio" data-otro="${esc(id)}" value="${esc(escrito.get(id) ?? '')}" aria-label="Otro precio para ${esc(id)}"><button class="btn sm" data-poner="${esc(id)}" ${ocupado ? 'disabled' : ''}>Cambiar</button></div>`;
+  return `<tr class="${p.falta > 0 ? 'bajomin' : ''}"><th scope="row" class="tit" style="font-weight:500"><b>${esc(p.titulo || p.sku)}</b><div class="muted small">${esc(p.sku)} · <a href="${linkML(p.ml_item_id)}" target="_blank" rel="noopener">${esc(p.ml_item_id)} ↗</a></div></th>
     <td data-label="Estado"><span class="chip ${ec}">${esc(et)}</span></td>
     <td class="r num" data-label="Tu precio">${peso0(p.precio)}</td>
     <td class="r num" data-label="Precio mínimo" style="font-weight:600">${peso0(p.precio_minimo)}</td>
-    <td class="r num bad-t" data-label="Te falta subir" style="font-weight:600">${peso0(p.falta)}</td></tr>`;
+    <td class="r num ${p.falta > 0 ? 'bad-t' : ''}" data-label="Te falta subir" style="font-weight:600">${p.falta > 0 ? peso0(p.falta) : '—'}</td>
+    <td class="full" data-label="Cambiar precio"><div class="cambiar">${ocupado ? '<span class="muted small">Cambiando en Mercado Libre…</span>' : h ? `<span class="small ${h.ok ? '' : 'bad-t'}" style="font-weight:600">${esc(h.texto)}</span>` : ''}${botones}</div></td></tr>`;
 }
 
 function filaProducto(p) {
@@ -90,14 +105,57 @@ function pintar() {
   $('#titulo').textContent = esBajo ? 'Tus publicaciones por debajo del mínimo' : 'Productos con precio mínimo';
   $('#cuenta').textContent = esBajo ? `${num.format(v.length)} ${v.length === 1 ? 'publicación' : 'publicaciones'}` : `${num.format(v.length)} ${v.length === 1 ? 'producto' : 'productos'}`;
   $('#th').innerHTML = '<tr>' + (esBajo
-    ? [['Publicación'], ['Estado'], ['Tu precio', 1], ['Precio mínimo', 1], ['Te falta subir', 1]]
+    ? [['Publicación'], ['Estado'], ['Tu precio', 1], ['Precio mínimo', 1], ['Te falta subir', 1], ['Cambiar precio']]
     : [['Producto'], ['Stock', 1], ['Precio mínimo', 1], ['Tu precio más bajo', 1], ['Tus publicaciones']]).map(([t, r]) => `<th scope="col"${r ? ' class="r"' : ''}>${t}</th>`).join('') + '</tr>';
   $('#tb').innerHTML = hoja.map(esBajo ? filaBajo : filaProducto).join('')
-    || `<tr><td colspan="5" class="muted">${tk.length ? 'Nada coincide con la búsqueda.' : esBajo ? 'Ninguna de tus publicaciones está por debajo del precio mínimo.' : 'Todavía no hay productos con precio mínimo.'}</td></tr>`;
+    || `<tr><td colspan="6" class="muted">${tk.length ? 'Nada coincide con la búsqueda.' : esBajo ? 'Ninguna de tus publicaciones está por debajo del precio mínimo.' : 'Todavía no hay productos con precio mínimo.'}</td></tr>`;
   $('#pagInfo').textContent = v.length ? `${ini + 1}–${ini + hoja.length} de ${num.format(v.length)}` : '';
   $('#ant').disabled = pag === 0; $('#sig').disabled = ini + POR_PAG >= v.length;
   $('.pager').style.display = v.length > POR_PAG ? '' : 'none';
 }
+
+/** Cambia el precio en Mercado Libre (con confirmación). El servidor vuelve a controlar el mínimo antes de escribir. */
+async function cambiar(id, nuevo) {
+  const p = bajos.find((x) => x.ml_item_id === id), min = minimoDe.get(id);
+  const avisar = (texto) => { hecho.set(id, { ok: false, texto }); pintar(); };
+  if (enCurso.has(id)) return;
+  if (!(nuevo > 0)) return avisar('Escribí un precio.');
+  if (nuevo < min) return avisar(`No puede ser menor al mínimo (${peso0(min)}).`);
+  if (!confirm(`¿Cambiar el precio en Mercado Libre?\n\n${p.titulo || p.sku}\n${id}\n\nHoy: ${peso0(p.precio)}\nNuevo: ${peso0(nuevo)}${nuevo < 33000 ? '\n\nPor debajo de $ 33.000 se saca el envío gratis de la publicación.' : ''}`)) return;
+  enCurso.add(id); hecho.delete(id); pintar();
+  try {
+    const { resultados } = await apiPublicar('precios/aplicar', { cambios: [{ revendedor_id: sesion.cuenta.id, ml_item_id: id, precio_actual: Number(p.precio), precio_nuevo: nuevo }] });
+    const r = resultados[0];
+    if (!r?.ok) {
+      // Si el precio en Mercado Libre ya era otro, se toma ese para poder reintentar.
+      const real = /ahora es \$ ([\d.,]+)/.exec(r?.error || '');
+      if (real) actualizar(id, parseMonto(real[1]));
+      hecho.set(id, { ok: false, texto: real ? `El precio en Mercado Libre era ${peso0(parseMonto(real[1]))}. Probá de nuevo.` : r?.error || 'No se pudo cambiar.' });
+    } else {
+      actualizar(id, nuevo);
+      escrito.delete(id);
+      hecho.set(id, { ok: true, texto: `✓ Precio cambiado a ${peso0(nuevo)}${r.aviso ? ' · ' + r.aviso : ''}` });
+    }
+  } catch (e) { hecho.set(id, { ok: false, texto: e.message }); }
+  enCurso.delete(id);
+  kpis(); pintar();
+}
+
+function actualizar(id, precio) {
+  for (const p of bajos) if (p.ml_item_id === id) { p.precio = precio; p.falta = Number(p.precio_minimo) - precio; }
+  for (const prod of productos) {
+    for (const m of prod.mias) if (m.ml_item_id === id) { m.precio = precio; m.bajo_minimo = precio < Number(prod.precio_minimo); }
+    prod.bajas = prod.mias.filter((m) => m.bajo_minimo).length;
+  }
+}
+
+$('#tb').onclick = (e) => {
+  const m = e.target.closest('[data-min]'), o = e.target.closest('[data-poner]');
+  if (m) cambiar(m.dataset.min, minimoDe.get(m.dataset.min));
+  else if (o) cambiar(o.dataset.poner, Math.round(parseMonto(escrito.get(o.dataset.poner) ?? '')));
+};
+$('#tb').oninput = (e) => { const i = e.target.closest('[data-otro]'); if (i) escrito.set(i.dataset.otro, i.value); };
+$('#tb').onkeydown = (e) => { const i = e.target.closest('[data-otro]'); if (i && e.key === 'Enter') cambiar(i.dataset.otro, Math.round(parseMonto(i.value))); };
 
 $$('[data-v]').forEach((b) => (b.setAttribute('aria-pressed', b.dataset.v === vista), b.onclick = () => { vista = b.dataset.v; pag = 0; $$('[data-v]').forEach((x) => x.setAttribute('aria-pressed', x === b)); pintar(); }));
 $('#q').oninput = () => { pag = 0; pintar(); };
