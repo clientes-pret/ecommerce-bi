@@ -202,7 +202,8 @@ def comparar(agenda, a_pagar, pagados):
 # ---------------------------------------------------------------------------------------------------------------
 
 FECHA_SIN = dt.date(2000, 1, 1)          # fecha con la que se guarda lo "sin fecha" (columna obligatoria)
-PAGADOS_DESDE = dt.date(2026, 11, 1)     # FINALIZADO entra desde noviembre: desde ahí hay costos que se repiten (antes se contaría doble)
+PAGADOS_DESDE = dt.date(2000, 1, 1)      # FINALIZADO entra entero (toda la historia, pedido del usuario 9/12/2026)
+CASHFLOW_DESDE = dt.date(2026, 11, 1)    # el Cashflow ignora lo pagado de la planilla antes de esto (ver cashflow.html)
 TOPE_ANULADOS = 40                       # más anulaciones que esto en una corrida frena (salvo --forzar)
 TOPE_CAMBIOS = 150                       # idem para altas + reconocidos + cambios
 CAMPOS = ("fecha", "beneficiario", "imputacion", "medio", "banco", "monto", "estado", "recurrente_id", "nota")
@@ -290,6 +291,8 @@ def calcular(hoja1, finalizado, agenda, reglas, proveedores, hoy, pagados_desde=
     filas, excluidas = objetivos(hoja1, finalizado, reglas, proveedores)
     propias = {a["clave_origen"]: a for a in agenda if a.get("origen") == "admin" and a.get("clave_origen")}
     otras = [a for a in agenda if a.get("origen") != "admin" and a["estado"] == "pendiente"]
+    # Lo ya pagado que estaba en la Agenda (cheques viejos cargados antes): no se toca, pero tampoco se duplica.
+    ya_pagadas = [a for a in agenda if a.get("origen") != "admin" and a["estado"] == "pagado"]
 
     plan = {"insertar": [], "reconocer": [], "actualizar": [], "anular": [], "sin_reconocer": [],
             "excluidas": excluidas, "iguales": 0, "frenos": []}
@@ -319,6 +322,10 @@ def calcular(hoja1, finalizado, agenda, reglas, proveedores, hoy, pagados_desde=
             plan["reconocer"].append({"id": a["id"], "antes": a, "nueva": f, "como": grupo})
             usadas.add(f["clave_origen"])
     plan["sin_reconocer"] = res["no_estan"]
+    resto_f = [f for f in nuevas_f if f["clave_origen"] not in usadas]
+    for _, f in comparar(ya_pagadas, [], resto_f)["pagados"]:
+        usadas.add(f["clave_origen"])
+        plan["iguales"] += 1
     for f in nuevas_h + nuevas_f:
         if f["clave_origen"] in usadas:
             continue
