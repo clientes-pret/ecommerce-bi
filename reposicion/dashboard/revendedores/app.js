@@ -120,8 +120,14 @@ const GRUPOS_ADMIN = [
   ['ventas', 'Ventas', [['ventas.html', 'Todas las ventas', 'ventas'], ['entregas.html', 'Entregas del día', 'entregas']]],
   ['config', 'Configuración', [['admin.html', 'Administración', 'admin'], ['estado.html', 'Estado del sistema', 'estado']]],
 ];
-const ABIERTOS = 'rev_menu_abierto';
-const leerAbiertos = () => { try { const v = JSON.parse(localStorage.getItem(ABIERTOS)); return Array.isArray(v) ? v : []; } catch { return []; } };
+// Menú del revendedor (10/12/2026, pedido del usuario). Ventas y Mi cuenta van sueltos, debajo de los grupos.
+const GRUPOS_REV = [
+  ['precios', 'Precios', [['precios.html', 'Precios bajos', 'precios'], ['minimos.html', 'Precios mínimos', 'minimos']]],
+  ['publicaciones', 'Publicaciones', [['catalogo.html', 'Catálogo PAH', 'catalogo'], ['publicaciones.html', 'Mis publicaciones', 'publicaciones'], ['configuracion.html', 'Configuración', 'configuracion']]],
+];
+const ABIERTOS = 'rev_menu_abierto', CERRADOS = 'rev_menu_cerrado';
+const leerLista = (clave) => { try { const v = JSON.parse(localStorage.getItem(clave)); return Array.isArray(v) ? v : []; } catch { return []; } };
+const leerAbiertos = () => leerLista(ABIERTOS), leerCerrados = () => leerLista(CERRADOS);
 
 // Menú lateral (en el celular se vuelve una fila que se desliza, igual que el panel de control).
 export function navRev(sesion, activa) {
@@ -130,19 +136,20 @@ export function navRev(sesion, activa) {
   el.className = 'side';
   el.setAttribute('aria-label', 'Portal de revendedores');
   const admin = sesion.tipo === 'admin';
-  // Revendedor: su catálogo, sus publicaciones, sus ventas y su cuenta. Administrador: Dashboard y GRUPOS_ADMIN.
-  const abiertos = leerAbiertos();
+  // Revendedor: GRUPOS_REV, Ventas y Mi cuenta. Administrador: Dashboard y GRUPOS_ADMIN.
+  const abiertos = leerAbiertos(), cerrados = leerCerrados();
   const grupo = ([id, titulo, items]) => {
     // «Precios especiales» muestra costos: solo con el sistema Gestión.
     const ver = items.filter(([, , k]) => k !== 'especiales' || sesion.gestion);
-    const abierto = abiertos.includes(id) || ver.some(([, , k]) => k === activa);
+    // Al revendedor los grupos le arrancan abiertos (son pocos); al administrador, cerrados.
+    const abierto = (admin ? abiertos.includes(id) : !cerrados.includes(id)) || ver.some(([, , k]) => k === activa);
     return `<button type="button" class="grupo" data-grupo="${id}" aria-expanded="${abierto}" aria-controls="menu-${id}">${titulo}</button>` +
       `<div class="items" id="menu-${id}">${ver.map(([h, t, k]) => it(h, t, k, 'sub')).join('')}</div>`;
   };
   el.innerHTML = `<div class="marca"><img src="../assets/logo-white.png" alt="Pret a Home" onerror="this.remove()"><div class="titulo">${admin ? 'Admin. revendedores' : 'Revendedores'}</div></div>` +
     '<div class="links">' + (admin
       ? it('../inicio.html', '← Inicio', 'portada') + it('dashboard.html', 'Dashboard', 'dashboard') + GRUPOS_ADMIN.map(grupo).join('')
-      : it('catalogo.html', 'Catálogo', 'catalogo') + it('publicaciones.html', 'Mis publicaciones', 'publicaciones') + it('precios.html', 'Precios bajos', 'precios') + it('ventas.html', 'Ventas', 'ventas') + it('configuracion.html', 'Configuración', 'configuracion') + it('cuenta.html', 'Mi cuenta', 'cuenta')) +
+      : GRUPOS_REV.map(grupo).join('') + it('ventas.html', 'Ventas', 'ventas') + it('cuenta.html', 'Mi cuenta', 'cuenta')) +
     '<span class="sp"></span></div>' +
     `<div class="usuario"><span>${esc(sesion.nombre)}</span><a href="#" id="salir">Salir</a></div>`;
   document.body.classList.add('panel');
@@ -152,8 +159,10 @@ export function navRev(sesion, activa) {
   $$('button[data-grupo]', el).forEach((b) => (b.onclick = () => {
     const abrir = b.getAttribute('aria-expanded') !== 'true';
     b.setAttribute('aria-expanded', abrir);
-    const otros = leerAbiertos().filter((g) => g !== b.dataset.grupo);
-    try { localStorage.setItem(ABIERTOS, JSON.stringify(abrir ? [...otros, b.dataset.grupo] : otros)); } catch { /* vale solo en esta pantalla */ }
+    // Administrador: se recuerdan los abiertos. Revendedor: los que cerró.
+    const [clave, leer, anotar] = admin ? [ABIERTOS, leerAbiertos, abrir] : [CERRADOS, leerCerrados, !abrir];
+    const otros = leer().filter((g) => g !== b.dataset.grupo);
+    try { localStorage.setItem(clave, JSON.stringify(anotar ? [...otros, b.dataset.grupo] : otros)); } catch { /* vale solo en esta pantalla */ }
   }));
   $('#salir').onclick = (e) => { e.preventDefault(); salir(); };
   if (sesion.cuenta?.modo === 'sombra') {

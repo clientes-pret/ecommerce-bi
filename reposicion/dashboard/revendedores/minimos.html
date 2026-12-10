@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <link rel="icon" type="image/png" sizes="32x32" href="../assets/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="../assets/icon-192.png">
+  <link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Precios mínimos · Revendedores</title>
+  <meta name="theme-color" content="#F5F4F0">
+  <link rel="stylesheet" href="../proveedores/estilo.css?v=12">
+  <style>
+    tr.bajomin td { background: var(--warn-bg); }
+  </style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<script type="module">
+import { sb, $, $$, esc, peso0, num, guardRev, navRev, leerRpc, quitarAcentos } from './app.js';
+
+const POR_PAG = 50;
+const ESTADO_ML = { active: ['Activa', 'ok'], paused: ['Pausada', 'warn'], closed: ['Cerrada', ''], under_review: ['En revisión', 'warn'] };
+const linkML = (id) => `https://articulo.mercadolibre.com.ar/${String(id).replace(/^([A-Z]{3})(\d+)$/, '$1-$2')}`;
+
+const sesion = await guardRev();
+navRev(sesion, 'minimos');
+
+$('#app').innerHTML = `<div class="cabecera"><div><h1>Precios mínimos</h1><p>Algunas marcas exigen un precio mínimo: no se puede vender por debajo. Acá ves qué productos lo tienen y cuáles de tus publicaciones hay que subir.</p></div></div>
+<div class="centro-comando compacto" id="kpis"></div>
+<section class="card tabla"><div class="cab"><div><h2 id="titulo"></h2><span class="muted" id="cuenta"></span></div>
+  <div class="row wrapRow filtros"><div class="seg gris full" role="group" aria-label="Qué ver">${[['bajo', 'Por debajo'], ['todos', 'Todos con mínimo']].map(([k, t]) => `<button type="button" data-v="${k}" aria-pressed="${k === 'bajo'}">${t}</button>`).join('')}</div></div></div>
+  <div style="padding:0 24px 12px"><input id="q" class="busca" type="search" placeholder="Buscar por producto, SKU o publicación…" aria-label="Buscar" autocomplete="off" style="width:100%;max-width:420px"></div>
+  <div class="scroll"><table class="apilar" style="min-width:860px"><thead id="th"></thead><tbody id="tb"><tr><td class="muted">Cargando…</td></tr></tbody></table></div>
+  <div class="row between pager" style="padding:12px 24px;flex-wrap:wrap"><span class="muted small" id="pagInfo"></span><div class="row"><button class="btn sm" id="ant">← Anterior</button><button class="btn sm" id="sig">Siguiente →</button></div></div>
+</section>`;
+
+if (sesion.tipo === 'admin') $('#app').insertAdjacentHTML('afterbegin', '<div class="card" style="background:var(--brand-bg)">Estás viendo el portal como administrador: las publicaciones son de cada revendedor, así que acá solo aparecen los productos con mínimo. Las que están por debajo se ven en <a href="vinculadas.html">Vinculadas</a>.</div>');
+
+let bajos = [], productos = [], vista = sesion.tipo === 'admin' ? 'todos' : 'bajo', pag = 0;
+
+try {
+  const [catalogo, pubs] = await Promise.all([leerRpc('rev_catalogo_listar'), leerRpc('rev_mis_publicaciones')]);
+  const porSku = new Map();
+  for (const p of pubs) if (p.sku) porSku.set(p.sku, [...(porSku.get(p.sku) || []), p]);
+  productos = catalogo.filter((p) => p.precio_minimo != null).map((p) => {
+    const mias = porSku.get(p.sku) || [];
+    return { ...p, mias, bajas: mias.filter((m) => m.bajo_minimo).length, hay: quitarAcentos([p.sku, p.titulo, ...mias.map((m) => m.ml_item_id)].join(' ')) };
+  }).sort((a, b) => b.bajas - a.bajas || b.mias.length - a.mias.length || String(a.titulo || a.sku).localeCompare(String(b.titulo || b.sku), 'es'));
+  // Primero las activas (se están vendiendo) y, entre ellas, las que más les falta para llegar al mínimo.
+  bajos = pubs.filter((p) => p.bajo_minimo).map((p) => ({ ...p, falta: Number(p.precio_minimo) - Number(p.precio), hay: quitarAcentos([p.sku, p.titulo, p.ml_item_id].join(' ')) }))
+    .sort((a, b) => (b.estado_ml === 'active') - (a.estado_ml === 'active') || b.falta - a.falta);
+  const publicados = productos.filter((p) => p.mias.length).length;
+  $('#kpis').innerHTML = [
+    ['Por debajo del mínimo', num.format(bajos.length), bajos.length ? `activas: ${num.format(bajos.filter((p) => p.estado_ml === 'active').length)} · subí el precio` : 'ninguna'],
+    ['Productos con mínimo', num.format(productos.length), 'en el catálogo'],
+    ['De esos, ya publicaste', num.format(publicados), publicados === 1 ? 'producto' : 'productos'],
+  ].map(([l, v, s], i) => `<div class="cc-card ${i === 0 && bajos.length ? 'alerta' : ''}"><div class="cc-label">${l}</div><div class="cc-valor num">${v}</div><div class="cc-sub">${s}</div></div>`).join('');
+  pintar();
+} catch (e) {
+  $('#tb').innerHTML = `<tr><td class="err">No pude cargar los precios mínimos: ${esc(e.message)}</td></tr>`;
+}
+
+function filaBajo(p) {
+  const [et, ec] = ESTADO_ML[p.estado_ml] || [p.estado_ml || '—', ''];
+  return `<tr class="bajomin"><th scope="row" class="tit" style="font-weight:500"><b>${esc(p.titulo || p.sku)}</b><div class="muted small">${esc(p.sku)} · <a href="${linkML(p.ml_item_id)}" target="_blank" rel="noopener">${esc(p.ml_item_id)} ↗</a></div></th>
+    <td data-label="Estado"><span class="chip ${ec}">${esc(et)}</span></td>
+    <td class="r num" data-label="Tu precio">${peso0(p.precio)}</td>
+    <td class="r num" data-label="Precio mínimo" style="font-weight:600">${peso0(p.precio_minimo)}</td>
+    <td class="r num bad-t" data-label="Te falta subir" style="font-weight:600">${peso0(p.falta)}</td></tr>`;
+}
+
+function filaProducto(p) {
+  const precios = p.mias.map((m) => Number(m.precio)).filter((x) => x > 0);
+  const estado = p.bajas ? `<span class="chip bad">${p.bajas === 1 ? '1 por debajo' : `${p.bajas} por debajo`}</span>`
+    : p.mias.length ? '<span class="chip ok">cumple</span>' : '<span class="muted small">sin publicar</span>';
+  return `<tr class="${p.bajas ? 'bajomin' : ''}">
+    <th scope="row" class="tit" style="font-weight:500"><b>${esc(p.titulo || p.sku)}</b><div class="muted small">${esc(p.sku)}</div></th>
+    <td class="r num ${p.stock_ofrecido ? '' : 'stock0'}" data-label="Stock">${num.format(p.stock_ofrecido)}</td>
+    <td class="r num" data-label="Precio mínimo" style="font-weight:600">${peso0(p.precio_minimo)}</td>
+    <td class="r num" data-label="Tu precio más bajo">${precios.length ? peso0(Math.min(...precios)) : '—'}</td>
+    <td data-label="Tus publicaciones">${estado}</td></tr>`;
+}
+
+function pintar() {
+  const esBajo = vista === 'bajo';
+  const tk = quitarAcentos($('#q').value).split(/\s+/).filter(Boolean).map((t) => t.replace(/-/g, ''));
+  const v = (esBajo ? bajos : productos).filter((p) => { const h = p.hay.replace(/-/g, ''); return tk.every((t) => h.includes(t)); });
+  if (pag * POR_PAG >= v.length) pag = Math.max(0, Math.ceil(v.length / POR_PAG) - 1);
+  const ini = pag * POR_PAG, hoja = v.slice(ini, ini + POR_PAG);
+  $('#titulo').textContent = esBajo ? 'Tus publicaciones por debajo del mínimo' : 'Productos con precio mínimo';
+  $('#cuenta').textContent = esBajo ? `${num.format(v.length)} ${v.length === 1 ? 'publicación' : 'publicaciones'}` : `${num.format(v.length)} ${v.length === 1 ? 'producto' : 'productos'}`;
+  $('#th').innerHTML = '<tr>' + (esBajo
+    ? [['Publicación'], ['Estado'], ['Tu precio', 1], ['Precio mínimo', 1], ['Te falta subir', 1]]
+    : [['Producto'], ['Stock', 1], ['Precio mínimo', 1], ['Tu precio más bajo', 1], ['Tus publicaciones']]).map(([t, r]) => `<th scope="col"${r ? ' class="r"' : ''}>${t}</th>`).join('') + '</tr>';
+  $('#tb').innerHTML = hoja.map(esBajo ? filaBajo : filaProducto).join('')
+    || `<tr><td colspan="5" class="muted">${tk.length ? 'Nada coincide con la búsqueda.' : esBajo ? 'Ninguna de tus publicaciones está por debajo del precio mínimo.' : 'Todavía no hay productos con precio mínimo.'}</td></tr>`;
+  $('#pagInfo').textContent = v.length ? `${ini + 1}–${ini + hoja.length} de ${num.format(v.length)}` : '';
+  $('#ant').disabled = pag === 0; $('#sig').disabled = ini + POR_PAG >= v.length;
+  $('.pager').style.display = v.length > POR_PAG ? '' : 'none';
+}
+
+$$('[data-v]').forEach((b) => (b.setAttribute('aria-pressed', b.dataset.v === vista), b.onclick = () => { vista = b.dataset.v; pag = 0; $$('[data-v]').forEach((x) => x.setAttribute('aria-pressed', x === b)); pintar(); }));
+$('#q').oninput = () => { pag = 0; pintar(); };
+const irA = (d) => { pag += d; pintar(); $('#tb').closest('section').scrollIntoView({ block: 'start' }); };
+$('#ant').onclick = () => irA(-1);
+$('#sig').onclick = () => irA(1);
+</script>
+</body>
+</html>
