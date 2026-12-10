@@ -58,6 +58,7 @@
     .fila.es-urgente { box-shadow:inset 4px 0 0 var(--bad); }
     .fila.lista { background:#F3FAF5; }
     .nombre { font-weight:700; font-size:16px; }
+    .art { font-weight:400; font-size:14px; color:var(--muted); margin-left:6px; }
     .urgente { display:inline-block; background:var(--bad-bg); color:var(--bad); border-radius:999px; padding:1px 8px; font-size:12px; font-weight:600; margin-right:6px; vertical-align:2px; }
     .dato em { display:block; font-style:normal; font-size:20px; font-weight:700; }
     .dato span:not(.rotulo) { display:block; font-size:12px; color:var(--muted); }
@@ -129,6 +130,7 @@
 <script type="module">
 import { SUPABASE_URL } from '../proveedores/config.js';
 import { segmentar } from '../proveedores/grupos.js';
+import { libro, hojaNecesidad } from './xlsx.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -184,12 +186,19 @@ function textoRespuesta(r) {
 const claseFila = (f) => `fila${f.urgente ? ' es-urgente' : ''}${contestado(f) || borrador.get(f.sku)?.no_entrega || borrador.get(f.sku)?.fecha ? ' lista' : ''}`;
 const claseFecha = (b) => (b.no_entrega ? '' : b.fecha ? 'puesta' : sinFecha(b) ? 'falta-fecha' : '');
 
+// Lo que ya mandó queda escrito en los casilleros (antes se vaciaban al enviar y parecía que se había perdido).
+const guardado = (f) => (contestado(f) && !f.respuesta.no_entrega
+  ? { cantidad: f.respuesta.cantidad ? String(f.respuesta.cantidad) : '', fecha: f.respuesta.fecha || '' } : {});
+const actual = (f) => borrador.get(f.sku) || guardado(f);
+
 function filaHTML(f, conGrupo) {
-  const b = borrador.get(f.sku) || {}, id = esc(f.sku), u = unidad(f), pendiente = f.pend_u + f.pend_b > 0, off = b.no_entrega ? 'disabled' : '';
+  const b = actual(f), id = esc(f.sku), u = unidad(f), pendiente = f.pend_u + f.pend_b > 0, off = b.no_entrega ? 'disabled' : '';
   const variante = f.colorLimpio || (conGrupo ? '' : f.nombre);
   const titulo = conGrupo ? [f.grupo, f.medida, f.colorLimpio].filter(Boolean).join(' · ') : variante || f.sku;
+  // Al lado del color, el nombre del artículo (pedido del proveedor: agiliza contestar).
+  const art = !conGrupo && f.colorLimpio ? [f.grupo, f.medida].filter(Boolean).join(' · ') : '';
   return `<div class="${claseFila(f)}" data-fila="${id}">
-    <div class="prod">${f.urgente ? '<span class="urgente">Urgente</span>' : ''}<span class="nombre">${esc(titulo)}</span>
+    <div class="prod">${f.urgente ? '<span class="urgente">Urgente</span>' : ''}<span class="nombre">${esc(titulo)}</span>${art ? `<span class="art">${esc(art)}</span>` : ''}
       <div class="muted">${f.codigo ? `Tu código ${esc(f.codigo)} · ` : ''}${id}</div>${textoRespuesta(f.respuesta)}</div>
     <div class="dato"><span class="rotulo">Necesitamos</span><em>${num(f.necesito)} u.</em>${pendiente ? `<span>Ya pedido: ${cuanto(f.pend_u, f.pend_b)} desde el ${dm(f.desde)}</span>` : ''}</div>
     <div class="campo"><span class="rotulo">¿Cuánto entregás? (${u})</span><input type="number" min="1" max="100000" inputmode="numeric" data-c="${id}" value="${esc(b.cantidad ?? '')}" placeholder="${u}" aria-label="Cuánto entregás de ${id} (${u})" ${off}>
@@ -243,16 +252,20 @@ function pintarOcultos() {
 
 // Anota lo escrito y actualiza solo esa fila (sin volver a dibujar, para no perder el cursor).
 function anotar(sku, cambio) {
-  const b = { ...borrador.get(sku), ...cambio };
-  if (!b.cantidad && !b.fecha && !b.no_entrega) borrador.delete(sku); else borrador.set(sku, b);
-  const fila = $(`[data-fila="${CSS.escape(sku)}"]`), f = datos.productos.find((x) => x.sku === sku);
+  const f = datos.productos.find((x) => x.sku === sku), g = f ? guardado(f) : {};
+  const b = { ...(borrador.get(sku) || g), ...cambio };
+  // Dejó lo mismo que ya había mandado (o vació todo): no hay nada nuevo que enviar.
+  const igual = !b.no_entrega && (b.cantidad || '') === (g.cantidad || '') && (b.fecha || '') === (g.fecha || '');
+  if (igual || (!b.cantidad && !b.fecha && !b.no_entrega)) borrador.delete(sku); else borrador.set(sku, b);
+  const fila = $(`[data-fila="${CSS.escape(sku)}"]`);
   if (fila && f) {
     fila.className = claseFila(f);
     const fecha = $('[data-f]', fila);
-    fecha.value = b.fecha || ''; fecha.className = claseFecha(b);
-    $('[data-c]', fila).value = b.cantidad || '';
-    $('.alerta', fila).hidden = !sinFecha(b);
-    $$('[data-c], [data-f], [data-todo], [data-dias]', fila).forEach((x) => (x.disabled = !!b.no_entrega));
+    const v = borrador.get(sku) || g;
+    fecha.value = v.fecha || ''; fecha.className = claseFecha(v);
+    $('[data-c]', fila).value = v.cantidad || '';
+    $('.alerta', fila).hidden = !sinFecha(v);
+    $$('[data-c], [data-f], [data-todo], [data-dias]', fila).forEach((x) => (x.disabled = !!v.no_entrega));
   }
   barra();
 }
@@ -260,7 +273,7 @@ function anotar(sku, cambio) {
 // Completa lo que falta contestar de un grupo: la cantidad sugerida (si no escribió otra) y la fecha.
 function fecharGrupo(clave, fecha) {
   filtrados().filter((f) => f.grupo.toLowerCase() === clave).forEach((f) => {
-    const b = borrador.get(f.sku) || {};
+    const b = actual(f);
     if (!b.no_entrega) borrador.set(f.sku, { ...b, cantidad: b.cantidad || String(sugerido(f)), fecha });
   });
   pintarLista();
@@ -357,13 +370,14 @@ $('#fechaFaltan').onchange = (e) => {
   pintarLista();
 };
 
+// Formato que pidió el proveedor: Producto (una vez por artículo) | Medida | Color | SKU | Necesitamos (u.).
 function descargar() {
-  const celda = (v) => { let t = String(v ?? ''); if (/^[=+\-@]/.test(t)) t = "'" + t; return `"${t.replace(/"/g, '""')}"`; };
-  const filas = [['Categoría', 'Producto', 'Medida', 'Color', 'SKU', 'Tu código', 'Necesitamos (u.)', 'Urgente', 'Ya pedido (u.)', 'Ya pedido (bultos)', 'Pedido desde']];
-  for (const c of segmentar(filtrados())) for (const f of c.filas) filas.push([f.categoria, f.grupo, f.medida, f.colorLimpio, f.sku, f.codigo, f.necesito, f.urgente ? 'SÍ' : '', f.pend_u, f.pend_b, f.desde ? dm(f.desde) : '']);
+  const grupos = segmentar(filtrados()).flatMap((c) => c.grupos).map((g) => ({
+    producto: g.grupo, filas: g.filas.map((f) => ({ medida: f.medida, color: f.colorLimpio, sku: f.sku, necesito: f.necesito })),
+  }));
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob(['﻿' + filas.map((f) => f.map(celda).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
-  a.download = `Necesidad Pret a Home ${datos.proveedor} ${hoy()}.csv`;
+  a.href = URL.createObjectURL(libro(hojaNecesidad(grupos), 'Necesitamos'));
+  a.download = `Necesidad Pret a Home ${datos.proveedor} ${hoy()}.xlsx`;
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
