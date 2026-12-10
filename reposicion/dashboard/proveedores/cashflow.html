@@ -77,7 +77,7 @@ async function cargar() {
   // Historia de la planilla de administración (lo pagado antes de noviembre 2026, cargado el 9/12/2026): se ve en la
   // Agenda pero el Cashflow no lo suma, así octubre queda como estaba (tiene sus costos cargados aparte). Los cheques
   // que ya estaban en la Agenda antes de esa carga siguen contando.
-  const historia = (c) => c.origen === 'admin' && c.estado === 'pagado' && c.fecha < '2026-11-01' && c.created_at > '2026-12-10T01:50:00Z';
+  const historia = (c) => c.origen === 'admin' && c.estado === 'pagado' && c.fecha < '2026-11-01' && c.created_at > '2026-12-10T01:45:00Z';
   agenda = agenda.filter((c) => c.estado !== 'sin_fecha' && !historia(c));
 }
 await cargar();
