@@ -19,3 +19,9 @@ Deno.test('por revendedor, de mayor a menor precio', () => {
   igual(r.map((x) => x.nombre).join(), 'R2,R1');
   igual(r[1].rent, 40);
 });
+
+Deno.test('rentabilidad CP = lo que queda ÷ costo de producto', () => {
+  const t = sumarRev([f(1, 1250, 1000, 9000)]);
+  igual(t.pctCP, 0.25);
+  igual(sumarRev([]).pctCP, null);
+});

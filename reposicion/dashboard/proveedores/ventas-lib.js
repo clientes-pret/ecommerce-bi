@@ -1,5 +1,7 @@
 // Datos y cálculos compartidos por Scorecard (ventas.html) y Dashboard (ventas-dashboard.html). Lee scorecard_canal_dia /
 // scorecard_ads_dia en Supabase al importarse: las páginas lo importan recién después de verificar la sesión.
+import { cpValor, cpTh, cpTarjeta } from './rentab-cp.js';
+export { cpTarjeta };
 import { sb, $, esc, peso0, hoy } from './app.js';
 import { MESN } from './analisis.js?v=5';
 
@@ -149,6 +151,10 @@ export function sumar(dias, marcas, canal) {
   return t;
 }
 export const PEND = '<span class="chip">Pendiente</span>';
+// Rentabilidad CP = lo que queda después de ads ÷ costo de productos. Es la misma base que la del scorecard de
+// revendedores (lo que queda ÷ costo), así los dos porcentajes se pueden comparar.
+export const pctCP = (v, costo) => (v == null || !(costo > 0) ? null : v / costo);
+export const cpCelda = (t) => (t.rentS == null ? PEND : t.inversion == null ? '<span class="chip">Sin inversión</span>' : cpValor(pctCP(t.rentC, t.costo)));
 export const conPct = (v, base) => (v == null ? PEND : `${peso0(v)}${base > 0 ? ` <span class="small" style="font-weight:700;color:${v >= 0 ? 'var(--ok)' : 'var(--warn)'}">${pctTxt(v / base)}</span>` : ''}`);
 export const flexTxt = (f) => (f == null ? PEND : `${peso0(f.costo)}<div class="small muted" style="font-weight:400">${f.envios.toLocaleString('es-AR')} envíos${f.sinZona ? ` · ${f.sinZona} sin zona` : ''}</div>`);
 export const celdasSc = (t, canal, adsJuntos = false) => {
@@ -158,11 +164,12 @@ export const celdasSc = (t, canal, adsJuntos = false) => {
     + (adsJuntos ? c(t.inversion == null ? PEND : peso0(t.inversion)) : ADS_DE[canal].map(([p]) => c(t.ads[p] == null ? PEND : peso0(t.ads[p]))).join(''))
     + c(t.roas == null ? (t.inversion > 0 ? PEND : '<span class="chip">Sin inversión</span>') : t.roas.toFixed(2).replace('.', ',') + 'x')
     + c(t.rentS == null ? PEND : t.inversion == null ? '<span class="chip">Sin inversión</span>' : conPct(t.rentC, t.ventas))
+    + `<td class="r num cp" style="white-space:nowrap">${cpCelda(t)}</td>`
     + (canal === 'ml' ? c(flexTxt(t.flex)) : '');
 };
 export const cabSc = (canal, primera, adsJuntos = false) => `<tr><th scope="col">${primera}</th><th scope="col" class="r">Ventas</th><th scope="col" class="r">Facturación neta</th><th scope="col" class="r">Órdenes</th>
   <th scope="col" class="r">Costo de productos</th>${canal === 'ml' ? '' : '<th scope="col" class="r">Costo de envío</th>'}<th scope="col" class="r">Rentab. s/ads</th>
-  ${adsJuntos ? '<th scope="col" class="r">Inversión en ads</th>' : ADS_DE[canal].map(([, n]) => `<th scope="col" class="r">${n}</th>`).join('')}<th scope="col" class="r">ROAS</th><th scope="col" class="r">Rentab. c/ads</th>${canal === 'ml' ? '<th scope="col" class="r">Costos Flex</th>' : ''}</tr>`;
+  ${adsJuntos ? '<th scope="col" class="r">Inversión en ads</th>' : ADS_DE[canal].map(([, n]) => `<th scope="col" class="r">${n}</th>`).join('')}<th scope="col" class="r">ROAS</th><th scope="col" class="r">Rentab. c/ads</th>${cpTh()}${canal === 'ml' ? '<th scope="col" class="r">Costos Flex</th>' : ''}</tr>`;
 export const ddmmaa = (d) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(2, 4)}`;
 export function periodosSc(marcas, canal, gran) {
   const dias = [...new Set(marcas.flatMap((m) => Object.keys(fila[`${m}_${canal}`] || {})))].filter((d) => d <= ref).sort().reverse();

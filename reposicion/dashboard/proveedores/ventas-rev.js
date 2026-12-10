@@ -4,6 +4,9 @@
 //
 // Rentabilidad = precio revendedor (lo que le cobramos) − nuestro costo; el % es sobre el precio revendedor. Lo que el
 // revendedor le cobra a su cliente (`vendido`) se muestra pero no entra en esa cuenta.
+// Rentabilidad CP = lo que queda ÷ costo de producto: misma base que «Rentab. CP» de Tienda Nube y Mercado Libre.
+
+import { cpValor, cpTh, cpTarjeta } from './rentab-cp.js';
 
 export function sumarRev(filas) {
   const t = { ordenes: 0, unidades: 0, vendido: 0, precio: 0, costo: 0, sinDato: 0 };
@@ -13,6 +16,7 @@ export function sumarRev(filas) {
   }
   t.rent = t.precio - t.costo;
   t.pct = t.precio > 0 ? t.rent / t.precio : null;
+  t.pctCP = t.costo > 0 ? t.rent / t.costo : null;
   return t;
 }
 
@@ -30,12 +34,12 @@ export function pintarRev(box, estado, h) {
   const datos = estado.datos;
   if (!datos.length) { box.innerHTML = '<div class="card"><p class="muted">Todavía no hay ventas de revendedores.</p></div>'; return; }
   const num = (v) => v.toLocaleString('es-AR');
-  const pct = (t) => (t.pct == null ? '—' : `<span style="font-weight:700;color:${t.rent >= 0 ? 'var(--ok)' : 'var(--warn)'}">${(t.pct * 100).toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %</span>`);
+  const pct = (p, t) => (p == null ? '—' : `<span style="font-weight:700;color:${t.rent >= 0 ? 'var(--ok)' : 'var(--warn)'}">${(p * 100).toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %</span>`);
   const valores = (t) => [num(t.ordenes), num(t.unidades), peso0(t.vendido), peso0(t.precio), peso0(t.costo),
-    peso0(t.rent) + (t.sinDato ? `<div class="small muted" style="font-weight:400">${t.sinDato} sin precio o costo</div>` : ''), pct(t)];
-  const celdas = (t) => valores(t).map((v) => `<td class="r num" style="white-space:nowrap">${v}</td>`).join('');
-  const cab = (primera) => `<tr><th scope="col">${primera}</th>${COLS.map((c) => `<th scope="col" class="r">${c}</th>`).join('')}</tr>`;
-  const tarjeta = (titulo, t) => `<div class="sc-card"><h3>${titulo}</h3><div class="sc-grid">${valores(t).map((v, i) => `<div><div class="l">${COLS[i]}</div><div class="v num">${v}</div></div>`).join('')}</div></div>`;
+    peso0(t.rent) + (t.sinDato ? `<div class="small muted" style="font-weight:400">${t.sinDato} sin precio o costo</div>` : ''), pct(t.pct, t)];
+  const celdas = (t) => valores(t).map((v) => `<td class="r num" style="white-space:nowrap">${v}</td>`).join('') + `<td class="r num cp" style="white-space:nowrap">${cpValor(t.pctCP)}</td>`;
+  const cab = (primera) => `<tr><th scope="col">${primera}</th>${COLS.map((c) => `<th scope="col" class="r">${c}</th>`).join('')}${cpTh()}</tr>`;
+  const tarjeta = (titulo, t) => `<div class="sc-card"><h3>${titulo}</h3>${cpTarjeta(cpValor(t.pctCP))}<div class="sc-grid">${valores(t).map((v, i) => `<div><div class="l">${COLS[i]}</div><div class="v num">${v}</div></div>`).join('')}</div></div>`;
 
   const nombres = porRevendedor(datos).map((r) => [String(r.id), r.nombre]).sort((a, b) => a[1].localeCompare(b[1]));
   const mias = datos.filter((f) => !estado.quien || String(f.revendedor_id) === estado.quien);
@@ -59,7 +63,7 @@ export function pintarRev(box, estado, h) {
         <select id="rvQuien" aria-label="Revendedor" style="width:auto"><option value="">Todos los revendedores</option>${nombres.map(([id, n]) => `<option value="${id}" ${id === estado.quien ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
         <div class="seg" role="group" aria-label="Agrupar por">${[['dia', 'Día'], ['semana', 'Semana'], ['mes', 'Mes'], ['ml', 'Período ML']].map(([v, t]) => `<button type="button" data-rv-gran="${v}" aria-pressed="${estado.gran === v}">${t}</button>`).join('')}</div>
       </div></div>
-    <div class="sc-tabla scroll"><table style="min-width:1000px"><thead>${cab({ dia: 'Fecha', semana: 'Semana', mes: 'Mes', ml: 'Período ML (11 al 10)' }[estado.gran])}</thead>
+    <div class="sc-tabla scroll"><table style="min-width:1100px"><thead>${cab({ dia: 'Fecha', semana: 'Semana', mes: 'Mes', ml: 'Período ML (11 al 10)' }[estado.gran])}</thead>
       <tbody>${visibles.map(([et, t]) => `<tr><th scope="row" class="num" style="white-space:nowrap;font-weight:500">${et}</th>${celdas(t)}</tr>`).join('')}</tbody></table></div>
     <div class="sc-cards">${visibles.map(([et, t]) => tarjeta(et, t)).join('')}</div>
     <div class="row between" style="padding:12px 16px 4px"><button class="btn sm" type="button" id="rvMas" ${estado.pag <= 0 ? 'disabled' : ''}>← Recientes</button>
@@ -67,11 +71,11 @@ export function pintarRev(box, estado, h) {
       <button class="btn sm" type="button" id="rvMenos" ${estado.pag >= paginas - 1 ? 'disabled' : ''}>Antiguos →</button></div></section>
   <section class="card tabla"><div class="cab"><div><h2>Por revendedor</h2></div>
       <select id="rvPeriodo" aria-label="Período" style="width:auto"><option value="">Todo lo registrado</option>${meses.map((m) => { const k = m.dias[0].slice(0, 7); return `<option value="${k}" ${k === estado.periodo ? 'selected' : ''}>${m.et}</option>`; }).join('')}</select></div>
-    <div class="sc-tabla scroll"><table style="min-width:1000px"><thead>${cab('Revendedor')}</thead>
+    <div class="sc-tabla scroll"><table style="min-width:1100px"><thead>${cab('Revendedor')}</thead>
       <tbody>${revs.map((r) => `<tr><th scope="row" style="font-weight:500">${esc(r.nombre)}</th>${celdas(r)}</tr>`).join('')}
       <tr style="font-weight:700"><th scope="row">Total</th>${celdas(total)}</tr></tbody></table></div>
     <div class="sc-cards">${revs.map((r) => tarjeta(esc(r.nombre), r)).join('')}${tarjeta('Total', total)}</div></section>
-  <p class="muted small" style="line-height:1.6">Rentabilidad = precio revendedor (lo que le cobramos) − costo de producto; el % es sobre el precio revendedor. «Vendido por revendedores» es lo que ellos le cobraron a sus clientes y no entra en la rentabilidad. No incluye ventas canceladas. El precio revendedor es lo que corresponde cobrar, no lo ya pagado. Cada venta guarda su costo; las anteriores al 08/12/2026 tomaron el costo de ese día.</p>`;
+  <p class="muted small" style="line-height:1.6">Rentabilidad = precio revendedor (lo que le cobramos) − costo de producto; el % es sobre el precio revendedor. «Rentab. CP» es la misma ganancia sobre el costo de producto: se compara directo con «Rentab. CP» de Pret a Home y Casa Laván (lo que queda después de ads ÷ costo de productos). «Vendido por revendedores» es lo que ellos le cobraron a sus clientes y no entra en la rentabilidad. No incluye ventas canceladas. El precio revendedor es lo que corresponde cobrar, no lo ya pagado. Cada venta guarda su costo; las anteriores al 08/12/2026 tomaron el costo de ese día.</p>`;
 
   const redibujar = () => pintarRev(box, estado, h);
   $('#rvQuien', box).onchange = () => { estado.quien = $('#rvQuien', box).value; estado.pag = 0; redibujar(); };
