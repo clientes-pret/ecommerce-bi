@@ -202,7 +202,7 @@ def comparar(agenda, a_pagar, pagados):
 # ---------------------------------------------------------------------------------------------------------------
 
 FECHA_SIN = dt.date(2000, 1, 1)          # fecha con la que se guarda lo "sin fecha" (columna obligatoria)
-PAGADOS_DESDE = dt.date(2026, 10, 1)     # FINALIZADO entra desde acá (primer mes que muestra el Cashflow); antes, no
+PAGADOS_DESDE = dt.date(2026, 11, 1)     # FINALIZADO entra desde noviembre: desde ahí hay costos que se repiten (antes se contaría doble)
 TOPE_ANULADOS = 40                       # más anulaciones que esto en una corrida frena (salvo --forzar)
 TOPE_CAMBIOS = 150                       # idem para altas + reconocidos + cambios
 CAMPOS = ("fecha", "beneficiario", "imputacion", "medio", "banco", "monto", "estado", "recurrente_id", "nota")
