@@ -202,7 +202,7 @@ def comparar(agenda, a_pagar, pagados):
 # ---------------------------------------------------------------------------------------------------------------
 
 FECHA_SIN = dt.date(2000, 1, 1)          # fecha con la que se guarda lo "sin fecha" (columna obligatoria)
-PAGADOS_DESDE = dt.date(2026, 12, 1)     # FINALIZADO entra desde el mes en curso, nunca antes de esto
+PAGADOS_DESDE = dt.date(2026, 10, 1)     # FINALIZADO entra desde acá (primer mes que muestra el Cashflow); antes, no
 TOPE_ANULADOS = 40                       # más anulaciones que esto en una corrida frena (salvo --forzar)
 TOPE_CAMBIOS = 150                       # idem para altas + reconocidos + cambios
 CAMPOS = ("fecha", "beneficiario", "imputacion", "medio", "banco", "monto", "estado", "recurrente_id", "nota")
@@ -286,7 +286,7 @@ def calcular(hoja1, finalizado, agenda, reglas, proveedores, hoy, pagados_desde=
     Devuelve dict con insertar, reconocer (pagos que ya estaban en la Agenda y pasan a seguir a la planilla),
     actualizar, anular, sin_reconocer (pendientes de la Agenda que no están en la planilla), excluidas y frenos.
     """
-    inicio = max(hoy.replace(day=1), pagados_desde or PAGADOS_DESDE)
+    inicio = pagados_desde or PAGADOS_DESDE
     filas, excluidas = objetivos(hoja1, finalizado, reglas, proveedores)
     propias = {a["clave_origen"]: a for a in agenda if a.get("origen") == "admin" and a.get("clave_origen")}
     otras = [a for a in agenda if a.get("origen") != "admin" and a["estado"] == "pendiente"]
