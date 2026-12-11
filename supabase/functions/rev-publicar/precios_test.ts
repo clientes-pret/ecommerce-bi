@@ -197,3 +197,23 @@ Deno.test("alcanzaConVerificar: misma huella y cálculo completo reciente; si no
   assert(!alcanzaConVerificar({ huella: h, completo_at: null, version: 2 }, h, 2, ahora));
   assert(!alcanzaConVerificar(null, h, 2, ahora));
 });
+
+Deno.test("opciones con márgenes extra (sección «Márgenes»): un precio por margen, cada uno deja ese margen", async () => {
+  const o = await opciones(20000, false, null, 10, d(10000), cargos, [20, 30]);
+  assertEquals(o.map((x) => x.clave).filter((c) => c.startsWith("margen")), ["margen20", "margen30"]);
+  for (const [c, m] of [["margen20", 20], ["margen30", 30]] as const) {
+    const x = o.find((y) => y.clave === c)!;
+    assert(x.queda / x.precio >= m / 100 - 0.001 && x.queda / x.precio < m / 100 + 0.02, `${c}: ${x.quedaPct}`);
+  }
+  assertEquals((await opciones(20000, false, null, 10, d(10000), cargos)).some((x) => x.clave.startsWith("margen")), false);
+  assertEquals(vistaPermitida(false, "margen"), "margen");
+  assertEquals(vistaPermitida(true, "margen"), "margen");
+});
+
+import { puedeVerMargenes } from "./precios.ts";
+Deno.test("«Márgenes» en prueba: el administrador y Florinda (4) sí; los demás revendedores no", () => {
+  assert(puedeVerMargenes(true, null));
+  assert(puedeVerMargenes(false, 4));
+  assert(!puedeVerMargenes(false, 14));
+  assert(!puedeVerMargenes(false, null));
+});

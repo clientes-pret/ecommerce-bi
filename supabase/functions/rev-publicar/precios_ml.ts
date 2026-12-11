@@ -11,7 +11,7 @@ import { mlGet, type Revendedor, tokenValido, COLUMNAS_REVENDEDOR } from "../_sh
 import { erroresML } from "./logic.ts";
 import { LimiteML, mlEnviar, supabase, tokenPret } from "./nucleo.ts";
 import {
-  alcanzaConVerificar, type BuscarCargo, campanaCuotas, type Cambio, cargoPorCuotas, envioDePublicacion, cuenta, type Datos, dimensiones, ENVIO_GRATIS_DESDE, estimarEnvio, huellaAnalisis, IMPUESTOS_PCT_DEFECTO, LIMITE_BAJO_PRET, medidasNumeros, motivoNoAplicar, type MuestraEnvio, opciones, pesoFacturableG,
+  alcanzaConVerificar, type BuscarCargo, campanaCuotas, type Cambio, cargoPorCuotas, envioDePublicacion, cuenta, type Datos, dimensiones, ENVIO_GRATIS_DESDE, estimarEnvio, huellaAnalisis, IMPUESTOS_PCT_DEFECTO, LIMITE_BAJO_PRET, MARGENES_PANEL, medidasNumeros, motivoNoAplicar, type MuestraEnvio, opciones, pesoFacturableG, precioParaGanancia,
 } from "./precios.ts";
 
 /** Versión del cálculo guardado: 2 = compara con el precio FINAL de Pret (con promoción) y guarda el detalle del paquete. */
@@ -175,7 +175,7 @@ export async function analizar(rev: Revendedor, token: string, itemId: string, i
   const costo = skus.length ? await mayoristaDe(skus, rev.id) : null;
   const huella = huellaAnalisis({
     skus, precio, precioLista: Number(it.price), tipo: it.listing_type_id, categoria: it.category_id, envioGratis, campana, dims,
-    pretLista, pretFinal, costo, impuestosPct: impPct, ganancia: GANANCIA_PANEL, version: VERSION_ANALISIS,
+    pretLista, pretFinal, costo, impuestosPct: impPct, ganancia: GANANCIA_PANEL, version: VERSION_ANALISIS, margenes: MARGENES_PANEL,
   });
   if (opts.atajo) {
     const { data: prev } = await supabase.from("rev_precios_analisis").select("huella,completo_at,version,estado_ml")
@@ -205,7 +205,7 @@ export async function analizar(rev: Revendedor, token: string, itemId: string, i
   const cargos = cargosML(token, it.category_id!, it.listing_type_id!, campana);
   const paga = envioGratis || precio >= ENVIO_GRATIS_DESDE;
   const c = await cuenta(precio, d, cargos, paga);
-  const ops = await opciones(precio, paga, referencia, GANANCIA_PANEL, d, cargos);
+  const ops = await opciones(precio, paga, referencia, GANANCIA_PANEL, d, cargos, MARGENES_PANEL);
   return await guardar({
     ...base, costo, cargo: c?.cargo ?? null, cargo_cuotas: c?.cuotas ?? null, cargo_fijo: c?.fijo ?? null, envio: c?.envio ?? null, impuestos: c?.impuestos ?? null, queda: c?.queda ?? null, queda_pct: c?.quedaPct ?? null,
     pierde: !!c && c.queda < 0, opciones: ops, problema: c ? null : "Mercado Libre no informó cuánto sale el envío: no se puede calcular.",
@@ -255,11 +255,13 @@ export async function analizarPendientes(presupuestoMs: number, maximo = 60): Pr
 
 // ───────────────────────── panel ─────────────────────────
 /** Filas de una pestaña. `revId` limita a un revendedor (lo que ve cada uno de lo suyo). */
-export async function listaPrecios(vista: "pierde" | "bajo", revId: number | null) {
+/** `margen` = todas las activas (sección «Márgenes»), no solo las que pierden o están debajo de Pret. */
+export async function listaPrecios(vista: "pierde" | "bajo" | "margen", revId: number | null) {
   const filas: Record<string, unknown>[] = [];
   for (let desde = 0;; desde += 1000) {
-    let q = supabase.from("rev_precios_analisis").select("*").eq("estado_ml", "active").eq(vista === "pierde" ? "pierde" : "bajo_pret", true);
-    if (vista === "bajo") q = q.eq("version", VERSION_ANALISIS);   // lo viejo se comparaba con el precio de lista: se espera al cálculo nuevo
+    let q = supabase.from("rev_precios_analisis").select("*").eq("estado_ml", "active");
+    if (vista !== "margen") q = q.eq(vista === "pierde" ? "pierde" : "bajo_pret", true);
+    if (vista !== "pierde") q = q.eq("version", VERSION_ANALISIS);   // lo viejo se comparaba con el precio de lista: se espera al cálculo nuevo
     if (revId != null) q = q.eq("revendedor_id", revId);
     const { data, error } = await q.order("revendedor_id").order("ml_item_id").range(desde, desde + 999);
     if (error) throw new Error(error.message);
@@ -282,24 +284,73 @@ export async function listaPrecios(vista: "pierde" | "bajo", revId: number | nul
   }
   const { data: revs } = await supabase.from("rev_revendedores").select("id,nickname");
   const nombre = new Map(((revs ?? []) as { id: number; nickname: string | null }[]).map((r) => [r.id, r.nickname]));
+  const extra = vista === "margen" ? await stockYVentas(revId) : null;
   return {
-    filas: filas.map((f) => ({ ...f, nombre: titulos[String(f.sku)] ?? f.titulo, revendedor: nombre.get(Number(f.revendedor_id)) ?? null })),
+    filas: filas.map((f) => ({
+      ...f, nombre: titulos[String(f.sku)] ?? f.titulo, revendedor: nombre.get(Number(f.revendedor_id)) ?? null,
+      ...(extra ? { stock: extra.stock.get(`${f.revendedor_id}|${f.ml_item_id}`) ?? null, ventas_7d: extra.ventas.get(`${f.revendedor_id}|${f.ml_item_id}`) ?? 0 } : {}),
+    })),
     totales: { pierde, bajo }, avance: Array.isArray(avance) ? avance[0] : avance, impuestos_pct: await impuestosPct(), ganancia: GANANCIA_PANEL,
   };
 }
 
+/** Para la sección «Márgenes»: el precio que deja `margen` % neto y su cuenta (cualquier margen, al momento). */
+export async function precioPorMargen(revId: number, itemId: string, margen: number) {
+  const base = await datosGuardados(revId, itemId);
+  if (!base) return { cuenta: null };
+  const p = await precioParaGanancia(margen, base.datos, base.cargos);
+  return { cuenta: p != null ? await cuenta(p, base.datos, base.cargos) : null };
+}
+
+/** Sección «Márgenes»: stock que tiene hoy cada publicación en ML (el último que se le mandó, sumando sus variaciones) y
+ *  unidades vendidas en los últimos 7 días (órdenes registradas, sin las canceladas). Clave `revendedor|publicación`. */
+async function stockYVentas(revId: number | null): Promise<{ stock: Map<string, number>; ventas: Map<string, number> }> {
+  const stock = new Map<string, number>(), ventas = new Map<string, number>();
+  for (let desde = 0;; desde += 1000) {
+    let q = supabase.from("rev_publicaciones").select("revendedor_id,ml_item_id,ultima_cantidad_enviada").eq("estado_ml", "active").not("sku", "is", null);
+    if (revId != null) q = q.eq("revendedor_id", revId);
+    const { data, error } = await q.order("id").range(desde, desde + 999);
+    if (error) throw new Error(error.message);
+    for (const p of (data ?? []) as { revendedor_id: number; ml_item_id: string; ultima_cantidad_enviada: number | null }[]) {
+      if (p.ultima_cantidad_enviada == null) continue;
+      const k = `${p.revendedor_id}|${p.ml_item_id}`;
+      stock.set(k, (stock.get(k) ?? 0) + Number(p.ultima_cantidad_enviada));
+    }
+    if (!data || data.length < 1000) break;
+  }
+  const desdeFecha = new Date(Date.now() - 7 * 86400_000).toISOString();
+  for (let desde = 0;; desde += 1000) {
+    let q = supabase.from("rev_ordenes").select("revendedor_id,ml_item_id,cantidad").gte("creado_at", desdeFecha).neq("estado", "cancelada");
+    if (revId != null) q = q.eq("revendedor_id", revId);
+    const { data, error } = await q.order("id").range(desde, desde + 999);
+    if (error) throw new Error(error.message);
+    for (const o of (data ?? []) as { revendedor_id: number; ml_item_id: string; cantidad: number | null }[]) {
+      const k = `${o.revendedor_id}|${o.ml_item_id}`;
+      ventas.set(k, (ventas.get(k) ?? 0) + Number(o.cantidad ?? 0));
+    }
+    if (!data || data.length < 1000) break;
+  }
+  return { stock, ventas };
+}
+
 /** Cuánto quedaría con un precio escrito a mano. */
 export async function probarPrecio(revId: number, itemId: string, precio: number) {
+  const base = await datosGuardados(revId, itemId);
+  return { cuenta: base ? await cuenta(Math.round(precio), base.datos, base.cargos) : null };
+}
+
+/** Costo, envío y cargos de una publicación ya analizada, para cuentas a otro precio sin volver a leerla entera. */
+async function datosGuardados(revId: number, itemId: string): Promise<{ datos: Datos; cargos: BuscarCargo } | null> {
   const { data: f } = await supabase.from("rev_precios_analisis").select("categoria,tipo,costo,envio_si_paga,envio_gratis,precio,paquete,campana_cuotas").eq("revendedor_id", revId).eq("ml_item_id", itemId).maybeSingle();
   const { data: r } = await supabase.from("rev_revendedores").select(COLUMNAS_REVENDEDOR).eq("id", revId).maybeSingle();
-  if (!f || !r || f.costo == null) return { cuenta: null };
+  if (!f || !r || f.costo == null) return null;
   const token = await tokenValido(supabase, r as Revendedor);
-  if (!token) return { cuenta: null };
+  if (!token) return null;
   // Debajo de $33.000 se saca el envío gratis al aplicar: no se cuenta envío.
   const envio = f.envio_si_paga == null ? null : Number(f.envio_si_paga), q = f.paquete as { alto: number; ancho: number; largo: number; peso_g: number } | null;
   const datos: Datos = { costo: Number(f.costo), impuestosPct: await impuestosPct(), envio,
     ...(envio != null && q ? { envioA: otroPrecio(token, (r as Revendedor).ml_user_id, envio, Number(f.precio), `${q.alto}x${q.ancho}x${q.largo},${q.peso_g}`, f.tipo) } : {}) };
-  return { cuenta: await cuenta(Math.round(precio), datos, cargosML(token, f.categoria, f.tipo, f.campana_cuotas ?? null)) };
+  return { datos, cargos: cargosML(token, f.categoria, f.tipo, f.campana_cuotas ?? null) };
 }
 
 export interface ResultadoCambio { ml_item_id: string; revendedor_id: number; ok: boolean; error?: string; aviso?: string; fila?: Record<string, unknown> | null }

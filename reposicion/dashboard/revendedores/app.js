@@ -104,6 +104,11 @@ async function cerrarLocal() {
 // Verifica la sesión y quién es: un revendedor (tiene cuenta en rev_usuarios) o alguien del equipo (admin/dueño, o con
 // el sistema Revendedores tildado en Usuarios y accesos).
 // `permitidos`: ['rev', 'admin']. Si no corresponde, redirige. Devuelve { tipo, nombre, cuenta? }.
+/** «Márgenes» (10/12/2026): en prueba, solo el administrador y estos revendedores (4 = Florinda). Para abrirlo a todos,
+ *  vaciar la condición acá y REV_MARGENES_PRUEBA en rev-publicar/precios.ts. */
+export const MARGENES_PRUEBA = [4];
+export const veMargenes = (s) => s.tipo === 'admin' || MARGENES_PRUEBA.includes(Number(s.cuenta?.id));
+
 export async function guardRev(permitidos = ['rev', 'admin']) {
   if (SUPABASE_ANON_KEY.startsWith('PEGAR')) throw new Error('anon key sin configurar');
   const { data } = await sb.auth.getSession();
@@ -133,13 +138,13 @@ export async function guardRev(permitidos = ['rev', 'admin']) {
 // Menú del administrador en grupos desplegables (8/12/2026, pedido del usuario). Quedan cerrados salvo el de la pantalla
 // actual y los que la persona dejó abiertos (se recuerda en el navegador). En el celular se ven todos en la fila.
 const GRUPOS_ADMIN = [
-  ['publicaciones', 'Publicaciones', [['vinculadas.html', 'Vinculadas', 'vinculadas'], ['especiales.html', 'Precios especiales', 'especiales'], ['precios.html', 'Precios bajos', 'precios'], ['catalogo.html', 'Catálogo revendedor', 'catalogo']]],
+  ['publicaciones', 'Publicaciones', [['vinculadas.html', 'Vinculadas', 'vinculadas'], ['especiales.html', 'Precios especiales', 'especiales'], ['precios.html', 'Precios bajos', 'precios'], ['precios.html?vista=margen', 'Márgenes', 'margenes'], ['catalogo.html', 'Catálogo revendedor', 'catalogo']]],
   ['ventas', 'Ventas', [['ventas.html', 'Todas las ventas', 'ventas'], ['entregas.html', 'Entregas del día', 'entregas']]],
   ['config', 'Configuración', [['admin.html', 'Administración', 'admin'], ['estado.html', 'Estado del sistema', 'estado']]],
 ];
 // Menú del revendedor (10/12/2026, pedido del usuario). Ventas y Mi cuenta van sueltos, debajo de los grupos.
 const GRUPOS_REV = [
-  ['precios', 'Precios', [['precios.html', 'Precios bajos', 'precios'], ['minimos.html', 'Precios mínimos', 'minimos']]],
+  ['precios', 'Precios', [['precios.html?vista=margen', 'Márgenes', 'margenes'], ['precios.html', 'Precios bajos', 'precios'], ['minimos.html', 'Precios mínimos', 'minimos']]],
   ['publicaciones', 'Publicaciones', [['catalogo.html', 'Catálogo PAH', 'catalogo'], ['publicaciones.html', 'Mis publicaciones', 'publicaciones'], ['tiendanube.html', 'Mi Tienda Nube', 'tiendanube'], ['configuracion.html', 'Configuración', 'configuracion']]],
 ];
 const ABIERTOS = 'rev_menu_abierto', CERRADOS = 'rev_menu_cerrado';
@@ -157,7 +162,7 @@ export function navRev(sesion, activa) {
   const abiertos = leerAbiertos(), cerrados = leerCerrados();
   const grupo = ([id, titulo, items]) => {
     // «Precios especiales» muestra costos: solo con el sistema Gestión.
-    const ver = items.filter(([, , k]) => (k !== 'especiales' || sesion.gestion) && (k !== 'tiendanube' || sesion.tiendanube));
+    const ver = items.filter(([, , k]) => (k !== 'especiales' || sesion.gestion) && (k !== 'tiendanube' || sesion.tiendanube) && (k !== 'margenes' || veMargenes(sesion)));
     // Al revendedor los grupos le arrancan abiertos (son pocos); al administrador, cerrados.
     const abierto = (admin ? abiertos.includes(id) : !cerrados.includes(id)) || ver.some(([, , k]) => k === activa);
     return `<button type="button" class="grupo" data-grupo="${id}" aria-expanded="${abierto}" aria-controls="menu-${id}">${titulo}</button>` +

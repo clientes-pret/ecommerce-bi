@@ -8,7 +8,7 @@
 //   POST /lotes               → avance de sus publicaciones masivas.
 //   POST /cancelar  {lote}    → cancela lo que todavía no se publicó de un lote.
 //   POST /cotizar   {skus, …} → precio sugerido con la comisión, el cargo fijo y el envío reales (ver precios.ts).
-//   POST /precios/lista | probar | aplicar → panel «Precios bajos» (revendedor: lo suyo; admin: todo).
+//   POST /precios/lista | probar | margen | aplicar → «Precios bajos» y «Márgenes» (revendedor: lo suyo; admin: todo).
 // Y el proceso por detrás: la base lo dispara cada minuto con ?t=<token> (pg_cron → disparar_rev_funcion) y publica lo
 // pendiente de la cola. Todo lo que manda el navegador se vuelve a controlar acá (ver nucleo.ts y logic.ts).
 
@@ -19,8 +19,8 @@ import {
   coloresDe, comisionMLEstimada, cuentaPuedePublicar, datosSkus, detalleCatalogo, ErrorUsuario, type Json, leerItemPret, LimiteML, marcasPropias, procesarCola,
   publicacionesPret, publicarProducto, recargoCuotasEstimado, supabase, tokenPret, medidasGuardadas,
 } from "./nucleo.ts";
-import { analizarPendientes, aplicarCambios, cargosML, envioConEstimado, impuestosPct, listaPrecios, probarPrecio } from "./precios_ml.ts";
-import { cotizarColores, dimensiones, leerCambios, sinPrecioDePret, vistaPermitida } from "./precios.ts";
+import { analizarPendientes, aplicarCambios, cargosML, envioConEstimado, impuestosPct, listaPrecios, precioPorMargen, probarPrecio } from "./precios_ml.ts";
+import { cotizarColores, dimensiones, leerCambios, puedeVerMargenes, sinPrecioDePret, vistaPermitida } from "./precios.ts";
 import { marcaDe } from "./logic.ts";
 import { etiquetas, listarVentas, type Quien } from "./ventas.ts";
 import { entregas, marcarEntrega } from "./entregas.ts";
@@ -348,15 +348,23 @@ Deno.serve(async (req) => {
       if (ruta.endsWith("/precios/lista")) {
         const vista = vistaPermitida(q.admin, body.vista);
         if (!vista) return fallo("Esa sección es solo para el administrador.", 403);
+        if (vista === "margen" && !puedeVerMargenes(q.admin, mia?.id)) return fallo("Esa sección todavía no está habilitada para tu cuenta.", 403);
         const r = await listaPrecios(vista, q.admin ? null : mia!.id);
-        // El revendedor no ve ni la cantidad de la sección de Pret.
-        if (!q.admin) { r.totales = { ...r.totales, bajo: 0 }; r.filas = r.filas.map(sinPrecioDePret); }
+        // El revendedor no ve ni la cantidad de la sección de Pret. «Márgenes» no muestra Pret a nadie.
+        if (!q.admin) r.totales = { ...r.totales, bajo: 0 };
+        if (!q.admin || vista === "margen") r.filas = r.filas.map(sinPrecioDePret);
         return json(r);
       }
       if (ruta.endsWith("/precios/probar")) {
         const revId = q.admin ? Number(body.revendedor_id) : mia!.id, precio = Number(body.precio);
         if (!(precio > 0)) return fallo("Precio inválido.");
         return json(await probarPrecio(revId, String(body.ml_item_id ?? ""), precio));
+      }
+      if (ruta.endsWith("/precios/margen")) {
+        if (!puedeVerMargenes(q.admin, mia?.id)) return fallo("Esa sección todavía no está habilitada para tu cuenta.", 403);
+        const revId = q.admin ? Number(body.revendedor_id) : mia!.id, margen = Number(body.margen);
+        if (!(margen >= 0 && margen < 90)) return fallo("Margen inválido.");
+        return json(await precioPorMargen(revId, String(body.ml_item_id ?? ""), margen));
       }
       if (ruta.endsWith("/precios/aplicar")) {
         const lc = leerCambios(body.cambios);

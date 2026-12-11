@@ -181,11 +181,14 @@ export async function cotizarColores(colores: Color[], ganancia: number, impuest
   return out;
 }
 
-export type Clave = "ganancia" | "bajo33" | "pret";
+export type Clave = "ganancia" | "bajo33" | "pret" | `margen${number}`;
+/** Márgenes extra que se guardan para la sección «Márgenes» (además del 10 % de GANANCIA_PANEL). */
+export const MARGENES_PANEL = [20, 30];
 export interface Opcion extends Cuenta { clave: Clave }
 
-/** Precios para corregir una publicación: ganar el 10 %, bajar de $33.000 (si deja más que hoy) y el precio de Pret. */
-export async function opciones(precioHoy: number, pagaEnvioHoy: boolean, pret: number | null, ganancia: number, d: Datos, cargos: BuscarCargo): Promise<Opcion[]> {
+/** Precios para corregir una publicación: ganar el 10 %, bajar de $33.000 (si deja más que hoy), el precio de Pret y, para
+ *  la sección «Márgenes», el precio para ganar cada uno de `margenes` (clave `margen20`, `margen30`…). */
+export async function opciones(precioHoy: number, pagaEnvioHoy: boolean, pret: number | null, ganancia: number, d: Datos, cargos: BuscarCargo, margenes: number[] = []): Promise<Opcion[]> {
   const out: Opcion[] = [];
   const g = await precioParaGanancia(ganancia, d, cargos);
   if (g != null) { const c = await cuenta(g, d, cargos); if (c) out.push({ clave: "ganancia", ...c }); }
@@ -194,6 +197,11 @@ export async function opciones(precioHoy: number, pagaEnvioHoy: boolean, pret: n
     if (abajo && (!hoy || abajo.queda > hoy.queda)) out.push({ clave: "bajo33", ...abajo });
   }
   if (pret != null && pret > 0) { const c = await cuenta(Math.round(pret), d, cargos); if (c) out.push({ clave: "pret", ...c }); }
+  for (const m of margenes) {
+    const p = await precioParaGanancia(m, d, cargos);
+    const c = p != null ? await cuenta(p, d, cargos) : null;
+    if (c) out.push({ clave: `margen${m}`, ...c });
+  }
   return out;
 }
 
@@ -247,9 +255,16 @@ export function sinPrecioDePret<T extends Record<string, unknown>>(fila: T): T {
   return { ...fila, pret: null, pret_final: null, opciones: ops };
 }
 
+/** «Márgenes» en prueba (10/12/2026): además del administrador, solo estos revendedores (4 = Florinda). Vacío = todos.
+ *  Va junto con MARGENES_PRUEBA de revendedores/app.js. */
+export const REV_MARGENES_PRUEBA = [4];
+export const puedeVerMargenes = (admin: boolean, revId: number | null | undefined) =>
+  admin || REV_MARGENES_PRUEBA.length === 0 || REV_MARGENES_PRUEBA.includes(Number(revId));
+
 /** Pestaña que se puede pedir: «debajo de Pret» es solo del administrador (los revendedores solo ven las que pierden). */
-export function vistaPermitida(admin: boolean, pedida: unknown): "pierde" | "bajo" | null {
+export function vistaPermitida(admin: boolean, pedida: unknown): "pierde" | "bajo" | "margen" | null {
   if (pedida === "bajo") return admin ? "bajo" : null;
+  if (pedida === "margen") return "margen";   // «Márgenes»: todas las vinculadas activas (cada uno lo suyo)
   return "pierde";
 }
 
@@ -288,7 +303,7 @@ export const RECALCULO_COMPLETO_HORAS = 24;
 export interface EntradasAnalisis {
   skus: string[]; precio: number; precioLista: number; tipo: string | null | undefined; categoria: string | null | undefined;
   envioGratis: boolean; campana: string | null; dims: string | null; pretLista: number | null; pretFinal: number | null;
-  costo: number | null; impuestosPct: number; ganancia: number; version: number;
+  costo: number | null; impuestosPct: number; ganancia: number; version: number; margenes?: number[];
 }
 
 /** Resumen de todo lo que alimenta el cálculo de una publicación: si no cambió, el resultado tampoco. */
@@ -296,7 +311,7 @@ export function huellaAnalisis(e: EntradasAnalisis): string {
   return JSON.stringify([
     e.version, [...e.skus].sort(), Math.round(e.precio), Math.round(e.precioLista), e.tipo ?? null, e.categoria ?? null, e.envioGratis, e.campana,
     e.dims, e.pretLista == null ? null : Math.round(e.pretLista), e.pretFinal == null ? null : Math.round(e.pretFinal),
-    e.costo == null ? null : Math.round(e.costo), e.impuestosPct, e.ganancia,
+    e.costo == null ? null : Math.round(e.costo), e.impuestosPct, e.ganancia, e.margenes ?? [],
   ]);
 }
 

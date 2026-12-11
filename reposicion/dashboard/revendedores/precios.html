@@ -31,26 +31,30 @@
 <div class="wrap" id="app"></div>
 <dialog class="conf" id="dlg"></dialog>
 <script type="module">
-import { $, $$, esc, peso0, fechaHora, num, guardRev, navRev, apiPublicar, quitarAcentos } from './app.js';
+import { $, $$, esc, peso0, fechaHora, num, guardRev, navRev, apiPublicar, quitarAcentos, veMargenes } from './app.js';
 
 const sesion = await guardRev();
-navRev(sesion, 'precios');
+// «Márgenes» (?vista=margen) es la misma pantalla con todas las vinculadas activas, sin comparar con Pret a Home.
+const MARGEN = new URLSearchParams(location.search).get('vista') === 'margen';
+if (MARGEN && !veMargenes(sesion)) { location.replace('precios.html'); throw new Error('Márgenes todavía en prueba'); }
+navRev(sesion, MARGEN ? 'margenes' : 'precios');
 const admin = sesion.tipo === 'admin';
 const POR_PAG = 50, TANDA = 20;
-const VISTAS = { pierde: 'Pierden plata', bajo: 'Más de 10 % debajo de Pret' };
+const VISTAS = { pierde: 'Pierden plata', bajo: 'Más de 10 % debajo de Pret', margen: 'Publicaciones activas' };
 const TIPO = { gold_special: 'Clásica', gold_pro: 'Premium' };
-const NOMBRE_OP = { ganancia: 'Ganar 10 %', bajo33: 'Bajar a $ 32.999', pret: 'Precio final de Pret a Home' };
+const NOMBRE_OP = { ganancia: 'Ganar 10 %', margen20: 'Ganar 20 %', margen30: 'Ganar 30 %', bajo33: 'Bajar a $ 32.999', pret: 'Precio final de Pret a Home' };
 
 // «Debajo de Pret» es solo del administrador: el revendedor ve únicamente las que pierden plata.
-let vista = admin && new URLSearchParams(location.search).get('vista') === 'bajo' ? 'bajo' : 'pierde';
-let datos = null, error = '', pag = 0, filtroRev = '', busca = '', estrategia = 'fila';
+let vista = MARGEN ? 'margen' : admin && new URLSearchParams(location.search).get('vista') === 'bajo' ? 'bajo' : 'pierde';
+let datos = null, error = '', pag = 0, filtroRev = '', busca = '', estrategia = 'fila', tramo = '', orden = 'margen_asc';
 const sel = new Set();
 const elegida = new Map(); // clave de fila → 'ganancia' | 'bajo33' | 'pret' | 'otro'
 const otro = new Map();    // clave de fila → { precio, cuenta, cargando }
+const otroMargen = new Map(); // clave de fila → { margen, cuenta, cargando } (sección «Márgenes»)
 const hecho = new Map();   // clave de fila → { ok, texto }
 
 const clave = (f) => `${f.revendedor_id}|${f.ml_item_id}`;
-const CLAVES = { pierde: ['ganancia', 'bajo33'], bajo: ['ganancia', 'bajo33', 'pret'] };
+const CLAVES = { pierde: ['ganancia', 'bajo33'], bajo: ['ganancia', 'bajo33', 'pret'], margen: ['ganancia', 'margen20', 'margen30'] };
 const opcionesDe = (f) => (f.opciones || []).filter((o) => CLAVES[vista].includes(o.clave));
 const opDe = (f, c) => opcionesDe(f).find((o) => o.clave === c);
 // Opción marcada de entrada: en «Pierden plata», ganar 10 %; en «debajo de Pret», el precio de Pret si no pierde.
@@ -62,12 +66,13 @@ function porDefecto(f) {
 function nuevoDe(f, como = null) {
   const c = como || elegida.get(clave(f)) || porDefecto(f);
   if (c === 'otro') { const o = otro.get(clave(f)); return o?.precio > 0 ? { precio: Math.round(o.precio), queda: o.cuenta?.queda ?? null } : null; }
+  if (c === 'otroMargen') { const o = otroMargen.get(clave(f)); return o?.cuenta ? { precio: o.cuenta.precio, queda: o.cuenta.queda } : null; }
   const o = opDe(f, c); return o ? { precio: o.precio, queda: o.queda } : null;
 }
 const quedaTxt = (q, p) => (q == null ? '<span class="muted">sin calcular</span>' : `<span class="${q < 0 ? 'neg' : 'pos'}">${q < 0 ? 'perdés' : 'quedan'} ${peso0(Math.abs(q))}</span>${p ? ` <span class="muted">(${Math.round(q / p * 100)} %)</span>` : ''}`);
 // Contra el precio FINAL de Pret (con su promoción): es lo que paga su cliente. La lista se muestra al lado.
 // El revendedor no ve ni compara con los precios de Pret (la función tampoco se los manda).
-const refPret = (f) => (admin ? f.pret_final ?? f.pret : null);
+const refPret = (f) => (admin && !MARGEN ? f.pret_final ?? f.pret : null);
 const vsPret = (p, pret) => { if (!pret) return ''; const d = Math.round((p / pret - 1) * 100); return d === 0 ? 'igual que Pret' : `${Math.abs(d)} % ${d < 0 ? 'más barato' : 'más caro'} que el final de Pret`; };
 // Siempre los dos precios de Pret, con su nombre: el final (con su promoción) es contra el que se compara; la lista, al lado.
 const pretTxt = (f) => {
@@ -96,11 +101,27 @@ const cargoTxt = (f) => {
     fijo > 0 ? `Cargo fijo ML ${peso0(fijo)}` : '', cuotas > 0 ? `${nombreCuotas(f.campana_cuotas)} ${peso0(cuotas)} <span class="muted">${pctDe(cuotas, f.precio)}</span>` : ''].filter(Boolean).join('<br>');
 };
 
-function filas() {
+// «Márgenes»: margen de hoy = lo que queda ÷ precio. Tramos para filtrar.
+const margenHoy = (f) => (f.queda == null || !(f.precio > 0) ? null : f.queda / f.precio * 100);
+const TRAMOS = { pierde: ['Pierden', (m) => m < 0], b10: ['Menos de 10 %', (m) => m >= 0 && m < 10], b20: ['10 a 20 %', (m) => m >= 10 && m < 20],
+  b30: ['20 a 30 %', (m) => m >= 20 && m < 30], a30: ['30 % o más', (m) => m >= 30], sin: ['Sin calcular', null] };
+// Orden de «Márgenes». Lo que no tiene el dato (sin calcular, sin stock informado) va siempre al final.
+const ORDENES = { margen_asc: ['Margen: menor a mayor', (f) => margenHoy(f), 1], margen_desc: ['Margen: mayor a menor', (f) => margenHoy(f), -1],
+  ventas: ['Más vendidas (7 días)', (f) => f.ventas_7d ?? 0, -1], stock_desc: ['Stock: mayor a menor', (f) => f.stock, -1], stock_asc: ['Stock: menor a mayor', (f) => f.stock, 1],
+  precio_desc: ['Precio: mayor a menor', (f) => f.precio, -1], precio_asc: ['Precio: menor a mayor', (f) => f.precio, 1] };
+function porOrden(a, b) {
+  const [, val, dir] = ORDENES[orden] || ORDENES.margen_asc, x = val(a), y = val(b);
+  if (x == null || y == null) return (x == null) - (y == null);
+  return (x - y) * dir;
+}
+const enTramo = (f, t) => { if (!t) return true; const m = margenHoy(f); return t === 'sin' ? m == null : m != null && TRAMOS[t][1](m); };
+
+function filas(conTramo = true) {
   const q = quitarAcentos(busca.trim());
   return (datos?.filas || []).filter((f) => (!filtroRev || String(f.revendedor_id) === filtroRev) &&
-    (!q || quitarAcentos(`${f.nombre} ${f.sku} ${f.ml_item_id}`).includes(q)))
-    .sort((a, b) => (vista === 'bajo' ? a.precio / (refPret(a) || 1) - b.precio / (refPret(b) || 1) : (a.queda ?? 0) - (b.queda ?? 0)) || clave(a).localeCompare(clave(b)));
+    (!q || quitarAcentos(`${f.nombre} ${f.sku} ${f.ml_item_id}`).includes(q)) && (!MARGEN || !conTramo || enTramo(f, tramo)))
+    .sort((a, b) => (vista === 'bajo' ? a.precio / (refPret(a) || 1) - b.precio / (refPret(b) || 1)
+      : vista === 'margen' ? porOrden(a, b) : (a.queda ?? 0) - (b.queda ?? 0)) || clave(a).localeCompare(clave(b)));
 }
 
 function filaHTML(f) {
@@ -108,19 +129,25 @@ function filaHTML(f) {
   const promo = f.precio_lista && f.precio < f.precio_lista - 1;
   const opciones = opcionesDe(f).map((x) => `<label><input type="radio" name="op-${esc(k)}" value="${x.clave}" data-k="${esc(k)}" ${e === x.clave ? 'checked' : ''}>
       <span><b>${peso0(x.precio)}</b> · ${NOMBRE_OP[x.clave]}<br>${quedaTxt(x.queda, x.precio)}${x.clave !== 'pret' && refPret(f) ? ` <span class="muted">· ${vsPret(x.precio, refPret(f))}</span>` : ''}</span></label>`).join('');
+  const om = otroMargen.get(k);
+  const faltanMargenes = MARGEN && f.costo != null && !opDe(f, 'margen20') ? '<span class="muted small">Ganar 20 % y 30 %: se están calculando (o usá «Otro margen»).</span>' : '';
+  const otroMargenHTML = MARGEN ? `<label><input type="radio" name="op-${esc(k)}" value="otroMargen" data-k="${esc(k)}" ${e === 'otroMargen' ? 'checked' : ''}><span>Otro margen <input type="number" min="0" max="80" step="1" inputmode="numeric" data-margen="${esc(k)}" value="${esc(om?.margen ?? '')}" aria-label="Otro margen en %" style="width:70px"> %<br><span data-qmargen="${esc(k)}">${margenTxt(om)}</span></span></label>` : '';
   return `<tr data-k="${esc(k)}">
     <td class="full"><label class="elegir"><input type="checkbox" data-sel="${esc(k)}" ${sel.has(k) ? 'checked' : ''} ${h?.ok || f.costo == null ? 'disabled' : ''} aria-label="Elegir ${esc(f.nombre || f.ml_item_id)}"><span>Elegir para corregir varias juntas</span></label></td>
     <th scope="row" class="tit" style="font-weight:500"><b>${esc(f.nombre || f.titulo || f.ml_item_id)}</b>
       <div class="detalle">${admin ? `<b>${esc(f.revendedor || '')}</b> · ` : ''}${esc(f.sku || '')} · ${TIPO[f.tipo] || esc(f.tipo || '')}${f.catalogo ? ' · catálogo' : ''}<br>
       <a href="${esc(f.permalink || '#')}" target="_blank" rel="noopener">${esc(f.ml_item_id)} ↗</a></div></th>
+    ${MARGEN ? `<td data-label="Ventas 7 días" class="num">${num.format(f.ventas_7d ?? 0)}</td><td data-label="Stock" class="num">${f.stock == null ? '<span class="muted">—</span>' : num.format(f.stock)}</td>` : ''}
     <td data-label="Precio hoy" class="num"><b>${peso0(f.precio)}</b>${promo ? `<div class="detalle warn-t">con promoción (lista ${peso0(f.precio_lista)})</div>` : ''}
       ${admin ? `<div class="detalle">${pretTxt(f)}${refPret(f) ? `<br>${vsPret(f.precio, refPret(f))}` : ''}</div>` : ''}</td>
     <td data-label="Hoy por unidad">${f.queda == null ? `<span class="muted small">${esc(f.problema || 'sin calcular')}</span>` : `${quedaTxt(f.queda, f.precio)}
       <div class="detalle">${cargoTxt(f)}<br>${f.envio ? `Envío ${peso0(f.envio)}${paqueteTxt(f.paquete)}<br>` : ''}${Number(f.impuestos) ? `Impuestos ${peso0(f.impuestos)}<br>` : ''}${admin ? 'Mayorista' : 'Tu costo'} ${peso0(f.costo)}</div>`}</td>
     <td class="full" data-label="Precio nuevo">${h ? `<div class="${h.ok ? 'pos' : 'neg'} small">${esc(h.texto)}</div>` : ''}${h?.ok || f.costo == null ? '' : `<div class="ops">${opciones}
-      <label><input type="radio" name="op-${esc(k)}" value="otro" data-k="${esc(k)}" ${e === 'otro' ? 'checked' : ''}><span>Otro precio <input type="number" min="1" step="1" inputmode="numeric" data-otro="${esc(k)}" value="${esc(o?.precio ?? '')}" aria-label="Otro precio"><br><span data-queda="${esc(k)}">${o?.cargando ? '<span class="muted">calculando…</span>' : o?.cuenta ? quedaTxt(o.cuenta.queda, o.cuenta.precio) : ''}</span></span></label></div>`}</td>
+      ${faltanMargenes}${otroMargenHTML}<label><input type="radio" name="op-${esc(k)}" value="otro" data-k="${esc(k)}" ${e === 'otro' ? 'checked' : ''}><span>Otro precio <input type="number" min="1" step="1" inputmode="numeric" data-otro="${esc(k)}" value="${esc(o?.precio ?? '')}" aria-label="Otro precio"><br><span data-queda="${esc(k)}">${o?.cargando ? '<span class="muted">calculando…</span>' : o?.cuenta ? quedaTxt(o.cuenta.queda, o.cuenta.precio) : ''}</span></span></label></div>`}</td>
     <td class="r">${h?.ok || f.costo == null ? '' : `<button class="btn sm primary" data-aplicar="${esc(k)}">Aplicar</button>`}</td></tr>`;
 }
+
+const margenTxt = (o) => !o ? '' : o.cargando ? '<span class="muted">calculando…</span>' : o.error ? `<span class="neg">${esc(o.error)}</span>` : o.cuenta ? `<b>${peso0(o.cuenta.precio)}</b> · ${quedaTxt(o.cuenta.queda, o.cuenta.precio)}` : '';
 
 function pintar() {
   if (!datos) { $('#cuerpo').innerHTML = error ? `<section class="card"><p class="err" style="margin-top:0">${esc(error)}</p><button class="btn" id="otraVez">Probar de nuevo</button></section>` : '<p class="muted">Cargando precios…</p>'; if (error) $('#otraVez').onclick = cargar; return; }
@@ -132,13 +159,17 @@ function pintar() {
   $('#cuerpo').innerHTML = `
   ${faltan > 0 ? `<section class="card" style="background:#FFF1C2;border-color:#EBD58A"><b>Todavía se están calculando los precios:</b> ${num.format(Number(av.calculadas || 0))} de ${num.format(Number(av.activas || 0))} publicaciones. Se completan solas en un rato; actualizá la página para ver las nuevas.</section>` : ''}
   <div class="row wrapRow between" style="margin-bottom:12px">
-    ${admin ? `<div class="seg" role="group" aria-label="Qué ver">${Object.entries(VISTAS).map(([v, t]) => `<button type="button" data-vista="${v}" aria-pressed="${v === vista}">${t} (${num.format(datos.totales[v] || 0)})</button>`).join('')}</div>` : '<span></span>'}
+    ${MARGEN ? `<div class="seg" role="group" aria-label="Margen de hoy"><button type="button" data-tramo="" aria-pressed="${!tramo}">Todas (${num.format(filas(false).length)})</button>${Object.entries(TRAMOS).map(([t, [txt]]) => `<button type="button" data-tramo="${t}" aria-pressed="${tramo === t}">${txt} (${num.format(filas(false).filter((f) => enTramo(f, t)).length)})</button>`).join('')}</div>`
+      : admin ? `<div class="seg" role="group" aria-label="Qué ver">${Object.entries(VISTAS).map(([v, t]) => `<button type="button" data-vista="${v}" aria-pressed="${v === vista}">${t} (${num.format(datos.totales[v] || 0)})</button>`).join('')}</div>` : '<span></span>'}
     <span class="muted small">${av.mas_nuevo ? `Último cálculo: ${fechaHora(av.mas_nuevo)}` : ''} <button class="btn sm" id="recargar">Actualizar</button></span></div>
   <section class="card tabla">
-    <div class="cab"><div><h2>${VISTAS[vista]}</h2><span class="muted">${vista === 'pierde'
+    <div class="cab"><div><h2>${VISTAS[vista]}</h2><span class="muted">${vista === 'margen'
+      ? `Todas ${admin ? 'las publicaciones vinculadas activas de los revendedores' : 'tus publicaciones vinculadas activas'}. Ventas: unidades de los últimos 7 días. Stock: el que tiene hoy la publicación en Mercado Libre. El margen es lo que queda por venta (después de la comisión, el cargo fijo y el envío de Mercado Libre${datos.impuestos_pct ? ` y ${num.format(datos.impuestos_pct)} % de impuestos` : ''}, y ${admin ? 'el precio mayorista' : 'tu costo'}) sobre el precio de venta.`
+      : vista === 'pierde'
       ? `Con la comisión, el cargo fijo y el envío que cobra Mercado Libre${datos.impuestos_pct ? `, ${num.format(datos.impuestos_pct)} % de impuestos` : ''} y ${admin ? 'el precio mayorista' : 'tu costo'}, cada venta de estas publicaciones deja pérdida.${datos.impuestos_pct ? '' : ' No se descuentan impuestos.'}`
       : 'Publicadas más de 10 % por debajo del precio final (con su promoción) de la publicación más barata de Pret a Home para el mismo producto. El precio de lista de Pret se muestra al lado.'}</span></div></div>
     <div class="filtros"><input type="search" id="busca" placeholder="Buscar por producto, SKU o publicación" value="${esc(busca)}">
+      ${MARGEN ? `<select id="orden" aria-label="Ordenar">${Object.entries(ORDENES).map(([v, [t]]) => `<option value="${v}" ${orden === v ? 'selected' : ''}>Ordenar: ${t}</option>`).join('')}</select>` : ''}
       ${admin ? `<select id="rev" aria-label="Revendedor"><option value="">Todos los revendedores</option>${revs.map(([id, n]) => `<option value="${id}" ${id === filtroRev ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>` : ''}
       <span class="muted small">${num.format(todas.length)} ${todas.length === 1 ? 'publicación' : 'publicaciones'}</span></div>
     ${sel.size ? `<div class="barra"><b>${num.format(sel.size)} ${sel.size === 1 ? 'elegida' : 'elegidas'}</b><span>Corregir con</span>
@@ -147,13 +178,16 @@ function pintar() {
       ${todas.length > sel.size ? `<button class="btn sm" id="todas">Elegir las ${num.format(todas.filter((f) => f.costo != null && !hecho.get(clave(f))?.ok).length)}</button>` : ''}</div>` : ''}
     <div class="scroll">${ver.length ? `<table class="apilar" style="min-width:960px"><thead><tr>
       <th scope="col" style="width:36px"><input type="checkbox" id="todosPag" ${elegibles.length && elegibles.every((f) => sel.has(clave(f))) ? 'checked' : ''} aria-label="Elegir las de esta página"></th>
-      <th scope="col">Producto</th><th scope="col">Precio hoy</th><th scope="col">Hoy por unidad</th><th scope="col">Precio nuevo</th><th scope="col"></th></tr></thead>
-      <tbody>${ver.map(filaHTML).join('')}</tbody></table>` : `<p class="muted" style="padding:0 24px 12px">${datos.filas.length ? 'Nada coincide con la búsqueda.' : faltan > 0 ? 'Todavía no apareció ninguna.' : 'No hay publicaciones en esta situación. 🎉'}</p>`}</div>
+      <th scope="col">Producto</th>${MARGEN ? '<th scope="col" class="num">Ventas 7 días</th><th scope="col" class="num">Stock</th>' : ''}<th scope="col">Precio hoy</th><th scope="col">Hoy por unidad</th><th scope="col">Precio nuevo</th><th scope="col"></th></tr></thead>
+      <tbody>${ver.map(filaHTML).join('')}</tbody></table>` : `<p class="muted" style="padding:0 24px 12px">${datos.filas.length ? 'Nada coincide con la búsqueda.' : faltan > 0 ? 'Todavía no apareció ninguna.' : MARGEN ? 'No hay publicaciones activas vinculadas.' : 'No hay publicaciones en esta situación. 🎉'}</p>`}</div>
     ${paginas > 1 ? `<div class="row" style="justify-content:center;gap:10px;padding:12px"><button class="btn sm" id="ant" ${pag ? '' : 'disabled'}>‹ Anterior</button><span class="muted small">Página ${pag + 1} de ${paginas}</span><button class="btn sm" id="sig" ${pag < paginas - 1 ? '' : 'disabled'}>Siguiente ›</button></div>` : ''}
   </section>
   <p class="muted small" style="line-height:1.6">Son cuentas estimadas por unidad vendida: el envío es el que informa Mercado Libre (por Flex puede costar distinto). Al bajar de $ 33.000 se saca el envío gratis de la publicación. Nada cambia en Mercado Libre hasta que confirmás.</p>`;
 
   $$('[data-vista]').forEach((b) => (b.onclick = () => { if (vista === b.dataset.vista) return; vista = b.dataset.vista; if (!CLAVES[vista].includes(estrategia)) estrategia = 'fila'; history.replaceState(null, '', `?vista=${vista}${location.search.includes('api=') ? '&api=' + encodeURIComponent(new URLSearchParams(location.search).get('api')) : ''}`); sel.clear(); elegida.clear(); pag = 0; datos = null; cargar(); }));
+  if ($('#orden')) $('#orden').onchange = (e) => { orden = e.target.value; pag = 0; pintar(); };
+  $$('[data-tramo]').forEach((b) => (b.onclick = () => { tramo = b.dataset.tramo; pag = 0; sel.clear(); pintar(); }));
+  $$('[data-margen]').forEach((i) => (i.oninput = () => probarMargen(i.dataset.margen, i.value)));
   $('#recargar').onclick = () => { sel.clear(); hecho.clear(); datos = null; cargar(); };
   $('#busca').oninput = (e) => { busca = e.target.value; pag = 0; const p = e.target.selectionStart; pintar(); const i = $('#busca'); i.focus(); i.setSelectionRange(p, p); };
   if ($('#rev')) $('#rev').onchange = (e) => { filtroRev = e.target.value; sel.clear(); pag = 0; pintar(); };
@@ -186,6 +220,25 @@ function probar(k, valor) {
     if (otro.get(k)?.precio !== precio) return; // ya se escribió otro número
     otro.set(k, { precio, cuenta: r.cuenta, error: r.error || (r.cuenta ? '' : 'No se pudo calcular'), cargando: false }); pintarQueda();
   }, 500));
+}
+
+// «Otro margen»: se pregunta el precio que deja ese margen (mismo respiro mientras se escribe).
+function probarMargen(k, valor) {
+  const margen = valor === '' ? NaN : Number(valor);
+  elegida.set(k, 'otroMargen');
+  const radio = $$('input[type=radio][data-k]').find((r) => r.dataset.k === k && r.value === 'otroMargen'); if (radio) radio.checked = true;
+  const ok = margen >= 0 && margen < 80;
+  otroMargen.set(k, { margen: valor, cargando: ok, error: valor !== '' && !ok ? 'Entre 0 y 79 %' : '' });
+  const pintarM = () => { const el = $$('[data-qmargen]').find((x) => x.dataset.qmargen === k); if (el) el.innerHTML = margenTxt(otroMargen.get(k)); };
+  pintarM(); clearTimeout(esperas.get('m' + k));
+  if (!ok) return;
+  esperas.set('m' + k, setTimeout(async () => {
+    const [revendedor_id, ml_item_id] = k.split('|');
+    let r;
+    try { r = { cuenta: (await apiPublicar('precios/margen', { revendedor_id: Number(revendedor_id), ml_item_id, margen })).cuenta }; } catch (e) { r = { error: e.message }; }
+    if (otroMargen.get(k)?.margen !== valor) return; // ya se escribió otro número
+    otroMargen.set(k, { margen: valor, cuenta: r.cuenta, error: r.error || (r.cuenta ? '' : 'No se puede llegar a ese margen'), cargando: false }); pintarM();
+  }, 600));
 }
 
 // Antes de tocar Mercado Libre se muestra exactamente qué precio cambia.
@@ -246,7 +299,10 @@ async function cargar() {
   pintar();
 }
 
-$('#app').innerHTML = `<div class="cabecera"><div><h1>Precios bajos</h1><p>${admin ? 'Publicaciones de los revendedores' : 'Tus publicaciones'} que conviene corregir, con el cambio de precio en el momento</p></div></div><div id="cuerpo"></div>`;
+if (MARGEN) document.title = 'Márgenes · Revendedores';
+$('#app').innerHTML = MARGEN
+  ? `<div class="cabecera"><div><h1>Márgenes</h1><p>Cuánto deja cada publicación hoy y a qué precio ponerla para ganar el margen que quieras</p></div></div><div id="cuerpo"></div>`
+  : `<div class="cabecera"><div><h1>Precios bajos</h1><p>${admin ? 'Publicaciones de los revendedores' : 'Tus publicaciones'} que conviene corregir, con el cambio de precio en el momento</p></div></div><div id="cuerpo"></div>`;
 cargar();
 </script>
 </body>
