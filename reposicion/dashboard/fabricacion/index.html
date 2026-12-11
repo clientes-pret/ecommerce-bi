@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <link rel="icon" type="image/png" sizes="32x32" href="../assets/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="../assets/icon-192.png">
+  <link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fabricación · Pret a Home</title>
+  <meta name="theme-color" content="#F5F4F0">
+  <link rel="stylesheet" href="../proveedores/estilo.css?v=12">
+  <style>
+    .barra { background: var(--side); padding: 14px 24px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .barra img { width: 130px; height: auto; display: block; }
+    .barra div { display: flex; gap: 14px; align-items: center; font-size: 13px; color: var(--side-muted); }
+    .barra a { color: var(--side-ink); padding: 8px; }
+    .paso { font-size: 18px; margin: 0 0 12px; }
+    .paso b { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--brand); color: #fff; font-size: 15px; margin-right: 8px; }
+    #q { width: 100%; font: inherit; font-size: 17px; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: 10px; }
+    .res { margin-top: 10px; max-height: 340px; overflow-y: auto; border: 1px solid var(--line-soft); border-radius: 10px; }
+    .res:empty { display: none; }
+    .res .it { display: flex; gap: 12px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line-soft); }
+    .res .it:last-child { border-bottom: 0; }
+    .res .it .grow small { color: var(--muted); display: block; }
+    .dias { display: flex; flex-wrap: wrap; gap: 24px; }
+    .dias > div { display: flex; flex-direction: column; gap: 8px; }
+    .dias label { font-weight: 600; }
+    .otro { display: inline-flex; align-items: center; gap: 6px; margin-left: 6px; color: var(--muted); }
+    .otro input { width: 76px; font: inherit; font-size: 15px; padding: 8px; border: 1px solid var(--line-strong); border-radius: 8px; text-align: right; }
+    td input.fab { width: 86px; font: inherit; font-size: 15px; font-weight: 700; padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: 8px; text-align: right; }
+    td input.fab.editado { background: #FFF1C2; }
+    td .sku { color: var(--muted); font-size: 12px; }
+    td .av { display: block; color: var(--warn); font-size: 12px; margin-top: 3px; }
+    input[type=checkbox] { width: 20px; height: 20px; cursor: pointer; }
+    .acciones { display: flex; flex-wrap: wrap; gap: 10px; padding: 14px 24px 6px; align-items: center; }
+    .ayuda summary { cursor: pointer; color: var(--brand); }
+    tr.apagada td { color: var(--muted); }
+    [hidden] { display: none !important; }
+    .nota { margin: 12px 24px 0; }
+  </style>
+</head>
+<body>
+<header class="barra"><img src="../assets/logo-white.png" alt="Pret a Home"><div><a href="../inicio.html">← Inicio</a><span id="quien"></span><a href="#" id="salir">Salir</a></div></header>
+<div class="wrap" id="app"><p class="muted">Cargando…</p></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="../assets/logo-black-base64.js"></script>
+<script type="module">
+// Fabricación: para Martín. Elige productos, cuántos días mirar para atrás y cuántos proyectar; ve ventas, días con
+// stock, velocidad semanal, proyección y cuánto fabricar; marca y descarga el reporte (Excel o PDF). No es una OC:
+// no guarda nada en la base. Lo elegido queda en este navegador (localStorage 'fab_estado').
+// Datos: funciones fab_productos / fab_calcular (migración 20261211150000_fabricacion.sql). Cuentas: fab-calc.js.
+import { sb, $, $$, esc, guard, salir } from '../proveedores/app.js';
+import { libro } from '../portal/xlsx.js';
+import { velSemana, velSemanaDep, velSemanaFull, stockHoy, proyeccion, aFabricar, avisos, buscar, filasReporte, fechaCorta } from './fab-calc.js';
+
+const perfil = await guard();
+$('#quien').textContent = perfil.nombre;
+$('#salir').onclick = (e) => { e.preventDefault(); salir(); };
+
+const nf = (n, d = 0) => Number(n).toLocaleString('es-AR', { minimumFractionDigits: d, maximumFractionDigits: d });
+const CLAVE = 'fab_estado';
+const guardado = (() => { try { return JSON.parse(localStorage.getItem(CLAVE)) || {}; } catch { return {}; } })();
+// atras: días para atrás (null = histórico). proy: días a proyectar. manual: «a fabricar» corregido a mano.
+const est = { skus: guardado.skus || [], marcados: new Set(guardado.marcados || guardado.skus || []),
+  atras: 'atras' in guardado ? guardado.atras : 60, proy: guardado.proy || 60, manual: guardado.manual || {} };
+const guardar = () => localStorage.setItem(CLAVE, JSON.stringify({ skus: est.skus, marcados: [...est.marcados], atras: est.atras, proy: est.proy, manual: est.manual }));
+
+let productos = [], datos = { filas: [] }, pedido = 0;
+
+$('#app').innerHTML = `
+  <h1>Fabricación</h1>
+  <p class="muted" style="margin:0 0 18px">Elegí los productos, cuántos días mirar y cuántos proyectar. Después marcá lo que va al reporte y descargalo.</p>
+
+  <section class="card">
+    <h2 class="paso"><b>1</b>Elegí productos</h2>
+    <input id="q" type="search" placeholder="Buscá por nombre o SKU (ej: almohada 70x40, black out 210)" autocomplete="off" aria-label="Buscar productos">
+    <div class="row wrapRow" style="margin-top:10px" id="masRes" hidden></div>
+    <div class="res" id="res"></div>
+  </section>
+
+  <section class="card">
+    <h2 class="paso"><b>2</b>Elegí los días</h2>
+    <div class="dias">
+      <div><label>Ventas de los últimos</label>
+        <div><span class="seg" id="segAtras">${[30, 60, 90].map((d) => `<button type="button" data-d="${d}">${d} días</button>`).join('')}<button type="button" data-d="hist">Histórico</button></span>
+        <span class="otro">u otro: <input id="atrasOtro" type="number" min="1" max="3650" inputmode="numeric" aria-label="Otros días para atrás"> días</span></div></div>
+      <div><label>Proyectar para los próximos</label>
+        <div><span class="seg" id="segProy">${[30, 60, 90].map((d) => `<button type="button" data-d="${d}">${d} días</button>`).join('')}</span>
+        <span class="otro">u otro: <input id="proyOtro" type="number" min="1" max="3650" inputmode="numeric" aria-label="Otros días a proyectar"> días</span></div></div>
+    </div>
+    <p class="muted small" id="periodo" style="margin:12px 0 0"></p>
+  </section>
+
+  <section class="card tabla">
+    <div class="cab"><h2 class="paso" style="margin:0"><b>3</b>Revisá, marcá y descargá</h2><span class="muted" id="cuenta"></span></div>
+    <div class="scroll"><table>
+      <thead><tr>
+        <th><input type="checkbox" id="todos" title="Marcar o desmarcar todos" aria-label="Marcar todos"></th>
+        <th>Producto</th><th class="r" id="thVentas">Ventas</th><th class="r">Días con stock</th><th class="r">Vel. semanal *</th>
+        <th class="r" id="thProy">Proyección</th><th class="r">Stock hoy</th><th class="r">A fabricar</th><th></th>
+      </tr></thead>
+      <tbody id="filas"></tbody>
+    </table></div>
+    <p class="muted small nota">* Velocidad semanal = velocidad de depósito + velocidad de Full. Cada una se calcula con sus ventas del período divididas por la cantidad de días en que ese lugar tuvo stock (× 7). Los días sin stock no cuentan, así un producto que estuvo agotado no parece vender menos. Depósito = Tiendanube + Mercado Libre que no sale por Full.</p>
+    <div class="acciones">
+      <button class="btn primary" id="xls" type="button">⬇ Descargar Excel</button>
+      <button class="btn" id="pdf" type="button">⬇ Descargar PDF</button>
+      <span class="muted small" id="marcadosTxt"></span>
+      <span class="grow"></span>
+      <button class="btn sm danger" id="vaciar" type="button">Quitar todos</button>
+    </div>
+    <details class="ayuda" style="padding:6px 24px 10px"><summary>¿Cómo se calcula?</summary>
+      <ul class="muted small">
+        <li><b>Ventas</b>: unidades vendidas en Tiendanube y Mercado Libre (Pret a Home y Casa Laván), sin canceladas, hasta ayer.</li>
+        <li><b>Días con stock</b>: días del período en que había stock en el depósito y, aparte, en Full (o en que se vendió desde ahí).</li>
+        <li><b>Velocidad semanal</b> = ventas de depósito ÷ días con stock en depósito × 7 + ventas Full ÷ días con stock en Full × 7. Una venta de Mercado Libre cuenta como Full si la publicación hoy es Full (mismo criterio que Reposición).</li>
+        <li><b>Proyección</b> = velocidad por día × días a proyectar. <b>A fabricar</b> = proyección − stock de hoy (depósito + Full). Lo podés cambiar a mano (queda en amarillo).</li>
+        <li>El stock de cada día se guarda desde el 12/08/2026: antes de esa fecha todos los días cuentan como días con stock.</li>
+      </ul></details>
+  </section>`;
+
+// ---------- Paso 1: buscar y agregar ----------
+const { data: prods, error: e1 } = await sb.rpc('fab_productos');
+if (e1) { $('#app').insertAdjacentHTML('afterbegin', `<p class="err">No pude cargar los productos: ${esc(e1.message)}</p>`); throw e1; }
+productos = prods;
+
+function agregar(skus) {
+  let n = 0;
+  for (const s of skus) if (!est.skus.includes(s)) { est.skus.push(s); est.marcados.add(s); n++; }
+  if (n) { guardar(); calcular(); }
+  pintarBusqueda();
+}
+
+function pintarBusqueda() {
+  const { lista, total, todos } = buscar(productos, $('#q').value);
+  const nuevos = (todos || []).filter((p) => !est.skus.includes(p.sku));
+  $('#masRes').hidden = !total;
+  $('#masRes').innerHTML = total ? `<span class="muted">${nf(total)} producto${total === 1 ? '' : 's'}${total > lista.length ? ` (se muestran ${lista.length})` : ''}</span>` +
+    (nuevos.length > 1 && nuevos.length <= 300 ? `<button class="btn sm" id="addAll" type="button">＋ Agregar los ${nuevos.length}</button>` : '') : '';
+  $('#res').innerHTML = lista.map((p) => {
+    const ya = est.skus.includes(p.sku);
+    return `<div class="it"><div class="grow">${esc(p.nombre)} <small>${esc(p.sku)} · vendió ${nf(p.v90)} en 90 días</small></div>
+      ${ya ? '<span class="chip ok">Agregado</span>' : `<button class="btn sm primary" type="button" data-add="${esc(p.sku)}">＋ Agregar</button>`}</div>`;
+  }).join('') + (!total && $('#q').value.trim() ? '<div class="it muted">No encontré nada con eso.</div>' : '');
+  if ($('#addAll')) $('#addAll').onclick = () => agregar(nuevos.map((p) => p.sku));
+}
+$('#q').oninput = pintarBusqueda;
+$('#res').onclick = (e) => { const b = e.target.closest('[data-add]'); if (b) agregar([b.dataset.add]); };
+
+// ---------- Paso 2: días ----------
+function pintarDias() {
+  $$('#segAtras button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.d === (est.atras == null ? 'hist' : String(est.atras)))));
+  $$('#segProy button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.d === String(est.proy))));
+  $('#atrasOtro').value = est.atras != null && ![30, 60, 90].includes(est.atras) ? est.atras : '';
+  $('#proyOtro').value = ![30, 60, 90].includes(est.proy) ? est.proy : '';
+  $('#thProy').textContent = `Proyección ${est.proy} días`;
+  $('#thVentas').textContent = tituloVentas();
+}
+// «Ventas últimos 60 días» / «Ventas (histórico)»: que quede claro de qué período son.
+const tituloVentas = () => (est.atras == null ? 'Ventas (histórico)' : `Ventas últimos ${est.atras} días`);
+const NOTA_VEL = '* Vel. semanal = vel. depósito + vel. Full. Cada una = sus ventas del período ÷ días en que ese lugar tuvo stock × 7. Los días sin stock no cuentan. Depósito = Tiendanube + Mercado Libre que no sale por Full.';
+// Cambiar los días vuelve a calcular todo: lo corregido a mano se descarta (si no, quedaría un número de otra cuenta).
+const cambiarAtras = (v) => { est.atras = v; est.manual = {}; guardar(); pintarDias(); calcular(); };
+const cambiarProy = (v) => { est.proy = v; est.manual = {}; guardar(); pintarDias(); pintar(); };
+$('#segAtras').onclick = (e) => { const b = e.target.closest('button'); if (b) cambiarAtras(b.dataset.d === 'hist' ? null : +b.dataset.d); };
+$('#segProy').onclick = (e) => { const b = e.target.closest('button'); if (b) cambiarProy(+b.dataset.d); };
+const numOk = (v) => Number.isInteger(v) && v >= 1 && v <= 3650;
+$('#atrasOtro').onchange = (e) => { const v = Math.round(+e.target.value); if (numOk(v)) cambiarAtras(v); else pintarDias(); };
+$('#proyOtro').onchange = (e) => { const v = Math.round(+e.target.value); if (numOk(v)) cambiarProy(v); else pintarDias(); };
+
+// ---------- Paso 3: calcular y mostrar ----------
+async function calcular() {
+  const mio = ++pedido;
+  if (!est.skus.length) { datos = { filas: [] }; pintar(); return; }
+  $('#filas').innerHTML = `<tr><td colspan="9" class="muted">Calculando…</td></tr>`;
+  const { data, error } = await sb.rpc('fab_calcular', { p_skus: est.skus, p_dias: est.atras });
+  if (mio !== pedido) return; // llegó una respuesta vieja
+  if (error) { $('#filas').innerHTML = `<tr><td colspan="9" class="err">No pude calcular: ${esc(error.message)}</td></tr>`; return; }
+  datos = data;
+  pintar();
+}
+
+const ordenadas = () => [...datos.filas].sort((a, b) => String(a.nombre || '').localeCompare(String(b.nombre || ''), 'es') || a.sku.localeCompare(b.sku));
+
+function pintar() {
+  const filas = ordenadas();
+  if (datos.desde) {
+    const desde = datos.desde < '2001-01-01' ? 'la primera venta de cada producto' : `el ${fechaCorta(datos.desde)}`;
+    $('#periodo').textContent = `Ventas desde ${desde} hasta el ${fechaCorta(datos.hasta)} (ayer). Proyección para los próximos ${est.proy} días.`;
+  }
+  $('#cuenta').textContent = filas.length ? `${filas.length} producto${filas.length === 1 ? '' : 's'}` : '';
+  if (!filas.length) {
+    $('#filas').innerHTML = `<tr><td colspan="9" class="muted" style="padding:24px">Todavía no elegiste productos. Buscalos arriba y tocá «＋ Agregar».</td></tr>`;
+  } else {
+    const diasPedidos = est.atras;
+    $('#filas').innerHTML = filas.map((f) => {
+      const m = est.manual[f.sku], calc = aFabricar(f, est.proy), marcado = est.marcados.has(f.sku);
+      const av = avisos(f, diasPedidos);
+      return `<tr class="${marcado ? '' : 'apagada'}">
+        <td><input type="checkbox" data-marca="${esc(f.sku)}" ${marcado ? 'checked' : ''} aria-label="Incluir en el reporte"></td>
+        <td>${esc(f.nombre || '(sin nombre)')}<div class="sku">${esc(f.sku)}</div>${av.map((t) => `<span class="av">⚠ ${esc(t)}</span>`).join('')}</td>
+        <td class="r num">${nf(f.ventas)}</td>
+        <td class="r num"><div class="sku">dep. <b>${nf(f.dias_stock_dep)}</b> de ${nf(f.dias_periodo)}</div><div class="sku">Full <b>${nf(f.dias_stock_full)}</b> de ${nf(f.dias_periodo)}</div></td>
+        <td class="r num"><b>${nf(velSemana(f), 1)}</b><div class="sku">dep. ${nf(velSemanaDep(f), 1)}</div><div class="sku">Full ${nf(velSemanaFull(f), 1)}</div></td>
+        <td class="r num">${nf(proyeccion(f, est.proy))}</td>
+        <td class="r num" title="Depósito ${nf(f.stock_deposito)} · Full ${nf(f.stock_full)}">${nf(stockHoy(f))}<div class="sku">dep. ${nf(f.stock_deposito)} · Full ${nf(f.stock_full)}</div></td>
+        <td class="r"><input class="fab ${m != null ? 'editado' : ''}" type="number" min="0" inputmode="numeric" data-fab="${esc(f.sku)}" value="${m ?? calc}" aria-label="A fabricar" title="${m != null ? `Cambiado a mano (el cálculo da ${calc})` : 'Lo podés cambiar a mano'}"></td>
+        <td><button class="btn sm" type="button" data-quitar="${esc(f.sku)}" title="Quitar de la lista" aria-label="Quitar">✕</button></td></tr>`;
+    }).join('');
+  }
+  const n = filas.filter((f) => est.marcados.has(f.sku)).length;
+  $('#todos').checked = !!filas.length && n === filas.length;
+  $('#todos').indeterminate = n > 0 && n < filas.length;
+  $('#marcadosTxt').textContent = filas.length ? `${n} de ${filas.length} marcado${filas.length === 1 ? '' : 's'} para el reporte` : '';
+  $('#xls').disabled = $('#pdf').disabled = !n;
+  $('#vaciar').hidden = !filas.length;
+}
+
+$('#filas').onchange = (e) => {
+  const c = e.target.closest('[data-marca]');
+  if (c) { c.checked ? est.marcados.add(c.dataset.marca) : est.marcados.delete(c.dataset.marca); guardar(); pintar(); return; }
+  const i = e.target.closest('[data-fab]');
+  if (i) {
+    const f = datos.filas.find((x) => x.sku === i.dataset.fab), v = Math.round(+i.value);
+    if (i.value === '' || !Number.isFinite(v) || v < 0 || v === aFabricar(f, est.proy)) delete est.manual[f.sku];
+    else est.manual[f.sku] = v;
+    guardar(); pintar();
+  }
+};
+$('#filas').onclick = (e) => {
+  const b = e.target.closest('[data-quitar]');
+  if (!b) return;
+  const s = b.dataset.quitar;
+  est.skus = est.skus.filter((x) => x !== s); est.marcados.delete(s); delete est.manual[s];
+  datos.filas = datos.filas.filter((f) => f.sku !== s);
+  guardar(); pintar(); pintarBusqueda();
+};
+$('#todos').onchange = (e) => { for (const f of datos.filas) e.target.checked ? est.marcados.add(f.sku) : est.marcados.delete(f.sku); guardar(); pintar(); };
+$('#vaciar').onclick = () => {
+  if (!confirm('¿Quitar todos los productos de la lista?')) return;
+  est.skus = []; est.marcados = new Set(); est.manual = {}; datos.filas = []; guardar(); pintar(); pintarBusqueda();
+};
+
+// ---------- Reporte ----------
+const hoyTxt = () => new Date().toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+const nombreArchivo = (ext) => `Fabricacion ${new Date().toLocaleDateString('en-CA')}.${ext}`;
+const textoPeriodo = () => $('#periodo').textContent;
+const marcadas = () => filasReporte(ordenadas().filter((f) => est.marcados.has(f.sku)), est.proy, est.manual);
+const COLS = () => ['SKU', 'Producto', tituloVentas(), 'Ventas depósito', 'Ventas Full', 'Días con stock depósito', 'Días con stock Full', 'Días del período',
+  'Vel. semanal *', 'Vel. semanal depósito', 'Vel. semanal Full', `Proyección ${est.proy} días`, 'Stock hoy depósito', 'Stock hoy Full', 'A fabricar'];
+
+function bajar(blob, nombre) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = nombre;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+$('#xls').onclick = () => {
+  const rs = marcadas();
+  const filas = [
+    [{ v: `Fabricación — ${hoyTxt()}` }], [{ v: textoPeriodo() }], [],
+    COLS().map((v) => ({ v, s: 1 })),
+    ...rs.map((r) => [r.sku, r.nombre, r.ventas, r.ventas_dep, r.ventas_full, r.dias_stock_dep, r.dias_stock_full, r.dias_periodo,
+      r.vel_semana, r.vel_dep, r.vel_full, r.proyeccion, r.stock_deposito, r.stock_full, r.a_fabricar].map((v) => ({ v, s: 4 }))),
+    ['Total', '', ...['ventas', 'ventas_dep', 'ventas_full'].map((k) => rs.reduce((s, r) => s + r[k], 0)), '', '', '', '', '', '',
+      ...['proyeccion', 'stock_deposito', 'stock_full', 'a_fabricar'].map((k) => rs.reduce((s, r) => s + r[k], 0))].map((v) => ({ v, s: 1 })),
+    [], [{ v: NOTA_VEL }],
+  ];
+  bajar(libro({ anchos: [30, 52, 12, 12, 10, 14, 12, 11, 12, 13, 11, 14, 13, 11, 11], filas }, 'Fabricación'), nombreArchivo('xlsx'));
+};
+
+$('#pdf').onclick = () => {
+  const rs = marcadas();
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ orientation: 'landscape' });
+  if (typeof LOGO_PDF_BASE64 !== 'undefined') doc.addImage(LOGO_PDF_BASE64, 'PNG', 14, 8, 50, 8.63);
+  doc.setFontSize(15); doc.text(`Fabricación — ${hoyTxt()}`, 14, 28);
+  doc.setFontSize(9); doc.text(doc.splitTextToSize(textoPeriodo(), 268), 14, 34);
+  // x de cada columna (las numéricas alineadas a la derecha).
+  const C = [['SKU', 14, 'l'], ['Producto', 66, 'l'], [est.atras == null ? 'Ventas (hist.)' : `Ventas ${est.atras} d`, 158, 'r'], ['Días c/stock', 178, 'r'], ['Vel./sem.*', 197, 'r'],
+    [`Proy. ${est.proy} d`, 215, 'r'], [['Stock hoy', 'depósito'], 238, 'r'], [['Stock hoy', 'Full'], 261, 'r'], ['A fabricar', 283, 'r']];
+  const cab = (y) => {
+    doc.setFontSize(9); doc.setFont(undefined, 'bold');
+    // Títulos de dos líneas (Stock hoy / depósito): la primera sube para que la segunda quede alineada con el resto.
+    for (const [t, x, a] of C) doc.text(t, x, Array.isArray(t) ? y - 3.8 * (t.length - 1) : y, a === 'r' ? { align: 'right' } : undefined);
+    doc.setFont(undefined, 'normal'); doc.line(14, y + 2, 283, y + 2);
+    return y + 7;
+  };
+  let y = cab(44);
+  for (const r of rs) {
+    doc.setFontSize(8);
+    const sku = doc.splitTextToSize(r.sku, 50), nom = doc.splitTextToSize(r.nombre, 74).slice(0, 2);
+    const alto = Math.max(sku.length, nom.length, 2) * 3.8;
+    if (y + alto > 198) { doc.addPage(); y = cab(16); doc.setFontSize(8); }
+    doc.text(sku, 14, y); doc.setFontSize(9); doc.text(nom, 66, y);
+    // Días con stock y velocidad: depósito y Full en dos líneas (d / F); la velocidad total arriba, en negrita.
+    const vals = [nf(r.ventas), [`d ${r.dias_stock_dep}/${r.dias_periodo}`, `F ${r.dias_stock_full}/${r.dias_periodo}`], null, nf(r.proyeccion), nf(r.stock_deposito), nf(r.stock_full)];
+    vals.forEach((v, i) => { if (v != null) doc.text(v, C[i + 2][1], y, { align: 'right' }); });
+    doc.setFont(undefined, 'bold'); doc.text(nf(r.vel_semana, 1), 197, y, { align: 'right' }); doc.setFont(undefined, 'normal');
+    doc.setFontSize(7); doc.text(`d ${nf(r.vel_dep, 1)} · F ${nf(r.vel_full, 1)}`, 197, y + 3.6, { align: 'right' }); doc.setFontSize(9);
+    doc.setFont(undefined, 'bold'); doc.text(nf(r.a_fabricar), 283, y, { align: 'right' }); doc.setFont(undefined, 'normal');
+    y += alto + 1.5;
+  }
+  if (y + 8 > 198) { doc.addPage(); y = 20; }
+  doc.line(14, y - 2, 283, y - 2); doc.setFont(undefined, 'bold'); doc.setFontSize(9);
+  doc.text(`Total (${rs.length} producto${rs.length === 1 ? '' : 's'})`, 14, y + 3);
+  doc.text(nf(rs.reduce((s, r) => s + r.a_fabricar, 0)), 283, y + 3, { align: 'right' });
+  doc.setFont(undefined, 'normal'); doc.setFontSize(8);
+  if (y + 12 > 205) { doc.addPage(); y = 10; }
+  doc.text(doc.splitTextToSize(NOTA_VEL + ' d = depósito, F = Full.', 268), 14, y + 10);
+  bajar(doc.output('blob'), nombreArchivo('pdf'));
+};
+
+pintarDias();
+pintarBusqueda();
+calcular();
+</script>
+</body>
+</html>

@@ -9,7 +9,7 @@ export const ADMINISTRAN = ["dueno", "admin"];
 export const PERMISO_VENTAS = "rev_ventas";
 /** Sistemas que se pueden tildar (mismas claves que la base y reposicion/dashboard/sistemas.js). "Usuarios y
  *  accesos" no está: queda solo para dueños y administradores. */
-export const SISTEMAS = ["reposicion", "gestion", "logistica", "marketing", "operaciones", "mercadolibre", "recepcion", "kits", "revendedores"];
+export const SISTEMAS = ["reposicion", "gestion", "logistica", "marketing", "operaciones", "mercadolibre", "recepcion", "kits", "revendedores", "fabricacion"];
 export const DOMINIO_USUARIOS = "usuarios.revendedores.pretahome.com.ar";
 const DOMINIO_CHOFERES = "choferes.pretahome.invalid";
 

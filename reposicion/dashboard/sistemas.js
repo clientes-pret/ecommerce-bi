@@ -12,6 +12,7 @@ export const SISTEMAS = [
   ['recepcion', 'Recepción de mercadería'],
   ['kits', 'Generador de Publicaciones ML'],
   ['revendedores', 'Revendedores'],
+  ['fabricacion', 'Fabricación'],
 ];
 
 export const esTotal = (p) => p?.rol === 'dueno' || p?.rol === 'admin';
@@ -24,7 +25,7 @@ const DE_REPOSICION = ['pendientes', 'fechas', 'confirmar', 'ingresos', 'stock']
 export function sistemaDePagina(ruta) {
   const partes = ruta.split('/').filter(Boolean);
   const pagina = (partes.pop() || '').replace(/\.html$/, ''), carpeta = partes.pop();
-  if (carpeta === 'kits' || carpeta === 'logistica' || carpeta === 'marketing' || carpeta === 'revendedores') return carpeta;
+  if (carpeta === 'kits' || carpeta === 'logistica' || carpeta === 'marketing' || carpeta === 'revendedores' || carpeta === 'fabricacion') return carpeta;
   if (carpeta === 'operaciones') return pagina === 'mercadolibre' ? 'mercadolibre' : 'operaciones';
   if (carpeta !== 'proveedores' || pagina === 'usuarios') return null;
   if (pagina === 'recibir') return 'recepcion';

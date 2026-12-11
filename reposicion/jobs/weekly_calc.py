@@ -172,6 +172,37 @@ def _resolver_items_cerrados(config, canal, cfg, rows, item_details):
     return resueltos
 
 
+# Tope de publicaciones viejas a completar por corrida (lotes de 20 contra ML): la primera vez hay miles.
+MAX_ITEMS_SIN_TIPO = 2000
+
+
+def guardar_tipos_ml(config, canal, cfg, item_details):
+    """Guarda en repo_items_ml_cache el tipo (Full o no) de TODAS las publicaciones activas y completa las viejas
+    con ventas que todavía no lo tienen. Lo usa Fabricación (función fab_calcular de la base) para separar la
+    velocidad de depósito y de Full con cualquier período, mismo criterio que core.ml_sales_full_split (el tipo
+    de HOY). Antes la caché solo tenía las cerradas que resolvía _resolver_items_cerrados. No cambia nada del
+    cálculo de reposición: si falla, solo se avisa en el log."""
+    try:
+        filas = [{"item_id": iid, "canal": canal, "sku": core.ml_item_sku(body),
+                  "logistic_type": (body.get("shipping") or {}).get("logistic_type", "")}
+                 for iid, body in item_details.items() if body.get("id")]  # sin los stubs de la caché
+        db.upsert(config, "repo_items_ml_cache", filas, on_conflict="item_id")
+        faltan = db.rpc(config, "fab_items_ml_sin_tipo", {"p_canal": canal}, timeout=120) or []
+        faltan = [f if isinstance(f, str) else next(iter(f.values())) for f in faltan]
+        nuevos = {}
+        if faltan:
+            token = core.ml_ensure_token(canal, cfg)
+            nuevos = core.ml_items_by_ids(token, faltan[:MAX_ITEMS_SIN_TIPO])
+            db.upsert(config, "repo_items_ml_cache", [
+                {"item_id": iid, "canal": canal, "sku": core.ml_item_sku(body),
+                 "logistic_type": (body.get("shipping") or {}).get("logistic_type", "")}
+                for iid, body in nuevos.items()], on_conflict="item_id")
+        core.tnlog(f"  {canal}: tipo Full/no guardado de {len(filas)} publicaciones activas; "
+                   f"{len(faltan)} viejas sin tipo, {len(nuevos)} resueltas ahora")
+    except Exception as e:
+        core.tnlog(f"  {canal}: no pude guardar el tipo de las publicaciones (Fabricación): {e}")
+
+
 def _solo_recientes(orders, campo_fecha):
     """Órdenes de los últimos core.RECENT_DAYS días (para el ritmo reciente de
     core.build_rows). `campo_fecha` es la clave con el timestamp de creación."""
@@ -240,6 +271,7 @@ def fetch_all_hybrid(config):
         if canal not in results:
             continue
         rows = _ventas_rows(config, canal, core.DATE_FROM_STR)
+        guardar_tipos_ml(config, canal, channels[canal], results[canal]["item_details"])
         resueltos = _resolver_items_cerrados(config, canal, channels[canal], rows, results[canal]["item_details"])
         results[canal]["item_details"].update(resueltos)
         fake_orders = _fake_ml_orders_from_rows(rows)
