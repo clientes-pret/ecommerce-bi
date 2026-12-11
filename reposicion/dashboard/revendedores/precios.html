@@ -164,7 +164,7 @@ function pintar() {
   ${faltan > 0 ? `<section class="card" style="background:#FFF1C2;border-color:#EBD58A"><b>Todavía se están calculando los precios:</b> ${num.format(Number(av.calculadas || 0))} de ${num.format(Number(av.activas || 0))} publicaciones. Se completan solas en un rato; actualizá la página para ver las nuevas.</section>` : ''}
   <div class="row wrapRow between" style="margin-bottom:12px">
     ${MARGEN ? `<div class="seg" role="group" aria-label="Margen de hoy"><button type="button" data-tramo="" aria-pressed="${!tramo}">Todas (${num.format(filas(false).length)})</button>${Object.entries(TRAMOS).map(([t, [txt]]) => `<button type="button" data-tramo="${t}" aria-pressed="${tramo === t}">${txt} (${num.format(filas(false).filter((f) => enTramo(f, t)).length)})</button>`).join('')}</div>`
-      : admin ? `<div class="seg" role="group" aria-label="Qué ver">${Object.entries(VISTAS).map(([v, t]) => `<button type="button" data-vista="${v}" aria-pressed="${v === vista}">${t} (${num.format(datos.totales[v] || 0)})</button>`).join('')}</div>` : '<span></span>'}
+      : admin ? `<div class="seg" role="group" aria-label="Qué ver">${Object.entries(VISTAS).filter(([v]) => v !== 'margen').map(([v, t]) => `<button type="button" data-vista="${v}" aria-pressed="${v === vista}">${t} (${num.format(datos.totales[v] || 0)})</button>`).join('')}</div>` : '<span></span>'}
     <span class="muted small">${av.mas_nuevo ? `Último cálculo: ${fechaHora(av.mas_nuevo)}` : ''} <button class="btn sm" id="recargar">Actualizar</button></span></div>
   <section class="card tabla">
     <div class="cab"><div><h2>${VISTAS[vista]}</h2><span class="muted">${vista === 'margen'
