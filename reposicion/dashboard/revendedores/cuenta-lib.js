@@ -26,3 +26,21 @@ export function resumirCuenta(ventas, pagos, semanaVenta, semanaPago) {
   for (const g of pagos) for (const x of [total, sem(semanaPago(g.fecha))]) x.pagado += Number(g.monto) || 0;
   return { total: cerrar(total), semanas: [...semanas.values()].map(cerrar).sort((a, b) => (a.k < b.k ? 1 : -1)) };
 }
+
+/** Líneas de la orden de compra de una semana (lunes `k`): las mismas ventas que suman al costo de esa semana
+ *  (confirmadas), agrupadas por producto y precio mayorista. Las que todavía no tienen precio quedan aparte
+ *  (`sinPrecio`) y no suman al total. */
+export function lineasOC(ventas, k, semanaVenta) {
+  const por = new Map(), sinPrecio = new Map();
+  for (const v of ventas) {
+    if (v.estado !== 'descontada' || semanaVenta(v.creado_at) !== k) continue;
+    const q = Number(v.cantidad) || 0, precio = v.precio_mayorista == null ? null : Number(v.precio_mayorista);
+    const destino = precio == null ? sinPrecio : por, clave = `${v.sku}|${precio}`;
+    if (!destino.has(clave)) destino.set(clave, { sku: v.sku, producto: v.titulo || v.sku, cantidad: 0, precio, subtotal: 0 });
+    const l = destino.get(clave);
+    l.cantidad += q; if (precio != null) l.subtotal += q * precio;
+  }
+  const orden = (a, b) => String(a.producto).localeCompare(String(b.producto), 'es', { sensitivity: 'base' }) || String(a.sku).localeCompare(String(b.sku)) || (a.precio ?? 0) - (b.precio ?? 0);
+  const lineas = [...por.values()].sort(orden);
+  return { lineas, sinPrecio: [...sinPrecio.values()].sort(orden), unidades: lineas.reduce((s, l) => s + l.cantidad, 0), total: lineas.reduce((s, l) => s + l.subtotal, 0) };
+}
