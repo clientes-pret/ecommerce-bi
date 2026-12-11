@@ -489,6 +489,43 @@ async function patchPedidoItems(id: string, req: Request) {
   return json({ ok: true });
 }
 
+// "Pasar todo a Depósito" (Pedidos hechos): en un pedido 'enviado', cada línea de
+// Full sin entregar se suma a la de Depósito del mismo SKU (y se borra), o pasa a
+// ser de Depósito si ese SKU no tenía línea de Depósito. Lo ya recibido no se toca.
+async function postTodoDeposito(id: string) {
+  const { data: pedido, error: getError } = await supabase
+    .from("repo_pedidos").select("estado").eq("id", id).maybeSingle();
+  if (getError) throw getError;
+  if (!pedido) return json({ error: "Pedido no encontrado" }, 404);
+  if (pedido.estado !== "enviado") {
+    return json({ error: "Solo se puede cambiar el destino de un pedido en estado 'enviado'" }, 400);
+  }
+  const { data: items, error } = await supabase.from("repo_pedido_items")
+    .select("id,sku,destino,cantidad_pedida,cantidad_recibida,recibido_completo")
+    .eq("pedido_id", id);
+  if (error) throw error;
+  const abierta = (i: { recibido_completo: boolean; cantidad_recibida: number | null }) =>
+    !i.recibido_completo && !((i.cantidad_recibida ?? 0) > 0);
+  let movidas = 0;
+  for (const f of (items ?? []).filter((i) => i.destino !== "deposito" && abierta(i))) {
+    const dep = (items ?? []).find((i) => i.sku === f.sku && i.destino === "deposito" && !i.recibido_completo);
+    if (dep) {
+      dep.cantidad_pedida += f.cantidad_pedida;
+      const { error: e1 } = await supabase.from("repo_pedido_items")
+        .update({ cantidad_pedida: dep.cantidad_pedida }).eq("id", dep.id).eq("pedido_id", id);
+      if (e1) throw e1;
+      const { error: e2 } = await supabase.from("repo_pedido_items").delete().eq("id", f.id).eq("pedido_id", id);
+      if (e2) throw e2;
+    } else {
+      const { error: e3 } = await supabase.from("repo_pedido_items")
+        .update({ destino: "deposito" }).eq("id", f.id).eq("pedido_id", id);
+      if (e3) throw e3;
+    }
+    movidas++;
+  }
+  return json({ ok: true, movidas });
+}
+
 // Cierre manual de líneas ("✓ Recibido" en Pedidos). Las entregas las carga el
 // usuario: la detección automática (reposicion/recepciones.py) solo sugiere.
 async function postRecibirItems(id: string, req: Request) {
@@ -751,6 +788,9 @@ Deno.serve(async (req) => {
     }
     if (req.method === "POST" && parts[0] === "pedidos" && parts[2] === "proveedor") {
       return await postCambiarProveedor(decodeURIComponent(parts[1]), req);
+    }
+    if (req.method === "POST" && parts[0] === "pedidos" && parts[2] === "todo-deposito") {
+      return await postTodoDeposito(decodeURIComponent(parts[1]));
     }
     if (req.method === "PATCH" && parts[0] === "pedidos" && parts[2] === "items") {
       return await patchPedidoItems(decodeURIComponent(parts[1]), req);

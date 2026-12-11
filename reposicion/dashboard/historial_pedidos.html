@@ -181,6 +181,7 @@ function renderPedido(p) {
         ${selectorUnidad(p.unidad_medida || "unidades", !editable)}
         <button class="secondary btn-descargar-pdf">⬇️ Descargar PDF</button>
         ${editable ? `<button class="secondary btn-guardar-cantidades">💾 Guardar cambios</button>` : ""}
+        ${editable && (p.items || []).some((i) => i.destino !== "deposito" && !i.recibido_completo && !(i.cantidad_recibida > 0)) ? `<button class="secondary btn-todo-deposito" title="Suma lo pedido para Full a Depósito en cada producto">🏠 Pasar todo a Depósito</button>` : ""}
         ${cancelable ? `<button class="secondary btn-cancelar-pedido">🗑️ Cancelar pedido</button>` : ""}
       </div>
     </div>
@@ -274,6 +275,22 @@ function renderPedido(p) {
       }
     });
   }
+
+  el.querySelector(".btn-todo-deposito")?.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    const btn = e.currentTarget;
+    const full = (p.items || []).filter((i) => i.destino !== "deposito" && !i.recibido_completo && !(i.cantidad_recibida > 0));
+    const u = full.reduce((s, i) => s + (i.cantidad_pedida || 0), 0);
+    if (!confirm(`¿Pasar todo a Depósito?\n\n${u} u. de ${full.length} producto${full.length === 1 ? "" : "s"} pedidas para Full se suman a Depósito. Full queda vacío en esta OC.\n\nSi cambiaste cantidades y no las guardaste, se pierden.`)) return;
+    btn.disabled = true;
+    try {
+      await apiFetch(`/pedidos/${p.id}/todo-deposito`, { method: "POST", body: "{}" });
+      cargar();
+    } catch (err) {
+      alert(`No se pudo pasar a Depósito: ${err.message}`);
+      btn.disabled = false;
+    }
+  });
 
   const btnCancelar = el.querySelector(".btn-cancelar-pedido");
   if (btnCancelar) {
