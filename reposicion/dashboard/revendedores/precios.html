@@ -143,7 +143,7 @@ function filaHTML(f) {
       <a href="${esc(f.permalink || '#')}" target="_blank" rel="noopener">${esc(f.ml_item_id)} ↗</a></div></th>
     ${MARGEN ? `<td data-label="Ventas 7 días" class="num">${num.format(f.ventas_7d ?? 0)}</td><td data-label="Stock" class="num">${f.stock == null ? '<span class="muted">—</span>' : num.format(f.stock)}</td>` : ''}
     <td data-label="Precio hoy" class="num"><b>${peso0(f.precio)}</b>${promo ? `<div class="detalle warn-t">con promoción (lista ${peso0(f.precio_lista)})</div>` : ''}
-      ${admin ? `<div class="detalle">${pretTxt(f)}${refPret(f) ? `<br>${vsPret(f.precio, refPret(f))}` : ''}</div>` : ''}</td>
+      ${admin && !MARGEN ? `<div class="detalle">${pretTxt(f)}${refPret(f) ? `<br>${vsPret(f.precio, refPret(f))}` : ''}</div>` : ''}</td>
     <td data-label="Hoy por unidad">${f.queda == null ? `<span class="muted small">${esc(f.problema || 'sin calcular')}</span>` : `${quedaTxt(f.queda, f.precio)}
       <div class="detalle">${cargoTxt(f)}<br>${f.envio ? `Envío ${peso0(f.envio)}${paqueteTxt(f.paquete)}<br>` : ''}${Number(f.impuestos) ? `Impuestos ${peso0(f.impuestos)}<br>` : ''}${admin ? 'Mayorista' : 'Tu costo'} ${peso0(f.costo)}</div>`}</td>
     <td class="full" data-label="Precio nuevo">${h ? `<div class="${h.ok ? 'pos' : 'neg'} small">${esc(h.texto)}</div>` : ''}${h?.ok || f.costo == null ? '' : `<div class="ops">${opciones}
