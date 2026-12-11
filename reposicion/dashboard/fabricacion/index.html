@@ -270,46 +270,36 @@ $('#xls').onclick = () => {
   bajar(libro({ anchos: [30, 52, 12, 12, 10, 14, 12, 11, 12, 13, 11, 14, 13, 11, 11], filas }, 'Fabricación'), nombreArchivo('xlsx'));
 };
 
+// PDF = orden de producción para el taller (pedido del usuario 11/12/2026): solo SKU, producto y cuánto producir.
+// Los números de ventas, stock y velocidad quedan en la pantalla y en el Excel.
 $('#pdf').onclick = () => {
   const rs = marcadas();
   const { jsPDF } = window.jspdf;
-  const doc = new jsPDF({ orientation: 'landscape' });
+  const doc = new jsPDF();
+  const DER = 196, PIE = 285;
   if (typeof LOGO_PDF_BASE64 !== 'undefined') doc.addImage(LOGO_PDF_BASE64, 'PNG', 14, 8, 50, 8.63);
-  doc.setFontSize(15); doc.text(`Fabricación — ${hoyTxt()}`, 14, 28);
-  doc.setFontSize(9); doc.text(doc.splitTextToSize(textoPeriodo(), 268), 14, 34);
-  // x de cada columna (las numéricas alineadas a la derecha).
-  const C = [['SKU', 14, 'l'], ['Producto', 66, 'l'], [est.atras == null ? 'Ventas (hist.)' : `Ventas ${est.atras} d`, 158, 'r'], ['Días c/stock', 178, 'r'], ['Vel./sem.*', 197, 'r'],
-    [`Proy. ${est.proy} d`, 215, 'r'], [['Stock hoy', 'depósito'], 238, 'r'], [['Stock hoy', 'Full'], 261, 'r'], ['A fabricar', 283, 'r']];
+  doc.setFontSize(15); doc.text(`Orden de producción — ${hoyTxt()}`, 14, 28);
   const cab = (y) => {
-    doc.setFontSize(9); doc.setFont(undefined, 'bold');
-    // Títulos de dos líneas (Stock hoy / depósito): la primera sube para que la segunda quede alineada con el resto.
-    for (const [t, x, a] of C) doc.text(t, x, Array.isArray(t) ? y - 3.8 * (t.length - 1) : y, a === 'r' ? { align: 'right' } : undefined);
-    doc.setFont(undefined, 'normal'); doc.line(14, y + 2, 283, y + 2);
-    return y + 7;
+    doc.setFontSize(10); doc.setFont(undefined, 'bold');
+    doc.text('SKU', 14, y); doc.text('Producto', 74, y); doc.text('A producir', DER, y, { align: 'right' });
+    doc.setFont(undefined, 'normal'); doc.line(14, y + 2, DER, y + 2);
+    return y + 8;
   };
-  let y = cab(44);
+  let y = cab(40);
   for (const r of rs) {
-    doc.setFontSize(8);
-    const sku = doc.splitTextToSize(r.sku, 50), nom = doc.splitTextToSize(r.nombre, 74).slice(0, 2);
-    const alto = Math.max(sku.length, nom.length, 2) * 3.8;
-    if (y + alto > 198) { doc.addPage(); y = cab(16); doc.setFontSize(8); }
-    doc.text(sku, 14, y); doc.setFontSize(9); doc.text(nom, 66, y);
-    // Días con stock y velocidad: depósito y Full en dos líneas (d / F); la velocidad total arriba, en negrita.
-    const vals = [nf(r.ventas), [`d ${r.dias_stock_dep}/${r.dias_periodo}`, `F ${r.dias_stock_full}/${r.dias_periodo}`], null, nf(r.proyeccion), nf(r.stock_deposito), nf(r.stock_full)];
-    vals.forEach((v, i) => { if (v != null) doc.text(v, C[i + 2][1], y, { align: 'right' }); });
-    doc.setFont(undefined, 'bold'); doc.text(nf(r.vel_semana, 1), 197, y, { align: 'right' }); doc.setFont(undefined, 'normal');
-    doc.setFontSize(7); doc.text(`d ${nf(r.vel_dep, 1)} · F ${nf(r.vel_full, 1)}`, 197, y + 3.6, { align: 'right' }); doc.setFontSize(9);
-    doc.setFont(undefined, 'bold'); doc.text(nf(r.a_fabricar), 283, y, { align: 'right' }); doc.setFont(undefined, 'normal');
-    y += alto + 1.5;
+    doc.setFontSize(9);
+    const sku = doc.splitTextToSize(r.sku, 56), nom = doc.splitTextToSize(r.nombre, 92);
+    const alto = Math.max(sku.length, nom.length) * 4.2;
+    if (y + alto > PIE) { doc.addPage(); y = cab(16); doc.setFontSize(9); }
+    doc.text(sku, 14, y); doc.setFontSize(10); doc.text(nom, 74, y);
+    doc.setFont(undefined, 'bold'); doc.text(nf(r.a_fabricar), DER, y, { align: 'right' }); doc.setFont(undefined, 'normal');
+    y += alto + 2.5;
   }
-  if (y + 8 > 198) { doc.addPage(); y = 20; }
-  doc.line(14, y - 2, 283, y - 2); doc.setFont(undefined, 'bold'); doc.setFontSize(9);
-  doc.text(`Total (${rs.length} producto${rs.length === 1 ? '' : 's'})`, 14, y + 3);
-  doc.text(nf(rs.reduce((s, r) => s + r.a_fabricar, 0)), 283, y + 3, { align: 'right' });
-  doc.setFont(undefined, 'normal'); doc.setFontSize(8);
-  if (y + 12 > 205) { doc.addPage(); y = 10; }
-  doc.text(doc.splitTextToSize(NOTA_VEL + ' d = depósito, F = Full.', 268), 14, y + 10);
-  bajar(doc.output('blob'), nombreArchivo('pdf'));
+  if (y + 8 > PIE) { doc.addPage(); y = 20; }
+  doc.line(14, y - 2, DER, y - 2); doc.setFont(undefined, 'bold'); doc.setFontSize(10);
+  doc.text(`Total (${rs.length} producto${rs.length === 1 ? '' : 's'})`, 14, y + 4);
+  doc.text(nf(rs.reduce((s, r) => s + r.a_fabricar, 0)), DER, y + 4, { align: 'right' });
+  bajar(doc.output('blob'), `Orden de produccion ${new Date().toLocaleDateString('en-CA')}.pdf`);
 };
 
 pintarDias();
