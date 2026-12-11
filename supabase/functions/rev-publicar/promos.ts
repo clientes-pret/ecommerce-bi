@@ -116,12 +116,21 @@ export function rangoDeError(mensaje: string): { min: number; max: number } | nu
   return m ? { min: Number(m[1]) + 1, max: Number(m[2]) - 1 } : null;
 }
 
+/** Campañas con precio aparte para compradores con nivel alto de Mercado Puntos (`top_deal_price`). */
+export const CON_LEALTAD = new Set(["DEAL", "MARKETPLACE_CAMPAIGN"]);
+/** ML exige que ese precio sea al menos 3 % más bajo que el de la promoción (LOYALTY_PRICE_DIFF_TOO_LOW, 11/12/2026);
+ *  nunca por debajo del mínimo que acepta la campaña. */
+export function precioLealtad(tipo: string, precio: number | null, minimo: number | null): number | null {
+  if (!CON_LEALTAD.has(tipo) || !precio) return null;
+  return Math.max(Math.floor(precio * 0.97), Math.ceil(minimo ?? 0));
+}
+
 /** Cuerpo de POST /seller-promotions/items/{id}?app_version=v2 según el tipo. */
-export function cuerpoEntrar(p: { tipo: string; promotion_id: string | null; offer_id: string | null }, precio: number | null, stock: number | null): Record<string, unknown> {
+export function cuerpoEntrar(p: { tipo: string; promotion_id: string | null; offer_id: string | null; precio_min?: number | null }, precio: number | null, stock: number | null): Record<string, unknown> {
   const b: Record<string, unknown> = { promotion_type: p.tipo };
-  if (p.tipo === "DEAL" || p.tipo === "MARKETPLACE_CAMPAIGN") {
+  if (CON_LEALTAD.has(p.tipo)) {
     b.promotion_id = p.promotion_id;
-    if (precio) { b.deal_price = precio; b.top_deal_price = precio; }
+    if (precio) { b.deal_price = precio; b.top_deal_price = precioLealtad(p.tipo, precio, p.precio_min ?? null); }
   } else if (conStock(p.tipo)) {
     // Como lo manda el sistema de Pret (probado): precio y stock, sin promotion_id.
     b.deal_price = precio;

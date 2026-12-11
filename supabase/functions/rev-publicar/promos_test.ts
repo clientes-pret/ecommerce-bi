@@ -1,5 +1,5 @@
 import { assertEquals } from "jsr:@std/assert@1";
-import { aporteML, claveDe, type Config, cuerpoEntrar, decidir, deduplicar, leerConfig, POR_AUTO, precioDe, puedeVerPromos, rangoDeError, stockRelampago } from "./promos.ts";
+import { aporteML, claveDe, type Config, cuerpoEntrar, decidir, deduplicar, leerConfig, POR_AUTO, precioDe, precioLealtad, puedeVerPromos, rangoDeError, stockRelampago } from "./promos.ts";
 
 const cfg = (x: Partial<Config> = {}): Config => ({ margen_min: 10, auto: true, relampago: "manual", relampago_fijo: null, ...x });
 
@@ -61,7 +61,11 @@ Deno.test("stockRelampago: mínimo, fijo y máximo dentro del rango y del dispon
 });
 
 Deno.test("cuerpoEntrar según el tipo", () => {
-  assertEquals(cuerpoEntrar({ tipo: "DEAL", promotion_id: "P", offer_id: null }, 900, null), { promotion_type: "DEAL", promotion_id: "P", deal_price: 900, top_deal_price: 900 });
+  assertEquals(cuerpoEntrar({ tipo: "DEAL", promotion_id: "P", offer_id: null }, 900, null), { promotion_type: "DEAL", promotion_id: "P", deal_price: 900, top_deal_price: 873 });
+  // Caso real (11/12): 59.392,10 → 57.610 (más de 3 % abajo); nunca debajo del mínimo de la campaña.
+  assertEquals(precioLealtad("DEAL", 59392.1, 12503.6), 57610);
+  assertEquals(precioLealtad("DEAL", 1000, 990), 990);
+  assertEquals(precioLealtad("LIGHTNING", 1000, null), null);
   assertEquals(cuerpoEntrar({ tipo: "LIGHTNING", promotion_id: null, offer_id: "O" }, 800, 6), { promotion_type: "LIGHTNING", deal_price: 800, stock: 6 });
   assertEquals(cuerpoEntrar({ tipo: "SMART", promotion_id: "P", offer_id: "O" }, 850, null), { promotion_type: "SMART", promotion_id: "P", offer_id: "O" });
 });
