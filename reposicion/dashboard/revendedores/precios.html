@@ -44,7 +44,7 @@ if (MARGEN && !veMargenes(sesion)) { location.replace('precios.html'); throw new
 navRev(sesion, MARGEN ? 'margenes' : 'precios');
 const admin = sesion.tipo === 'admin';
 const POR_PAG = 50, TANDA = 20;
-const VISTAS = { pierde: 'Pierden plata', bajo: 'Más de 10 % debajo de Pret', margen: 'Publicaciones activas' };
+const VISTAS = { pierde: 'Ganan menos de 10 %', bajo: 'Más de 10 % debajo de Pret', margen: 'Publicaciones activas' };
 const TIPO = { gold_special: 'Clásica', gold_pro: 'Premium' };
 const NOMBRE_OP = { ganancia: 'Ganar 10 %', margen20: 'Ganar 20 %', margen30: 'Ganar 30 %', bajo33: 'Bajar a $ 32.999', pret: 'Precio final de Pret a Home' };
 
@@ -170,7 +170,7 @@ function pintar() {
     <div class="cab"><div><h2>${VISTAS[vista]}</h2><span class="muted">${vista === 'margen'
       ? `Todas ${admin ? 'las publicaciones vinculadas activas de los revendedores' : 'tus publicaciones vinculadas activas'}. Ventas: unidades de los últimos 7 días. Stock: el que tiene hoy la publicación en Mercado Libre. El margen es lo que queda por venta (después de la comisión, el cargo fijo y el envío de Mercado Libre${datos.impuestos_pct ? ` y ${num.format(datos.impuestos_pct)} % de impuestos` : ''}, y ${admin ? 'el precio mayorista' : 'tu costo'}) sobre el precio de venta.`
       : vista === 'pierde'
-      ? `Con la comisión, el cargo fijo y el envío que cobra Mercado Libre${datos.impuestos_pct ? `, ${num.format(datos.impuestos_pct)} % de impuestos` : ''} y ${admin ? 'el precio mayorista' : 'tu costo'}, cada venta de estas publicaciones deja pérdida.${datos.impuestos_pct ? '' : ' No se descuentan impuestos.'}`
+      ? `Con la comisión, el cargo fijo y el envío que cobra Mercado Libre${datos.impuestos_pct ? `, ${num.format(datos.impuestos_pct)} % de impuestos` : ''} y ${admin ? 'el precio mayorista' : 'tu costo'}, cada venta de estas publicaciones deja menos del 10 % del precio, o pérdida (primero las que más pierden).${datos.impuestos_pct ? '' : ' No se descuentan impuestos.'}`
       : 'Publicadas más de 10 % por debajo del precio final (con su promoción) de la publicación más barata de Pret a Home para el mismo producto. El precio de lista de Pret se muestra al lado.'}</span></div></div>
     <div class="filtros"><input type="search" id="busca" placeholder="Buscar por producto, SKU o publicación" value="${esc(busca)}">
       ${MARGEN ? `<select id="orden" aria-label="Ordenar">${Object.entries(ORDENES).map(([v, [t]]) => `<option value="${v}" ${orden === v ? 'selected' : ''}>Ordenar: ${t}</option>`).join('')}</select>` : ''}

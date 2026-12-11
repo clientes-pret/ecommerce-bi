@@ -260,7 +260,10 @@ export async function listaPrecios(vista: "pierde" | "bajo" | "margen", revId: n
   const filas: Record<string, unknown>[] = [];
   for (let desde = 0;; desde += 1000) {
     let q = supabase.from("rev_precios_analisis").select("*").eq("estado_ml", "active");
-    if (vista !== "margen") q = q.eq(vista === "pierde" ? "pierde" : "bajo_pret", true);
+    // «Precios bajos» (pierde): todo lo que deja menos de GANANCIA_PANEL % por venta, perdidas incluidas (pedido del
+    // usuario, 10/12/2026; antes solo las que perdían plata). Sin cuenta calculada (queda_pct nulo) no entra.
+    if (vista === "pierde") q = q.lt("queda_pct", GANANCIA_PANEL);
+    else if (vista === "bajo") q = q.eq("bajo_pret", true);
     if (vista !== "pierde") q = q.eq("version", VERSION_ANALISIS);   // lo viejo se comparaba con el precio de lista: se espera al cálculo nuevo
     if (revId != null) q = q.eq("revendedor_id", revId);
     const { data, error } = await q.order("revendedor_id").order("ml_item_id").range(desde, desde + 999);
@@ -269,7 +272,8 @@ export async function listaPrecios(vista: "pierde" | "bajo" | "margen", revId: n
     if (!data || data.length < 1000) break;
   }
   const contar = async (col: string) => {
-    let q = supabase.from("rev_precios_analisis").select("ml_item_id", { count: "exact", head: true }).eq("estado_ml", "active").eq(col, true);
+    let q = supabase.from("rev_precios_analisis").select("ml_item_id", { count: "exact", head: true }).eq("estado_ml", "active");
+    q = col === "pierde" ? q.lt("queda_pct", GANANCIA_PANEL) : q.eq(col, true);
     if (col === "bajo_pret") q = q.eq("version", VERSION_ANALISIS);
     if (revId != null) q = q.eq("revendedor_id", revId);
     return (await q).count ?? 0;
