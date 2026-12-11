@@ -100,6 +100,17 @@ async function guardarVinculos(rev: Rev, catalogo: Mapa, vinculos: VinculoML[], 
   cuentas.sin_reconocer += plan.sin_reconocer;
 }
 
+/** Anota como cerradas las publicaciones que ML cerró. La vinculación no las vincula (no se pueden reactivar ni vender),
+ *  pero antes tampoco les actualizaba el estado: seguían figurando «activas» para siempre y rev-sync les mandaba stock
+ *  que ML rechaza (10/12/2026: 17 publicaciones, HTTP 400 cada 5 minutos). No toca SKU ni vínculo ni borra filas. */
+async function marcarCerradas(revId: number, ids: string[]): Promise<void> {
+  for (let i = 0; i < ids.length; i += 100) {
+    const { error } = await supabase.from("rev_publicaciones").update({ estado_ml: "closed" })
+      .eq("revendedor_id", revId).in("ml_item_id", ids.slice(i, i + 100)).or("estado_ml.is.null,estado_ml.neq.closed");
+    if (error) throw new Error(`rev_publicaciones cerradas: ${error.message}`);
+  }
+}
+
 /** Una tanda: lee las próximas publicaciones (o, al final, resuelve las que quedaron esperando) y guarda. */
 async function hacerTanda(rev: Rev, catalogo: Mapa, anterior: Paso | null, limite: number): Promise<Paso> {
   const token = await tokenValido(supabase, rev);
@@ -125,6 +136,7 @@ async function hacerTanda(rev: Rev, catalogo: Mapa, anterior: Paso | null, limit
     // En cuentas mixtas, una publicación recién creada todavía puede estar siendo anotada por rev-publicar: si se la
     // anotara acá primero quedaría sin vincular para siempre, así que se deja para la próxima corrida.
     const abiertas = items.filter((it) => it.status !== "closed" && !(rev.sistema_mixto && recienCreada(it, Date.now())));
+    await marcarCerradas(rev.id, items.filter((it) => it.status === "closed").map((it) => it.id));
     const { listas, pendientes } = separar(abiertas.flatMap(vinculosDeItem));
     paso.pendientes.push(...pendientes);
     await guardarVinculos(rev, catalogo, listas, paso.cuentas);
