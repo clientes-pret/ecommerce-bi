@@ -111,6 +111,30 @@ async function marcarCerradas(revId: number, ids: string[]): Promise<void> {
   }
 }
 
+/** La lista de publicaciones de ML (`items/search`) no trae las cerradas, así que `marcarCerradas` nunca las veía
+ *  (10/12/2026: Florinda 1.123 en ML contra 1.179 guardadas). Las que tenemos como no cerradas y ML ya no lista se leen
+ *  de a una y se les guarda el estado real; solo cambia `estado_ml`. */
+async function actualizarFueraDeLista(revId: number, token: string, enLista: string[], limite: number): Promise<number> {
+  const vistas = new Set(enLista);
+  const guardadas = await leerTodo<{ ml_item_id: string }>("rev_publicaciones", "ml_item_id", "id",
+    (q) => q.eq("revendedor_id", revId).or("estado_ml.is.null,estado_ml.neq.closed"));
+  const faltan = [...new Set(guardadas.map((g) => g.ml_item_id).filter((id) => id && !vistas.has(id)))];
+  if (!faltan.length) return 0;
+  const items = await leerDetalles(faltan, "id,status", { get: <T>(ruta: string) => mlGet<T>(token, ruta), dormir }, limite);
+  const porEstado = new Map<string, string[]>();
+  for (const it of items) if (it.status) porEstado.set(it.status, [...(porEstado.get(it.status) ?? []), it.id]);
+  let n = 0;
+  for (const [estado, ids] of porEstado) {
+    for (let i = 0; i < ids.length; i += 100) {
+      const { error, count } = await supabase.from("rev_publicaciones").update({ estado_ml: estado }, { count: "exact" })
+        .eq("revendedor_id", revId).in("ml_item_id", ids.slice(i, i + 100)).or(`estado_ml.is.null,estado_ml.neq.${estado}`);
+      if (error) throw new Error(`rev_publicaciones fuera de la lista: ${error.message}`);
+      n += count ?? 0;
+    }
+  }
+  return n;
+}
+
 /** Una tanda: lee las próximas publicaciones (o, al final, resuelve las que quedaron esperando) y guarda. */
 async function hacerTanda(rev: Rev, catalogo: Mapa, anterior: Paso | null, limite: number): Promise<Paso> {
   const token = await tokenValido(supabase, rev);
@@ -120,6 +144,15 @@ async function hacerTanda(rev: Rev, catalogo: Mapa, anterior: Paso | null, limit
   if (!paso) {
     const lista = await idsDePublicaciones(token, rev.ml_user_id);
     if (!lista) throw new Error("no se pudo leer la lista de publicaciones");
+    if (!lista.truncado) {
+      // Nunca frena la vinculación: si falla, queda en el registro y se reintenta en la próxima corrida.
+      try {
+        const n = await actualizarFueraDeLista(rev.id, token, lista.ids, limite);
+        if (n) console.log(`rev-vincular ${rev.id}: ${n} publicaciones fuera de la lista de ML con estado actualizado`);
+      } catch (e) {
+        console.error(`rev-vincular ${rev.id}: estado de publicaciones fuera de la lista: ${(e as Error).message}`);
+      }
+    }
     paso = pasoInicial(lista.ids, lista.truncado, Date.now());
   }
 
