@@ -3,7 +3,7 @@
 // Panel «Precios bajos» y cargos reales de Mercado Libre (1/12/2026). Las cuentas están en precios.ts.
 //   - Cargos: GET /sites/MLA/listing_prices (comisión + cargo fijo por precio, categoría y tipo).
 //   - Envío a cargo del vendedor: GET /users/{id}/shipping_options/free (por publicación o por medidas del paquete).
-//   - El análisis de cada publicación activa se guarda en rev_precios_analisis (se refresca cada 12 h desde la corrida
+//   - El análisis de cada publicación activa se guarda en rev_precios_analisis (se revisa cada 4 h desde la corrida
 //     de cada minuto) y cada cambio de precio hecho desde el panel queda en rev_precio_cambios.
 //   - Solo escribe en Mercado Libre en aplicarCambios(), que lo pide una persona desde el panel.
 
@@ -11,14 +11,15 @@ import { mlGet, type Revendedor, tokenValido, COLUMNAS_REVENDEDOR } from "../_sh
 import { erroresML } from "./logic.ts";
 import { LimiteML, mlEnviar, supabase, tokenPret } from "./nucleo.ts";
 import {
-  type BuscarCargo, campanaCuotas, type Cambio, cargoPorCuotas, envioDePublicacion, cuenta, type Datos, dimensiones, ENVIO_GRATIS_DESDE, estimarEnvio, IMPUESTOS_PCT_DEFECTO, LIMITE_BAJO_PRET, medidasNumeros, motivoNoAplicar, type MuestraEnvio, opciones, pesoFacturableG,
+  alcanzaConVerificar, type BuscarCargo, campanaCuotas, type Cambio, cargoPorCuotas, envioDePublicacion, cuenta, type Datos, dimensiones, ENVIO_GRATIS_DESDE, estimarEnvio, huellaAnalisis, IMPUESTOS_PCT_DEFECTO, LIMITE_BAJO_PRET, medidasNumeros, motivoNoAplicar, type MuestraEnvio, opciones, pesoFacturableG,
 } from "./precios.ts";
 
 /** Versión del cálculo guardado: 2 = compara con el precio FINAL de Pret (con promoción) y guarda el detalle del paquete. */
 export const VERSION_ANALISIS = 2;
 
 export const GANANCIA_PANEL = 10;
-const REVISAR_CADA_HORAS = 12;
+/** Cada cuánto se revisa una publicación. Revisar es barato si nada cambió (ver analizar con `atajo`). */
+export const REVISAR_CADA_HORAS = 4;
 
 export async function impuestosPct(): Promise<number> {
   const { data } = await supabase.from("rev_config").select("valor").eq("clave", "impuestos_pct").maybeSingle();
@@ -141,11 +142,13 @@ const otroPrecio = (token: string, mlUserId: number, envioHoy: number, precioHoy
   envioDePublicacion(envioHoy, precioHoy, (p) => envioVendedor(token, mlUserId, { dims, precio: p, tipo }));
 
 /** Analiza una publicación con lo que hay HOY en Mercado Libre y guarda el resultado. Devuelve la fila guardada, o null
- *  si ya no está activa (se borra del análisis). */
-export async function analizar(rev: Revendedor, token: string, itemId: string, impPct: number): Promise<Record<string, unknown> | null> {
-  const borrar = () => supabase.from("rev_precios_analisis").delete().eq("revendedor_id", rev.id).eq("ml_item_id", itemId);
+ *  si ya no está activa (queda guardada con su estado real, fuera del panel) o si alcanzó con verificarla (`atajo`).
+ *  Con `atajo` (la corrida de cada minuto): si nada de lo que alimenta la cuenta cambió desde el último cálculo completo
+ *  (ver huellaAnalisis), solo se anota que se verificó; así se evitan las ~20–40 consultas a ML del cálculo completo. */
+export async function analizar(rev: Revendedor, token: string, itemId: string, impPct: number, opts: { atajo?: boolean; contar?: { verificadas: number } } = {}): Promise<Record<string, unknown> | null> {
+  const ahora = new Date().toISOString();
   const guardar = async (f: Record<string, unknown>) => {
-    const fila = { revendedor_id: rev.id, ml_item_id: itemId, calculado_at: new Date().toISOString(), ...f };
+    const fila = { revendedor_id: rev.id, ml_item_id: itemId, calculado_at: ahora, ...f };
     const { error } = await supabase.from("rev_precios_analisis").upsert(fila, { onConflict: "revendedor_id,ml_item_id" });
     if (error) throw new Error(error.message);
     return fila;
@@ -156,27 +159,47 @@ export async function analizar(rev: Revendedor, token: string, itemId: string, i
   if (r.status === 429) throw new LimiteML("Mercado Libre pidió ir más despacio.");
   const it = r.body;
   const vacio = { sku: skus[0] ?? null, estado_ml: it?.status ?? null, titulo: it?.title ?? null, pierde: false, bajo_pret: false, queda: null, opciones: [] };
-  if (!it) return await guardar({ ...vacio, problema: `No se pudo leer en Mercado Libre (${r.status}).` });
-  if (it.status !== "active") { await borrar(); return null; }
+  if (!it) return await guardar({ ...vacio, problema: `No se pudo leer en Mercado Libre (${r.status}).`, version: VERSION_ANALISIS, huella: null });
+  // Ya no está activa en ML (pausada, en revisión, cerrada) aunque la vinculación todavía no se enteró: se guarda con su
+  // estado real (el panel solo muestra las activas) en vez de borrarla. Antes se borraba y, como seguía «activa» en
+  // rev_publicaciones, volvía a la cola cada minuto y el panel quedaba para siempre en «Todavía se están calculando»
+  // (medido 10/12/2026: 4 de Florinda, 42 en total).
+  if (it.status !== "active") { await guardar({ ...vacio, problema: null, version: VERSION_ANALISIS, huella: null }); return null; }
   const sp = await mlGet<{ amount?: number }>(token, `/items/${itemId}/sale_price?context=channel_marketplace`);
+  if (sp.status === 429) throw new LimiteML("Mercado Libre pidió ir más despacio.");
   const precio = Number(sp.body?.amount) > 0 ? Number(sp.body!.amount) : Number(it.price);
   const envioGratis = it.shipping?.free_shipping === true;
   const dims = dimensiones(it.attributes);
+  const campana = campanaCuotas(it.listing_type_id, it.tags);
+  const { lista: pretLista, final: pretFinal } = await preciosPret(skus);
+  const costo = skus.length ? await mayoristaDe(skus, rev.id) : null;
+  const huella = huellaAnalisis({
+    skus, precio, precioLista: Number(it.price), tipo: it.listing_type_id, categoria: it.category_id, envioGratis, campana, dims,
+    pretLista, pretFinal, costo, impuestosPct: impPct, ganancia: GANANCIA_PANEL, version: VERSION_ANALISIS,
+  });
+  if (opts.atajo) {
+    const { data: prev } = await supabase.from("rev_precios_analisis").select("huella,completo_at,version,estado_ml")
+      .eq("revendedor_id", rev.id).eq("ml_item_id", itemId).maybeSingle();
+    if (prev?.estado_ml === "active" && alcanzaConVerificar(prev, huella, VERSION_ANALISIS)) {
+      const { error } = await supabase.from("rev_precios_analisis").update({ calculado_at: ahora, titulo: it.title ?? null, permalink: it.permalink ?? null })
+        .eq("revendedor_id", rev.id).eq("ml_item_id", itemId);
+      if (error) throw new Error(error.message);
+      if (opts.contar) opts.contar.verificadas++;
+      return null;
+    }
+  }
   let det = await envioDetalle(token, rev.ml_user_id, { itemId });
   if (det == null && dims) det = await envioDetalle(token, rev.ml_user_id, { dims, precio, tipo: it.listing_type_id! });
   const envio = det?.costo ?? null;
   const med = medidasNumeros(it.attributes);
-  const campana = campanaCuotas(it.listing_type_id, it.tags);
-  const { lista: pretLista, final: pretFinal } = await preciosPret(skus);
   const referencia = pretFinal ?? pretLista;   // el cliente de Pret paga el final
   const base = {
     ...vacio, tipo: it.listing_type_id, catalogo: it.catalog_listing === true, permalink: it.permalink ?? null, categoria: it.category_id,
     precio, precio_lista: Number(it.price), envio_gratis: envioGratis, envio_si_paga: envio, pret: pretLista, pret_final: pretFinal,
     bajo_pret: referencia != null && precio < referencia * LIMITE_BAJO_PRET, impuestos_pct: impPct, version: VERSION_ANALISIS,
     paquete: med ? { ...med, facturable_g: det?.facturable_g ?? null } : null,
-    campana_cuotas: campana, ml_tags: it.tags ?? null,
+    campana_cuotas: campana, ml_tags: it.tags ?? null, huella, completo_at: ahora,
   };
-  const costo = skus.length ? await mayoristaDe(skus, rev.id) : null;
   if (costo == null) return await guardar({ ...base, costo: null, cargo: null, cargo_cuotas: null, cargo_fijo: null, envio: null, impuestos: null, queda_pct: null, problema: "Sin costo cargado: no se puede saber si gana o pierde." });
   const d: Datos = { costo, impuestosPct: impPct, envio, ...(envio != null && dims ? { envioA: otroPrecio(token, rev.ml_user_id, envio, precio, dims, it.listing_type_id!) } : {}) };
   const cargos = cargosML(token, it.category_id!, it.listing_type_id!, campana);
@@ -190,9 +213,9 @@ export async function analizar(rev: Revendedor, token: string, itemId: string, i
 }
 
 /** Analiza las publicaciones más atrasadas (la llama la corrida de cada minuto, con el tiempo que le sobra). */
-export async function analizarPendientes(presupuestoMs: number, maximo = 60): Promise<{ analizadas: number; errores: number }> {
+export async function analizarPendientes(presupuestoMs: number, maximo = 60): Promise<{ analizadas: number; verificadas: number; errores: number }> {
   const inicio = Date.now();
-  const out = { analizadas: 0, errores: 0 };
+  const out = { analizadas: 0, verificadas: 0, errores: 0 };
   if (presupuestoMs < 5000) return out;
   const { data, error } = await supabase.rpc("rev_precios_pendientes", { p_horas: REVISAR_CADA_HORAS, p_limite: maximo });
   if (error) throw new Error(error.message);
@@ -217,7 +240,7 @@ export async function analizarPendientes(presupuestoMs: number, maximo = 60): Pr
       const c = await cuentaDe(p.revendedor_id);
       try {
         if (!c) throw new Error("La cuenta de Mercado Libre no está conectada.");
-        await analizar(c.rev, c.token, p.ml_item_id, imp);
+        await analizar(c.rev, c.token, p.ml_item_id, imp, { atajo: true, contar: out });
         out.analizadas++;
       } catch (e) {
         if (e instanceof LimiteML) { frenado = true; break; }   // ML pidió frenar: se sigue en la próxima corrida

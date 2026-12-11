@@ -280,3 +280,30 @@ export function motivoNoAplicar(c: Cambio, hoy: { status?: string; price?: numbe
   if (c.precio_nuevo > c.precio_actual * 10 || c.precio_nuevo < c.precio_actual / 10) return "El precio nuevo es 10 veces distinto del actual: revisalo.";
   return null;
 }
+
+// ───────────────────────── recálculo solo de lo que cambió (10/12/2026) ─────────────────────────
+/** Cada cuánto se rehace el cálculo completo aunque nada haya cambiado (cargos y tarifas de envío de ML cambian solos). */
+export const RECALCULO_COMPLETO_HORAS = 24;
+
+export interface EntradasAnalisis {
+  skus: string[]; precio: number; precioLista: number; tipo: string | null | undefined; categoria: string | null | undefined;
+  envioGratis: boolean; campana: string | null; dims: string | null; pretLista: number | null; pretFinal: number | null;
+  costo: number | null; impuestosPct: number; ganancia: number; version: number;
+}
+
+/** Resumen de todo lo que alimenta el cálculo de una publicación: si no cambió, el resultado tampoco. */
+export function huellaAnalisis(e: EntradasAnalisis): string {
+  return JSON.stringify([
+    e.version, [...e.skus].sort(), Math.round(e.precio), Math.round(e.precioLista), e.tipo ?? null, e.categoria ?? null, e.envioGratis, e.campana,
+    e.dims, e.pretLista == null ? null : Math.round(e.pretLista), e.pretFinal == null ? null : Math.round(e.pretFinal),
+    e.costo == null ? null : Math.round(e.costo), e.impuestosPct, e.ganancia,
+  ]);
+}
+
+/** true si alcanza con anotar que se verificó: misma huella y cálculo completo de hace menos de RECALCULO_COMPLETO_HORAS. */
+export function alcanzaConVerificar(prev: { huella?: string | null; completo_at?: string | null; version?: number | null } | null | undefined,
+  huella: string, version: number, ahora = Date.now()): boolean {
+  if (!prev?.huella || !prev.completo_at || prev.version !== version || prev.huella !== huella) return false;
+  const t = Date.parse(prev.completo_at);
+  return Number.isFinite(t) && ahora - t < RECALCULO_COMPLETO_HORAS * 3600_000;
+}

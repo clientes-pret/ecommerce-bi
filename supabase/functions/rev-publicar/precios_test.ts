@@ -173,3 +173,27 @@ Deno.test("campaña de cuotas según el tipo y las etiquetas de la publicación"
   assertEquals(campanaCuotas("gold_special", ["3x_campaign", "pcj-co-funded"]), "pcj-co-funded");
   assertEquals(campanaCuotas("gold_special", undefined), null);
 });
+
+import { alcanzaConVerificar, huellaAnalisis, RECALCULO_COMPLETO_HORAS } from "./precios.ts";
+
+const entradas = { skus: ["B", "A"], precio: 40000, precioLista: 45000, tipo: "gold_special", categoria: "MLA1", envioGratis: true, campana: null,
+  dims: "10x20x30,1000", pretLista: 50000, pretFinal: 47000, costo: 20000, impuestosPct: 0, ganancia: 10, version: 2 };
+
+Deno.test("huella: no depende del orden de los SKU y cambia si cambia el precio, Pret o el costo", () => {
+  const h = huellaAnalisis(entradas);
+  assertEquals(huellaAnalisis({ ...entradas, skus: ["A", "B"] }), h);
+  for (const cambio of [{ precio: 39000 }, { pretFinal: 46000 }, { costo: 21000 }, { envioGratis: false }, { campana: "3x_campaign" }, { dims: null }]) {
+    assert(huellaAnalisis({ ...entradas, ...cambio }) !== h, JSON.stringify(cambio));
+  }
+});
+
+Deno.test("alcanzaConVerificar: misma huella y cálculo completo reciente; si no, se recalcula", () => {
+  const h = huellaAnalisis(entradas), ahora = Date.parse("2026-12-10T12:00:00Z");
+  const hace = (horas: number) => new Date(ahora - horas * 3600_000).toISOString();
+  assert(alcanzaConVerificar({ huella: h, completo_at: hace(3), version: 2 }, h, 2, ahora));
+  assert(!alcanzaConVerificar({ huella: h, completo_at: hace(RECALCULO_COMPLETO_HORAS + 1), version: 2 }, h, 2, ahora));
+  assert(!alcanzaConVerificar({ huella: "otra", completo_at: hace(3), version: 2 }, h, 2, ahora));
+  assert(!alcanzaConVerificar({ huella: h, completo_at: hace(3), version: 1 }, h, 2, ahora));
+  assert(!alcanzaConVerificar({ huella: h, completo_at: null, version: 2 }, h, 2, ahora));
+  assert(!alcanzaConVerificar(null, h, 2, ahora));
+});
