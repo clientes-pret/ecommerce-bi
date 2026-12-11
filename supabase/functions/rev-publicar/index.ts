@@ -23,6 +23,8 @@ import { analizarPendientes, aplicarCambios, cargosML, envioConEstimado, impuest
 import { cotizarColores, dimensiones, leerCambios, puedeVerMargenes, sinPrecioDePret, vistaPermitida } from "./precios.ts";
 import { marcaDe } from "./logic.ts";
 import { etiquetas, listarVentas, type Quien } from "./ventas.ts";
+import { leerConfig, puedeVerPromos, REV_PROMOS_PRUEBA } from "./promos.ts";
+import { guardarConfig, listaPromos, moverManual, revisarPromos } from "./promos_ml.ts";
 import { entregas, marcarEntrega } from "./entregas.ts";
 import { guardarDescripcion, guardarFotoFinal, verConfiguracion } from "./configuracion_db.ts";
 import {
@@ -290,7 +292,11 @@ Deno.serve(async (req) => {
       let precios: unknown;
       try { precios = await analizarPendientes(Math.min(35_000, 115_000 - (Date.now() - inicio))); }
       catch (e) { console.error("precios:", (e as Error).message); precios = { error: (e as Error).message }; }
-      return json({ ...cola, precios });
+      // «Promociones»: revisión cada 6 h y automático, con lo que quede de tiempo. Si falla, lo demás no se entera.
+      let promos: unknown;
+      try { promos = await revisarPromos(Math.min(30_000, 120_000 - (Date.now() - inicio))); }
+      catch (e) { console.error("promos:", (e as Error).message); promos = { error: (e as Error).message }; }
+      return json({ ...cola, precios, promos });
     }
     let body: Json = {};
     // Portal de administrador: solo admin/dueño del panel.
@@ -336,6 +342,33 @@ Deno.serve(async (req) => {
         if (ruta.endsWith("/configuracion/descripcion")) return json(await guardarDescripcion(revId, body.descripcion, por));
         if (ruta.endsWith("/configuracion/foto")) return json(await guardarFotoFinal(revId, body, por));
       } catch (e) { return fallo((e as Error).message); }
+      return fallo("No encontrado.", 404);
+    }
+    // Sección «Promociones» (en prueba: Florinda y el administrador). El admin elige de qué revendedor.
+    if (ruta.includes("/promos/")) {
+      const q = await quienLlama(req);
+      if (q instanceof Response) return q;
+      try { body = await req.json(); } catch { /* vacío */ }
+      const mia = q.rev as Revendedor | null;
+      if (!puedeVerPromos(q.admin, mia?.id)) return fallo("Esa sección todavía no está habilitada para tu cuenta.", 403);
+      if (!q.admin && (mia!.estado === "inactivo" || !(await cuentaPuedePublicar(mia!)))) return fallo("Tu cuenta de Mercado Libre no está conectada o está desactivada: hablá con Pret a Home.", 409);
+      const revId = q.admin ? Number(body.revendedor_id) || REV_PROMOS_PRUEBA[0] : mia!.id;
+      if (!(revId > 0)) return fallo("Falta el revendedor.");
+      const jwt = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
+      const por = `${q.admin ? "administrador" : "revendedor"} ${(await supabase.auth.getUser(jwt)).data?.user?.email ?? ""}`.trim();
+      if (ruta.endsWith("/promos/lista")) return json(await listaPromos(revId));
+      if (ruta.endsWith("/promos/config")) {
+        const lc = leerConfig(body);
+        if (!lc.ok) return fallo(lc.error);
+        return json(await guardarConfig(revId, lc.cfg, por));
+      }
+      if (ruta.endsWith("/promos/entrar") || ruta.endsWith("/promos/salir")) {
+        const item = String(body.ml_item_id ?? ""), clave = String(body.clave ?? "");
+        if (!/^MLA\d+$/.test(item) || !clave) return fallo("Falta la publicación o la promoción.");
+        const stock = body.stock == null || body.stock === "" ? null : Math.round(Number(body.stock));
+        if (stock != null && !(stock > 0)) return fallo("Stock inválido.");
+        return json(await moverManual(revId, item, clave, ruta.endsWith("/entrar") ? "entrar" : "salir", por, stock));
+      }
       return fallo("No encontrado.", 404);
     }
     // Panel «Precios bajos»: cada revendedor ve y corrige lo suyo; el admin/dueño del panel, lo de todos.

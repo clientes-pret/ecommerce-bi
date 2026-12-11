@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <link rel="icon" type="image/png" sizes="32x32" href="../assets/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="../assets/icon-192.png">
+  <link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Promociones · Revendedores</title>
+  <meta name="theme-color" content="#F5F4F0">
+  <link rel="stylesheet" href="../proveedores/estilo.css?v=12">
+  <style>
+    .config { display: grid; gap: 14px; }
+    .config .campos { display: flex; gap: 18px; flex-wrap: wrap; align-items: flex-end; }
+    .config label.campo { display: grid; gap: 4px; font-size: 13px; }
+    .config input[type=number] { width: 90px; }
+    .accion { display: grid; gap: 6px; justify-items: start; min-width: 170px; }
+    .accion input { width: 80px; min-height: 30px; padding: 4px 8px; }
+    tr.cumple td, tr.cumple th { background: var(--ok-bg, #eef7ef); }
+    tr.debajo td, tr.debajo th { background: var(--warn-bg); }
+    .tachado { text-decoration: line-through; color: var(--muted, #888); }
+    th.chk, td.chk { width: 36px; }
+    .masivo { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 0 24px 12px; }
+  </style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<script type="module">
+import { $, $$, esc, peso0, fechaHora, num, guardRev, navRev, apiPublicar, quitarAcentos } from './app.js';
+import * as appJs from './app.js';
+// Con un app.js viejo en la caché del navegador no existe vePromos: mismo criterio que app.js (4 = Florinda).
+const vePromos = appJs.vePromos ?? ((s) => s.tipo === 'admin' || [4].includes(Number(s.cuenta?.id)));
+
+const sesion = await guardRev();
+if (!vePromos(sesion)) location.replace('precios.html');
+navRev(sesion, 'promos');
+const admin = sesion.tipo === 'admin';
+
+const POR_PAG = 50;
+const TIPO = { DEAL: 'Campaña de Mercado Libre', MARKETPLACE_CAMPAIGN: 'Campaña co-fondeada', SMART: 'Co-fondeada automática', PRICE_MATCHING: 'Precio competitivo',
+  LIGHTNING: 'Oferta relámpago', DOD: 'Oferta del día', UNHEALTHY_STOCK: 'Liquidación de stock', PRE_NEGOTIATED: 'Descuento pre-acordado', PRICE_DISCOUNT: 'Descuento propio',
+  SELLER_CAMPAIGN: 'Campaña del vendedor', VOLUME: 'Descuento por volumen', SELLER_COUPON_CAMPAIGN: 'Cupón del vendedor' };
+const NO_DISPONIBLES = new Set(['PRICE_DISCOUNT', 'SELLER_CAMPAIGN', 'SELLER_COUPON_CAMPAIGN', 'VOLUME']);
+const conStock = (t) => t === 'LIGHTNING' || t === 'DOD';
+const linkML = (id) => `https://articulo.mercadolibre.com.ar/${String(id).replace(/^([A-Z]{3})(\d+)$/, '$1-$2')}`;
+const pct = (n) => `${num.format(Math.round(n * 10) / 10)} %`;
+
+let msgMasivo = '';
+let datos = null, revId = null, vista = 'disponibles', tramo = '', busca = '', orden = 'margen', pag = 0;
+const sel = new Set(), enCurso = new Set(), hecho = new Map(), stockEscrito = new Map();
+const k = (f) => `${f.ml_item_id}|${f.clave}`;
+
+$('#app').innerHTML = `<div class="cabecera"><div><h1>Promociones</h1><p>Las promociones que Mercado Libre le ofrece a cada publicación, con lo que te quedaría por venta con el precio de la promoción. Elegí tu margen mínimo y participá a mano o en automático.</p></div></div>
+<div id="cuerpo"><div class="card muted">Cargando promociones…</div></div>`;
+
+async function cargar() {
+  try {
+    datos = await apiPublicar('promos/lista', admin && revId ? { revendedor_id: revId } : {});
+    if (admin && !revId) revId = datos.revendedores?.[0]?.id ?? null;
+    pintar();
+  } catch (e) { $('#cuerpo').innerHTML = `<div class="card err">No pude cargar las promociones: ${esc(e.message)}</div>`; }
+}
+
+const minimo = () => Number(datos?.config?.margen_min ?? 10);
+const disponible = (f) => !f.participa && f.estado === 'candidate' && !NO_DISPONIBLES.has(f.tipo);
+const elegible = (f) => disponible(f) && f.se_puede_entrar && f.margen_pct != null && f.precio_promo != null && !hecho.get(k(f))?.ok && !enCurso.has(k(f));
+const nivel = (f) => (f.margen_pct == null ? 'sin' : f.margen_pct >= minimo() ? 'cumple' : 'no');
+
+function filas() {
+  const tk = quitarAcentos(busca).split(/\s+/).filter(Boolean);
+  const v = datos.filas.filter((f) => (vista === 'disponibles' ? disponible(f) : vista === 'participando' ? f.participa : true)
+    && (!tramo || nivel(f) === tramo)
+    && tk.every((t) => quitarAcentos([f.titulo, f.sku, f.ml_item_id, f.nombre, TIPO[f.tipo]].join(' ')).includes(t)));
+  const ORD = { margen: (a, b) => (b.margen_pct ?? -1e9) - (a.margen_pct ?? -1e9), descuento: (a, b) => desc(b) - desc(a),
+    fin: (a, b) => String(a.fin || '9').localeCompare(String(b.fin || '9')), stock: (a, b) => (b.stock ?? -1) - (a.stock ?? -1) };
+  return v.sort((a, b) => ORD[orden](a, b) || k(a).localeCompare(k(b)));
+}
+const desc = (f) => (f.precio_actual && f.precio_promo ? (1 - f.precio_promo / f.precio_actual) * 100 : 0);
+
+function configHTML() {
+  const c = datos.config || { margen_min: 10, auto: false, relampago: 'manual', relampago_fijo: null };
+  return `<section class="card config"><h2 style="margin:0">Cómo participar</h2>
+    <div class="campos">
+      <label class="campo">Margen mínimo<span class="row" style="gap:6px"><input type="number" id="cMin" min="0" max="89" step="0.5" value="${esc(c.margen_min)}"> %</span></label>
+      <div class="campo"><span style="font-size:13px">Modo</span><div class="seg" role="group" aria-label="Modo">${[[false, 'Manual'], [true, 'Automático']].map(([v, t]) => `<button type="button" data-auto="${v}" aria-pressed="${c.auto === v}">${t}</button>`).join('')}</div></div>
+      <label class="campo">Ofertas relámpago y del día<select id="cRel">${[['manual', 'A mano (el automático no las toca)'], ['minimo', 'Automático con el stock mínimo que pide ML'], ['fijo', 'Automático con un número fijo'], ['maximo', 'Automático con todo el stock']].map(([v, t]) => `<option value="${v}" ${c.relampago === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <label class="campo" id="cFijoL" style="${c.relampago === 'fijo' ? '' : 'display:none'}">Unidades<input type="number" id="cFijo" min="1" step="1" value="${esc(c.relampago_fijo ?? '')}"></label>
+      <button class="btn primary" id="cGuardar">Guardar</button><span class="muted small" id="cEstado"></span>
+    </div>
+    <p class="muted small" style="margin:0">${c.auto ? `<b>Automático prendido:</b> cada 6 horas entra a las promociones que dejan al menos ${pct(c.margen_min)} y sale de las que dejaron de dejarlo.` : 'Modo manual: el sistema califica las promociones y vos elegís en cuáles participar.'} El margen es lo que queda por venta (después de la comisión, el cargo fijo y el envío de Mercado Libre, los impuestos y ${admin ? 'el precio mayorista' : 'tu costo'}) sobre el precio de la promoción; en las co-fondeadas se suma lo que pone Mercado Libre. Lo que hagas a mano el automático no lo cambia.</p>
+  </section>`;
+}
+
+function filaHTML(f) {
+  const n = nivel(f), d = desc(f), id = k(f), h = hecho.get(id), ocupado = enCurso.has(id), ua = f.ultima_accion;
+  const margen = f.margen_pct == null ? `<span class="muted small">${esc(f.problema || 'sin calcular')}</span>`
+    : `<b class="${f.queda < 0 ? 'bad-t' : ''}">${peso0(f.queda)}</b> <span class="chip ${n === 'cumple' ? 'ok' : f.margen_pct < 0 ? 'bad' : 'warn'}">${pct(f.margen_pct)}</span>${f.aporte_ml ? `<div class="muted small">incluye ${peso0(f.aporte_ml)} que pone Mercado Libre</div>` : ''}`;
+  let accion = '';
+  if (ocupado) accion = '<span class="muted small">En Mercado Libre…</span>';
+  else if (f.participa) accion = `<button class="btn sm" data-salir="${esc(id)}">Salir</button>`;
+  else if (disponible(f) && f.se_puede_entrar && f.precio_promo != null) {
+    const stockDef = stockEscrito.get(id) ?? (f.stock_min ?? '');
+    accion = `${conStock(f.tipo) ? `<label class="small row" style="gap:6px">Stock <input type="number" min="1" data-stock="${esc(id)}" value="${esc(stockDef)}" placeholder="${esc(f.stock_min ?? 'mín.')}"></label>` : ''}<button class="btn sm ${n === 'cumple' ? 'primary' : ''}" data-entrar="${esc(id)}">Participar</button>`;
+  } else if (disponible(f)) accion = '<span class="muted small">No se puede sumar desde acá</span>';
+  const ult = h ? `<span class="small ${h.ok ? '' : 'bad-t'}" style="font-weight:600">${esc(h.texto)}</span>`
+    : ua ? `<span class="muted small">${ua.ok ? '' : '✕ '}${ua.accion === 'entrar' ? 'Entró' : 'Salió'}${ua.ok ? '' : ' (falló)'} · ${esc(ua.por === 'automático' ? 'automático' : 'a mano')} · ${fechaHora(ua.creado_at)}</span>` : '';
+  const chk = vista !== 'participando' ? `<td class="chk">${elegible(f) ? `<input type="checkbox" data-sel="${esc(id)}" ${sel.has(id) ? 'checked' : ''} aria-label="Elegir">` : ''}</td>` : '';
+  return `<tr class="${n === 'cumple' ? 'cumple' : n === 'no' && f.participa ? 'debajo' : ''}">${chk}
+    <th scope="row" class="tit" style="font-weight:500"><b>${esc(f.titulo || f.sku || f.ml_item_id)}</b><div class="muted small">${esc(f.sku || '')} · <a href="${esc(f.permalink || linkML(f.ml_item_id))}" target="_blank" rel="noopener">${esc(f.ml_item_id)} ↗</a> · stock ${f.stock == null ? '—' : num.format(f.stock)}</div></th>
+    <td data-label="Promoción"><b>${esc(TIPO[f.tipo] || f.tipo)}</b>${f.nombre ? `<div class="small">${esc(f.nombre)}</div>` : ''}<div class="muted small">${f.participa ? '<span class="chip ok">Participando</span> ' : ''}${f.fin ? `hasta ${fechaHora(f.fin)}` : ''}</div></td>
+    <td data-label="Precio" class="num">${f.precio_promo != null ? `<span style="white-space:nowrap"><span class="tachado small">${peso0(f.precio_actual)}</span> <b>${peso0(f.precio_promo)}</b></span><div class="muted small">${d > 0 ? `−${pct(d)}` : ''}</div>` : '—'}</td>
+    <td data-label="Queda por venta">${margen}</td>
+    <td data-label="Acción"><div class="accion">${accion}${ult}</div></td></tr>`;
+}
+
+function pintar() {
+  if (!datos) return;
+  const min = minimo(), F = datos.filas, av = datos.avance || {};
+  const disp = F.filter(disponible), part = F.filter((f) => f.participa);
+  const v = filas();
+  if (pag * POR_PAG >= v.length) pag = Math.max(0, Math.ceil(v.length / POR_PAG) - 1);
+  const hoja = v.slice(pag * POR_PAG, pag * POR_PAG + POR_PAG);
+  const elegibles = v.filter(elegible).map(k);
+  for (const id of [...sel]) if (!F.some((f) => k(f) === id && elegible(f))) sel.delete(id);
+  const todas = elegibles.length > 0 && elegibles.every((id) => sel.has(id));
+  const conChk = vista !== 'participando';
+  $('#cuerpo').innerHTML = `${admin && datos.revendedores?.length > 1 ? `<div class="card"><label class="row" style="gap:8px">Revendedor <select id="rev">${datos.revendedores.map((r) => `<option value="${r.id}" ${Number(revId) === r.id ? 'selected' : ''}>${esc(r.nickname)}</option>`).join('')}</select></label></div>` : ''}
+    ${configHTML()}
+    <div class="centro-comando compacto">${[
+      ['Para sumarse que cumplen', disp.filter((f) => nivel(f) === 'cumple').length, `dejan ${pct(min)} o más`],
+      ['Para sumarse que no llegan', disp.filter((f) => nivel(f) === 'no').length, `menos de ${pct(min)}`],
+      ['Participando', part.length, 'promociones activas o por empezar'],
+      ['Participando debajo del mínimo', part.filter((f) => nivel(f) === 'no').length, part.filter((f) => nivel(f) === 'no').length ? 'revisalas' : 'ninguna'],
+    ].map(([l, n, s], i) => `<div class="cc-card ${i === 3 && n ? 'alerta' : ''}"><div class="cc-label">${l}</div><div class="cc-valor num">${num.format(n)}</div><div class="cc-sub">${s}</div></div>`).join('')}</div>
+    <p class="muted small">Revisadas ${num.format(av.revisadas || 0)} de ${num.format(av.total || 0)} publicaciones activas${av.ultimo ? ` · última revisión ${fechaHora(av.ultimo)}` : ''}${av.con_error ? ` · ${num.format(av.con_error)} sin poder leer` : ''}. Cada publicación se vuelve a revisar cada 6 horas.${av.revisadas < av.total ? ' La primera vuelta completa tarda un par de horas.' : ''} <button class="btn sm" id="recargar">Actualizar</button></p>
+    <section class="card tabla">
+      <div class="cab"><div class="seg" role="group" aria-label="Qué ver">${[['disponibles', `Para sumarse (${num.format(disp.length)})`], ['participando', `Participando (${num.format(part.length)})`], ['todas', `Todas (${num.format(F.length)})`]].map(([x, t]) => `<button type="button" data-vista="${x}" aria-pressed="${vista === x}">${t}</button>`).join('')}</div>
+        <div class="seg gris" role="group" aria-label="Margen">${[['', 'Todas'], ['cumple', `≥ ${pct(min)}`], ['no', `< ${pct(min)}`], ['sin', 'Sin calcular']].map(([x, t]) => `<button type="button" data-tramo="${x}" aria-pressed="${tramo === x}">${t}</button>`).join('')}</div></div>
+      <div class="filtros row wrapRow" style="padding:0 24px 12px;gap:10px"><input type="search" id="busca" placeholder="Buscar por producto, SKU, publicación o promoción" value="${esc(busca)}" style="flex:1;min-width:220px">
+        <select id="orden">${[['margen', 'Mayor margen'], ['descuento', 'Mayor descuento'], ['fin', 'Terminan antes'], ['stock', 'Más stock']].map(([x, t]) => `<option value="${x}" ${orden === x ? 'selected' : ''}>Ordenar: ${t}</option>`).join('')}</select>
+        <span class="muted small">${num.format(v.length)} promociones</span></div>
+      ${conChk && elegibles.length ? `<div class="masivo"><button class="btn primary" id="masivo" ${sel.size && !enCurso.size ? '' : 'disabled'}>Participar en ${sel.size ? `las ${num.format(sel.size)} elegidas` : 'las elegidas'}</button><span class="muted small">${sel.size ? `${num.format(sel.size)} de ${num.format(elegibles.length)} elegidas` : `Tildá las que quieras o la casilla de arriba para elegir las ${num.format(elegibles.length)} de esta lista.`}</span><span class="small" id="avanceMasivo">${esc(msgMasivo)}</span></div>` : msgMasivo ? `<div class="masivo"><span class="small" style="font-weight:600">${esc(msgMasivo)}</span></div>` : ''}
+      <div class="scroll"><table class="apilar" style="min-width:1000px"><thead><tr>${conChk ? `<th scope="col" class="chk"><input type="checkbox" id="selTodas" ${todas ? 'checked' : ''} ${elegibles.length ? '' : 'disabled'} aria-label="Elegir todas"></th>` : ''}<th scope="col">Publicación</th><th scope="col">Promoción</th><th scope="col" class="r">Precio</th><th scope="col">Queda por venta</th><th scope="col">Acción</th></tr></thead>
+      <tbody>${hoja.map(filaHTML).join('') || `<tr><td colspan="6" class="muted">${F.length ? 'Nada coincide con lo elegido.' : av.revisadas ? 'Mercado Libre no ofrece promociones para tus publicaciones por ahora.' : 'Todavía no se revisó ninguna publicación: la primera vuelta arranca sola en unos minutos.'}</td></tr>`}</tbody></table></div>
+      <div class="row between" style="padding:12px 24px;${v.length > POR_PAG ? '' : 'display:none'}"><span class="muted small">${v.length ? `${pag * POR_PAG + 1}–${pag * POR_PAG + hoja.length} de ${num.format(v.length)}` : ''}</span><div class="row"><button class="btn sm" id="ant" ${pag === 0 ? 'disabled' : ''}>← Anterior</button><button class="btn sm" id="sig" ${(pag + 1) * POR_PAG >= v.length ? 'disabled' : ''}>Siguiente →</button></div></div>
+    </section>
+    ${datos.acciones?.length ? `<section class="card"><h2>Últimos movimientos</h2><div class="scroll"><table><thead><tr><th>Cuándo</th><th>Publicación</th><th>Promoción</th><th>Qué</th><th>Quién</th><th>Resultado</th></tr></thead><tbody>${datos.acciones.slice(0, 15).map((a) => `<tr><td class="small">${fechaHora(a.creado_at)}</td><td class="small">${esc(a.ml_item_id)}</td><td class="small">${esc(TIPO[a.tipo] || a.tipo || '')}</td><td class="small">${a.accion === 'entrar' ? 'Entrar' : 'Salir'}${a.precio ? ` a ${peso0(a.precio)}` : ''}${a.stock ? ` · ${a.stock} u.` : ''}</td><td class="small">${esc(a.por)}</td><td class="small ${a.ok ? '' : 'bad-t'}">${a.ok ? '✓' : esc(a.detalle || 'falló')}</td></tr>`).join('')}</tbody></table></div></section>` : ''}`;
+  enganchar(elegibles);
+}
+
+function enganchar(elegibles) {
+  if ($('#rev')) $('#rev').onchange = (e) => { revId = Number(e.target.value); sel.clear(); hecho.clear(); datos = null; $('#cuerpo').innerHTML = '<div class="card muted">Cargando…</div>'; cargar(); };
+  $$('[data-auto]').forEach((b) => (b.onclick = () => $$('[data-auto]').forEach((x) => x.setAttribute('aria-pressed', x === b))));
+  $('#cRel').onchange = (e) => { $('#cFijoL').style.display = e.target.value === 'fijo' ? '' : 'none'; };
+  $('#cGuardar').onclick = guardarConfig;
+  $('#recargar').onclick = () => cargar();
+  $$('[data-vista]').forEach((b) => (b.onclick = () => { vista = b.dataset.vista; pag = 0; pintar(); }));
+  $$('[data-tramo]').forEach((b) => (b.onclick = () => { tramo = b.dataset.tramo; pag = 0; pintar(); }));
+  $('#busca').oninput = (e) => { busca = e.target.value; pag = 0; const pos = e.target.selectionStart; pintar(); $('#busca').focus(); $('#busca').setSelectionRange(pos, pos); };
+  $('#orden').onchange = (e) => { orden = e.target.value; pag = 0; pintar(); };
+  if ($('#ant')) $('#ant').onclick = () => { pag--; pintar(); };
+  if ($('#sig')) $('#sig').onclick = () => { pag++; pintar(); };
+  if ($('#selTodas')) $('#selTodas').onchange = (e) => { for (const id of elegibles) e.target.checked ? sel.add(id) : sel.delete(id); pintar(); };
+  if ($('#masivo')) $('#masivo').onclick = participarElegidas;
+}
+
+async function guardarConfig() {
+  const auto = $('[data-auto][aria-pressed="true"]')?.dataset.auto === 'true';
+  const cuerpo = { margen_min: Number($('#cMin').value), auto, relampago: $('#cRel').value, relampago_fijo: $('#cFijo').value, ...(admin ? { revendedor_id: revId } : {}) };
+  if (auto && !datos.config?.auto && !confirm(`¿Prender el modo automático?\n\nCada 6 horas va a entrar solo a las promociones que dejan al menos ${pct(cuerpo.margen_min)} y a salir de las que dejaron de dejarlo${cuerpo.relampago === 'manual' ? ' (las relámpago quedan a mano)' : ', relámpago incluidas'}. Lo que hagas a mano no lo toca.`)) return;
+  $('#cGuardar').disabled = true; $('#cEstado').textContent = 'Guardando…';
+  try { const r = await apiPublicar('promos/config', cuerpo); datos.config = r.config; pintar(); $('#cEstado').textContent = '✓ Guardado'; }
+  catch (e) { $('#cEstado').textContent = e.message; $('#cGuardar').disabled = false; }
+}
+
+/** Entra / sale de una promoción. Devuelve true si salió bien. */
+async function mover(f, accion) {
+  const id = k(f);
+  enCurso.add(id); hecho.delete(id); pintar();
+  let ok = false;
+  try {
+    const r = await apiPublicar(`promos/${accion}`, { ml_item_id: f.ml_item_id, clave: f.clave, ...(conStock(f.tipo) && accion === 'entrar' ? { stock: stockEscrito.get(id) ?? f.stock_min ?? null } : {}), ...(admin ? { revendedor_id: revId } : {}) });
+    ok = !!r.ok;
+    hecho.set(id, { ok, texto: ok ? (r.aviso || (accion === 'entrar' ? '✓ Participando' : '✓ Salió de la promoción')) : r.error || 'No se pudo.' });
+    if (Array.isArray(r.filas)) {
+      // Lo que Mercado Libre informa ahora de esa publicación reemplaza lo que había.
+      const viejas = datos.filas.filter((x) => x.ml_item_id === f.ml_item_id);
+      datos.filas = datos.filas.filter((x) => x.ml_item_id !== f.ml_item_id).concat(r.filas.map((n) => {
+        const v = viejas.find((x) => x.clave === n.clave) || viejas[0] || {};
+        return { ...n, titulo: v.titulo, permalink: v.permalink, sku: v.sku, stock: v.stock, se_puede_entrar: v.se_puede_entrar ?? true, participa: n.estado === 'started' || n.estado === 'pending', ultima_accion: v.ultima_accion };
+      }));
+    }
+  } catch (e) { hecho.set(id, { ok: false, texto: e.message }); }
+  enCurso.delete(id); sel.delete(id);
+  pintar();
+  return ok;
+}
+
+async function participarElegidas() {
+  const lista = datos.filas.filter((f) => sel.has(k(f)) && elegible(f));
+  if (!lista.length) return;
+  const bajo = lista.filter((f) => f.margen_pct < minimo()).length;
+  if (!confirm(`¿Participar en ${lista.length === 1 ? 'esta promoción' : `estas ${lista.length} promociones`} en Mercado Libre?\n\n${lista.slice(0, 12).map((f) => `· ${f.titulo || f.ml_item_id}: ${peso0(f.precio_actual)} → ${peso0(f.precio_promo)} (queda ${pct(f.margen_pct)})`).join('\n')}${lista.length > 12 ? `\n… y ${lista.length - 12} más` : ''}${bajo ? `\n\n${bajo} ${bajo === 1 ? 'deja' : 'dejan'} menos de tu margen mínimo (${pct(minimo())}).` : ''}`)) return;
+  let ok = 0, mal = 0;
+  for (const [i, f] of lista.entries()) {
+    msgMasivo = `Sumando ${i + 1} de ${lista.length}…`;
+    if ($('#avanceMasivo')) $('#avanceMasivo').textContent = msgMasivo;
+    (await mover(f, 'entrar')) ? ok++ : mal++;
+  }
+  msgMasivo = `Listo: ${ok} ${ok === 1 ? 'sumada' : 'sumadas'}${mal ? `, ${mal} con error (ver cada fila)` : ''}.`;
+  pintar();
+}
+
+$('#app').addEventListener('click', (e) => {
+  const en = e.target.closest('[data-entrar]'), sa = e.target.closest('[data-salir]');
+  const f = datos?.filas.find((x) => k(x) === (en?.dataset.entrar ?? sa?.dataset.salir));
+  if (!f) return;
+  if (en) {
+    if (!confirm(`¿Participar en «${TIPO[f.tipo] || f.tipo}»${f.nombre ? ` (${f.nombre})` : ''}?\n\n${f.titulo || f.ml_item_id}\nPrecio: ${peso0(f.precio_actual)} → ${peso0(f.precio_promo)}\nQueda por venta: ${f.queda != null ? `${peso0(f.queda)} (${pct(f.margen_pct)})` : 'sin calcular'}${f.margen_pct != null && f.margen_pct < minimo() ? `\n\nDeja menos de tu margen mínimo (${pct(minimo())}).` : ''}${conStock(f.tipo) ? `\nStock para la oferta: ${stockEscrito.get(k(f)) ?? f.stock_min ?? 'el mínimo que pida ML'}` : ''}`)) return;
+    mover(f, 'entrar');
+  } else if (confirm(`¿Salir de «${TIPO[f.tipo] || f.tipo}»?\n\n${f.titulo || f.ml_item_id}\nVuelve a su precio de ${peso0(f.precio_actual)}.`)) mover(f, 'salir');
+});
+$('#app').addEventListener('change', (e) => {
+  const c = e.target.closest('[data-sel]');
+  if (c) { c.checked ? sel.add(c.dataset.sel) : sel.delete(c.dataset.sel); pintar(); }
+});
+$('#app').addEventListener('input', (e) => {
+  const s = e.target.closest('[data-stock]');
+  if (s) stockEscrito.set(s.dataset.stock, s.value === '' ? null : Math.round(Number(s.value)));
+});
+
+cargar();
+</script>
+</body>
+</html>

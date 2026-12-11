@@ -344,7 +344,7 @@ export async function probarPrecio(revId: number, itemId: string, precio: number
 }
 
 /** Costo, envío y cargos de una publicación ya analizada, para cuentas a otro precio sin volver a leerla entera. */
-async function datosGuardados(revId: number, itemId: string): Promise<{ datos: Datos; cargos: BuscarCargo } | null> {
+export async function datosGuardados(revId: number, itemId: string): Promise<{ datos: Datos; cargos: BuscarCargo; token: string; precio: number; envioGratis: boolean } | null> {
   const { data: f } = await supabase.from("rev_precios_analisis").select("categoria,tipo,costo,envio_si_paga,envio_gratis,precio,paquete,campana_cuotas").eq("revendedor_id", revId).eq("ml_item_id", itemId).maybeSingle();
   const { data: r } = await supabase.from("rev_revendedores").select(COLUMNAS_REVENDEDOR).eq("id", revId).maybeSingle();
   if (!f || !r || f.costo == null) return null;
@@ -354,7 +354,7 @@ async function datosGuardados(revId: number, itemId: string): Promise<{ datos: D
   const envio = f.envio_si_paga == null ? null : Number(f.envio_si_paga), q = f.paquete as { alto: number; ancho: number; largo: number; peso_g: number } | null;
   const datos: Datos = { costo: Number(f.costo), impuestosPct: await impuestosPct(), envio,
     ...(envio != null && q ? { envioA: otroPrecio(token, (r as Revendedor).ml_user_id, envio, Number(f.precio), `${q.alto}x${q.ancho}x${q.largo},${q.peso_g}`, f.tipo) } : {}) };
-  return { datos, cargos: cargosML(token, f.categoria, f.tipo, f.campana_cuotas ?? null) };
+  return { datos, cargos: cargosML(token, f.categoria, f.tipo, f.campana_cuotas ?? null), token, precio: Number(f.precio), envioGratis: f.envio_gratis === true };
 }
 
 export interface ResultadoCambio { ml_item_id: string; revendedor_id: number; ok: boolean; error?: string; aviso?: string; fila?: Record<string, unknown> | null }
