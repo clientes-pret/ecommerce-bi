@@ -125,6 +125,8 @@ async function actuar(revId: number, token: string, f: FilaGuardada, accion: "en
     res = await borrarML(token, `/seller-promotions/items/${f.ml_item_id}?${q}`);
   }
   const ok = res.status >= 200 && res.status < 300, error = ok ? undefined : mensajeML(res.body);
+  // Entró o salió: «Márgenes» y «Precios bajos» se recalculan en la próxima corrida con el precio nuevo, sin esperar 4 h.
+  if (ok) await supabase.from("rev_precios_analisis").update({ calculado_at: "2000-01-01T00:00:00Z" }).eq("revendedor_id", revId).eq("ml_item_id", f.ml_item_id);
   await supabase.from("rev_promo_acciones").insert({
     revendedor_id: revId, ml_item_id: f.ml_item_id, clave: f.clave, tipo: f.tipo, accion, precio: f.precio_promo, stock: stockUsado,
     margen_pct: f.margen_pct, por, ok, detalle: error ? `HTTP ${res.status}: ${error}`.slice(0, 500) : null,
