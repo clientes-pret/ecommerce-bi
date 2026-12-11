@@ -114,7 +114,8 @@ async function preparar(rev: Revendedor, jwt: string, b: Json): Promise<Response
         ofrecido: d ? Number(d.stock_ofrecido ?? 0) : 0,
         costo_mayorista: d?.precio_mayorista ?? null,
         precio_minimo: d?.precio_minimo ?? null,
-        catalogo: cat ? { catalog_product_id: cat.catalog_product_id, ml_item_id: cat.ml_item_id } : null,
+        // Marca Pret: sin opción de sumarse al catálogo (decisión del usuario, 11/12/2026).
+        catalogo: cat && !esMarcaPropia(cat.marca, propias) ? { catalog_product_id: cat.catalog_product_id, ml_item_id: cat.ml_item_id } : null,
         ya_publicadas: yaPor.get(c.sku) ?? 0,
       };
     }),
@@ -200,12 +201,12 @@ async function encolar(rev: Revendedor, b: Json): Promise<Response> {
   if (elegidos.length > MAX_PRODUCTOS_POR_LOTE) return fallo(`Son ${elegidos.length} productos; el máximo por vez es ${MAX_PRODUCTOS_POR_LOTE}.`);
 
   // Se agrupan los colores por publicación de Pret (la más vendida de cada SKU), así cada producto se publica junto.
-  const filas = await publicacionesPret(elegidos);
+  const [filas, propias] = await Promise.all([publicacionesPret(elegidos), marcasPropias()]);
   const grupos = new Map<string, { item_id: string | null; skus: string[] }>();
   const sinPublicacion: string[] = [];
   for (const s of elegidos) {
     const tra = filas.find((f) => f.sku === s && f.tipo === "tradicional");
-    const cat = filas.find((f) => f.sku === s && f.tipo === "catalogo" && f.catalog_product_id);
+    const cat = filas.find((f) => f.sku === s && f.tipo === "catalogo" && f.catalog_product_id && !esMarcaPropia(f.marca, propias));
     if (op.tradicional && tra) {
       const k = "t:" + tra.ml_item_id;
       if (!grupos.has(k)) grupos.set(k, { item_id: tra.ml_item_id, skus: [] });

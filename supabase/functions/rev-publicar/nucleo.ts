@@ -62,13 +62,13 @@ export async function mlEnviar(token: string, method: "POST" | "PUT", path: stri
 }
 
 // ───────────────────────── datos ─────────────────────────
-export interface FilaPret { ml_item_id: string; ml_variation_id: number; sku: string; tipo: string; catalog_product_id: string | null; vendidas: number | null; permalink: string | null; precio: number | null }
+export interface FilaPret { ml_item_id: string; ml_variation_id: number; sku: string; tipo: string; catalog_product_id: string | null; vendidas: number | null; permalink: string | null; precio: number | null; marca: string | null }
 
 export async function publicacionesPret(skus: string[]): Promise<FilaPret[]> {
   const out: FilaPret[] = [];
   for (let i = 0; i < skus.length; i += 200) {
     const { data, error } = await supabase.from("rev_pret_publicaciones")
-      .select("ml_item_id,ml_variation_id,sku,tipo,catalog_product_id,vendidas,permalink,precio").in("sku", skus.slice(i, i + 200))
+      .select("ml_item_id,ml_variation_id,sku,tipo,catalog_product_id,vendidas,permalink,precio,marca").in("sku", skus.slice(i, i + 200))
       .order("vendidas", { ascending: false, nullsFirst: false }).order("ml_item_id").order("ml_variation_id");
     if (error) throw new Error(error.message);
     out.push(...((data ?? []) as FilaPret[]));
@@ -90,6 +90,8 @@ export async function recargoCuotasEstimado(): Promise<number> {
   const v = Number(data?.valor);
   return data && Number.isFinite(v) && v >= 0 && v <= MAX_RECARGO_CUOTAS ? v : RECARGO_CUOTAS_ESTIMADO;
 }
+
+export const CATALOGO_PRET_NO = "Los productos de marca Pret a Home no se pueden sumar al catálogo: publicalos como tradicional.";
 
 export async function marcasPropias(): Promise<string[]> {
   const { data } = await supabase.from("rev_config").select("valor").eq("clave", "marcas_propias").maybeSingle();
@@ -332,6 +334,7 @@ export async function publicarProducto(rev: Revendedor, tokRev: string, tokPret:
   }
 
   if (p.catalogo) {
+    let propias: string[] | undefined;
     for (const s of p.skus) {
       const pendientes = p.tiposVenta.filter((tv) => !hechos.has(claveResultado(s, "catalogo", tv)));
       if (!pendientes.length) continue;
@@ -339,6 +342,12 @@ export async function publicarProducto(rev: Revendedor, tokRev: string, tokPret:
       if (!f) {
         // En la publicación masiva no es un error: ese color simplemente no tiene ficha de catálogo.
         if (!p.tradicional) for (const tv of pendientes) await anotar({ sku: s, tipo: "catalogo", tipo_venta: tv, ok: false, error: "Este color no tiene ficha de catálogo para sumarse." });
+        continue;
+      }
+      // Decisión del usuario (11/12/2026): los revendedores no se suman a las fichas de catálogo de productos marca Pret
+      // (competían con Pret a Home por la misma venta). Las otras marcas siguen pudiendo.
+      if (esMarcaPropia(f.marca, propias ??= await marcasPropias())) {
+        if (!p.tradicional) for (const tv of pendientes) await anotar({ sku: s, tipo: "catalogo", tipo_venta: tv, ok: false, error: CATALOGO_PRET_NO });
         continue;
       }
       const ci = await mlGet<{ category_id: string; attributes?: Atributo[]; sale_terms?: Atributo[] }>(tokPret, `/items/${f.ml_item_id}?attributes=category_id,attributes,sale_terms`);

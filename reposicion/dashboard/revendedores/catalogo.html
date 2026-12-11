@@ -117,7 +117,8 @@ const primerNivel = (c) => (c ? String(c).split(' / ')[0].trim() : 'Sin categor�
 for (const p of todos) {
   p.cat1 = primerNivel(p.categoria); p.hay = quitarAcentos([p.sku, p.titulo, p.color, p.medida, p.categoria].join(' '));
   const pp = pubsPret.get(p.sku) || {};
-  p.tra = pp.tradicional || null; p.cat = pp.catalogo || null;
+  // Marca Pret: los revendedores no se suman a su ficha de catálogo (decisión del usuario, 11/12/2026).
+  p.tra = pp.tradicional || null; p.cat = pp.catalogo && !pp.catalogo.marca_propia ? pp.catalogo : null;
   // Cuándo Pret creó su publicación más nueva de este SKU en Mercado Libre (filtro y orden "nuevas de Pret").
   const f = [p.tra?.creada_at, p.cat?.creada_at].filter(Boolean).map((x) => Date.parse(x)).filter((x) => !isNaN(x));
   p.creada = f.length ? Math.max(...f) : null;
