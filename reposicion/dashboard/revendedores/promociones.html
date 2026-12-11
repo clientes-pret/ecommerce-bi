@@ -94,7 +94,7 @@ function configHTML() {
 function filaHTML(f) {
   const n = nivel(f), d = desc(f), id = k(f), h = hecho.get(id), ocupado = enCurso.has(id), ua = f.ultima_accion;
   const margen = f.margen_pct == null ? `<span class="muted small">${esc(f.problema || 'sin calcular')}</span>`
-    : `<b class="${f.queda < 0 ? 'bad-t' : ''}">${peso0(f.queda)}</b> <span class="chip ${n === 'cumple' ? 'ok' : f.margen_pct < 0 ? 'bad' : 'warn'}">${pct(f.margen_pct)}</span>${f.aporte_ml ? `<div class="muted small">incluye ${peso0(f.aporte_ml)} que pone Mercado Libre</div>` : ''}${f.precio_lealtad && f.margen_general != null ? `<div class="muted small">con el precio de Mercado Puntos (el más bajo); con el común ${pct(f.margen_general)}</div>` : ''}`;
+    : `<b class="${f.queda < 0 ? 'bad-t' : ''}">${peso0(f.queda)}</b> <span class="chip ${n === 'cumple' ? 'ok' : f.margen_pct < 0 ? 'bad' : 'warn'}">${pct(f.margen_pct)}</span>${f.aporte_ml ? `<div class="muted small">incluye ${peso0(f.aporte_ml)} que pone Mercado Libre</div>` : ''}${f.precio_lealtad && f.margen_general != null ? `<div class="muted small">con el precio para compradores frecuentes (el más bajo); con el precio de la promoción ${pct(f.margen_general)}</div>` : ''}`;
   let accion = '';
   if (ocupado) accion = '<span class="muted small">En Mercado Libre…</span>';
   else if (f.participa) accion = `<button class="btn sm" data-salir="${esc(id)}">Salir</button>`;
@@ -108,7 +108,7 @@ function filaHTML(f) {
   return `<tr class="${n === 'cumple' ? 'cumple' : n === 'no' && f.participa ? 'debajo' : ''}">${chk}
     <th scope="row" class="tit" style="font-weight:500"><b>${esc(f.titulo || f.sku || f.ml_item_id)}</b><div class="muted small">${esc(f.sku || '')} · <a href="${esc(f.permalink || linkML(f.ml_item_id))}" target="_blank" rel="noopener">${esc(f.ml_item_id)} ↗</a> · stock ${f.stock == null ? '—' : num.format(f.stock)}</div></th>
     <td data-label="Promoción"><b>${esc(TIPO[f.tipo] || f.tipo)}</b>${f.nombre ? `<div class="small">${esc(f.nombre)}</div>` : ''}<div class="muted small">${f.participa ? '<span class="chip ok">Participando</span> ' : ''}${f.fin ? `hasta ${fechaHora(f.fin)}` : ''}</div></td>
-    <td data-label="Precio" class="num">${f.precio_promo != null ? `<span style="white-space:nowrap"><span class="tachado small">${peso0(f.precio_actual)}</span> <b>${peso0(f.precio_promo)}</b></span><div class="muted small">${d > 0 ? `−${pct(d)}` : ''}</div>${f.precio_lealtad ? `<div class="muted small" title="Mercado Libre pide un precio al menos 3 % más bajo para compradores con nivel alto de Mercado Puntos">Mercado Puntos: ${peso0(f.precio_lealtad)}</div>` : ''}` : '—'}</td>
+    <td data-label="Precio" class="num">${f.precio_promo != null ? `<span style="white-space:nowrap"><span class="tachado small">${peso0(f.precio_actual)}</span> <b>${peso0(f.precio_promo)}</b></span><div class="muted small">${d > 0 ? `−${pct(d)}` : ''}</div>${f.recibe != null ? `<div class="small" style="margin-top:4px">Recibís aprox. <b>${peso0(f.recibe)}</b></div>` : ''}${f.precio_lealtad ? `<div class="muted small" title="En las campañas, Mercado Libre obliga a ofrecer un precio un 3 % más bajo a los compradores que más compran (nivel alto de Mercado Puntos, su programa de beneficios). Algunas ventas salen a ese precio.">Compradores frecuentes: ${peso0(f.precio_lealtad)} ⓘ</div>` : ''}` : '—'}</td>
     <td data-label="Queda por venta">${margen}</td>
     <td data-label="Acción"><div class="accion">${accion}${ult}</div></td></tr>`;
 }
@@ -216,7 +216,7 @@ $('#app').addEventListener('click', (e) => {
   const f = datos?.filas.find((x) => k(x) === (en?.dataset.entrar ?? sa?.dataset.salir));
   if (!f) return;
   if (en) {
-    if (!confirm(`¿Participar en «${TIPO[f.tipo] || f.tipo}»${f.nombre ? ` (${f.nombre})` : ''}?\n\n${f.titulo || f.ml_item_id}\nPrecio: ${peso0(f.precio_actual)} → ${peso0(f.precio_promo)}${f.precio_lealtad ? `\nCon nivel alto de Mercado Puntos: ${peso0(f.precio_lealtad)}` : ''}\nQueda por venta: ${f.queda != null ? `${peso0(f.queda)} (${pct(f.margen_pct)})` : 'sin calcular'}${f.margen_pct != null && f.margen_pct < minimo() ? `\n\nDeja menos de tu margen mínimo (${pct(minimo())}).` : ''}${conStock(f.tipo) ? `\nStock para la oferta: ${stockEscrito.get(k(f)) ?? f.stock_min ?? 'el mínimo que pida ML'}` : ''}`)) return;
+    if (!confirm(`¿Participar en «${TIPO[f.tipo] || f.tipo}»${f.nombre ? ` (${f.nombre})` : ''}?\n\n${f.titulo || f.ml_item_id}\nPrecio: ${peso0(f.precio_actual)} → ${peso0(f.precio_promo)}${f.precio_lealtad ? `\nCompradores frecuentes (Mercado Puntos): ${peso0(f.precio_lealtad)}` : ''}${f.recibe != null ? `\nRecibís aprox.: ${peso0(f.recibe)}` : ''}\nQueda por venta: ${f.queda != null ? `${peso0(f.queda)} (${pct(f.margen_pct)})` : 'sin calcular'}${f.margen_pct != null && f.margen_pct < minimo() ? `\n\nDeja menos de tu margen mínimo (${pct(minimo())}).` : ''}${conStock(f.tipo) ? `\nStock para la oferta: ${stockEscrito.get(k(f)) ?? f.stock_min ?? 'el mínimo que pida ML'}` : ''}`)) return;
     mover(f, 'entrar');
   } else if (confirm(`¿Salir de «${TIPO[f.tipo] || f.tipo}»?\n\n${f.titulo || f.ml_item_id}\nVuelve a su precio de ${peso0(f.precio_actual)}.`)) mover(f, 'salir');
 });

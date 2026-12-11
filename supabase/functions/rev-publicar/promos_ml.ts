@@ -15,7 +15,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 interface FilaGuardada {
   revendedor_id: number; ml_item_id: string; clave: string; tipo: string; promotion_id: string | null; offer_id: string | null;
   nombre: string | null; estado: string | null; inicio: string | null; fin: string | null; precio_actual: number | null;
-  precio_promo: number | null; precio_lealtad?: number | null; margen_general?: number | null; precio_min: number | null; precio_max: number | null; aporte_ml: number | null; queda: number | null;
+  precio_promo: number | null; precio_lealtad?: number | null; recibe?: number | null; margen_general?: number | null; precio_min: number | null; precio_max: number | null; aporte_ml: number | null; queda: number | null;
   margen_pct: number | null; stock_min: number | null; stock_max: number | null; problema: string | null;
 }
 
@@ -46,14 +46,18 @@ export async function revisarItem(revId: number, itemId: string): Promise<FilaGu
   const filas: FilaGuardada[] = [];
   for (const p of promos) {
     const precio = precioDe(p, base.precio), aporte = aporteML(p, base.precio);
-    let queda: number | null = null, margen: number | null = null, general: number | null = null, problema: string | null = null;
+    let queda: number | null = null, margen: number | null = null, general: number | null = null, recibe: number | null = null, problema: string | null = null;
     const lealtad = precioLealtad(p.type, precio, p.min_discounted_price ?? null);
     if (precio == null) problema = "Mercado Libre no informó un precio válido para esta promoción.";
     else {
       // Con envío gratis la publicación lo sigue pagando aunque la promoción la deje debajo de $ 33.000.
       const c = await cuenta(precio, base.datos, base.cargos, base.envioGratis ? true : undefined);
       if (!c) problema = "No se pudo calcular el envío.";
-      else { queda = r2(c.queda + aporte); margen = r2(queda / precio * 100); }
+      else {
+        queda = r2(c.queda + aporte); margen = r2(queda / precio * 100);
+        // «Recibís» como lo muestra ML: precio − comisión y cargos − envío (+ lo que pone ML), antes de impuestos y costo.
+        recibe = r2(precio - c.cargo - c.envio + aporte);
+      }
       // En campañas, los compradores con Mercado Puntos alto pagan el precio de lealtad: se califica con ese (el peor caso).
       if (c && lealtad) {
         const cl = await cuenta(lealtad, base.datos, base.cargos, base.envioGratis ? true : undefined);
@@ -64,8 +68,8 @@ export async function revisarItem(revId: number, itemId: string): Promise<FilaGu
     }
     filas.push({
       revendedor_id: revId, ml_item_id: itemId, clave: claveDe(p), tipo: p.type, promotion_id: p.id ?? null, offer_id: p.offer_id ?? p.ref_id ?? null,
-      nombre: p.name ?? null, estado: estadoDe(p), inicio: p.start_date ?? null, fin: p.finish_date ?? null, precio_actual: base.precio,
-      precio_promo: precio, precio_lealtad: lealtad, margen_general: general, precio_min: p.min_discounted_price ?? null, precio_max: p.max_discounted_price ?? null, aporte_ml: aporte || null,
+      nombre: p.name ?? null, estado: estadoDe(p), inicio: p.start_date ?? null, fin: p.finish_date ?? null, precio_actual: p.original_price && p.original_price > 0 ? p.original_price : base.precio,
+      precio_promo: precio, precio_lealtad: lealtad, recibe, margen_general: general, precio_min: p.min_discounted_price ?? null, precio_max: p.max_discounted_price ?? null, aporte_ml: aporte || null,
       queda, margen_pct: margen, stock_min: p.stock?.min ?? null, stock_max: p.stock?.max ?? null, problema,
     });
     (filas[filas.length - 1] as unknown as Record<string, unknown>).crudo = p;
@@ -187,7 +191,7 @@ async function leerTodo<T>(armar: (desde: number) => PromiseLike<{ data: unknown
 /** Lo que muestra la pantalla: promociones de las publicaciones activas del revendedor, con su cuenta, y la configuración. */
 export async function listaPromos(revId: number) {
   const [filas, analisis, pubs, revisados, cfg, acciones, habilitados] = await Promise.all([
-    leerTodo<FilaGuardada>((d) => supabase.from("rev_promos").select("ml_item_id,clave,tipo,nombre,estado,inicio,fin,precio_actual,precio_promo,precio_lealtad,margen_general,precio_min,precio_max,aporte_ml,queda,margen_pct,stock_min,stock_max,problema,visto_at").eq("revendedor_id", revId).order("ml_item_id").order("clave").range(d, d + 999)),
+    leerTodo<FilaGuardada>((d) => supabase.from("rev_promos").select("ml_item_id,clave,tipo,nombre,estado,inicio,fin,precio_actual,precio_promo,precio_lealtad,recibe,margen_general,precio_min,precio_max,aporte_ml,queda,margen_pct,stock_min,stock_max,problema,visto_at").eq("revendedor_id", revId).order("ml_item_id").order("clave").range(d, d + 999)),
     leerTodo<{ ml_item_id: string; titulo: string | null; permalink: string | null; sku: string | null }>((d) => supabase.from("rev_precios_analisis").select("ml_item_id,titulo,permalink,sku").eq("revendedor_id", revId).order("ml_item_id").range(d, d + 999)),
     leerTodo<{ ml_item_id: string; ultima_cantidad_enviada: number | null }>((d) => supabase.from("rev_publicaciones").select("ml_item_id,ultima_cantidad_enviada").eq("revendedor_id", revId).eq("estado_ml", "active").not("sku", "is", null).order("id").range(d, d + 999)),
     leerTodo<{ ml_item_id: string; revisado_at: string; error: string | null }>((d) => supabase.from("rev_promo_items").select("ml_item_id,revisado_at,error").eq("revendedor_id", revId).order("ml_item_id").range(d, d + 999)),
