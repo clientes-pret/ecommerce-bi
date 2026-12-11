@@ -31,7 +31,11 @@
 <div class="wrap" id="app"></div>
 <dialog class="conf" id="dlg"></dialog>
 <script type="module">
-import { $, $$, esc, peso0, fechaHora, num, guardRev, navRev, apiPublicar, quitarAcentos, veMargenes } from './app.js';
+import { $, $$, esc, peso0, fechaHora, num, guardRev, navRev, apiPublicar, quitarAcentos } from './app.js';
+import * as appJs from './app.js';
+// Con un app.js viejo en la caché del navegador (GitHub Pages lo guarda ~10 min) no existe veMargenes: importarlo por
+// nombre rompía toda la página. Mismo criterio que app.js (4 = Florinda).
+const veMargenes = appJs.veMargenes ?? ((s) => s.tipo === 'admin' || [4].includes(Number(s.cuenta?.id)));
 
 const sesion = await guardRev();
 // «Márgenes» (?vista=margen) es la misma pantalla con todas las vinculadas activas, sin comparar con Pret a Home.
