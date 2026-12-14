@@ -184,3 +184,28 @@ export function fotosDeVariantes(
   }
   return new Set(out.map((x) => x.image_id)).size > 1 ? out : [];
 }
+
+/** Precios elegidos por el revendedor al publicar (por SKU). Sin precio elegido queda el sugerido. Como en Mercado
+ *  Libre, no se puede publicar debajo del precio mínimo que fija Pret a Home para ese SKU. */
+export function aplicarPrecios(
+  filas: FilaPublicar[],
+  precios: Record<string, unknown> | undefined,
+  minimos: Map<string, number>,
+): { filas: FilaPublicar[] } | { error: string } {
+  const elegido = new Map(Object.entries(precios ?? {}).map(([k, v]) => [k.trim().toLowerCase(), Number(v)]));
+  const out: FilaPublicar[] = [];
+  for (const f of filas) {
+    const k = f.sku.trim().toLowerCase();
+    let precio = f.precio_sugerido;
+    if (elegido.has(k)) {
+      const p = elegido.get(k)!;
+      if (!Number.isFinite(p) || p <= 0) return { error: `Revisá el precio de ${f.sku}.` };
+      precio = Math.round(p * 100) / 100;
+    }
+    const min = minimos.get(k);
+    if (min != null && precio != null && precio < min) return { error: `El precio mínimo de ${f.sku} es $ ${min.toLocaleString("es-AR")}: no se puede publicar más barato.` };
+    if (precio == null) return { error: `${f.sku} no tiene precio sugerido: escribí uno.` };
+    out.push({ ...f, precio_sugerido: precio });
+  }
+  return { filas: out };
+}

@@ -46,6 +46,7 @@ async function procesar() {
   const { data, error } = await supabase.from("rev_ordenes")
     .select("id,revendedor_id,ml_order_id,cantidad,precio_unitario,recibido_ml")
     .in("estado", ["sombra", "descontada"])
+    .eq("canal", "ml") // las ventas de Tienda Nube no pasan por MercadoPago de la cuenta de ML (14/12/2026)
     .or(`recibido_ml_at.is.null,and(recibido_ml_at.lt."${revisar}",or(recibido_ml.is.null,creado_at.gt."${recientes}"))`)
     .order("recibido_ml_at", { ascending: true, nullsFirst: true }).order("id").limit(200);
   if (error) throw new Error(`rev_ordenes: ${error.message}`);

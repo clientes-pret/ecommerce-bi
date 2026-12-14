@@ -7,7 +7,8 @@
 //                           vincula lo que el revendedor publica desde su panel (fase 2).
 //   POST /webhooks       → avisos firmados de Tienda Nube. Producto vinculado cambiado/borrado → se sueltan las variantes
 //                           que ya no existen (los productos no vinculados ni se leen). App desinstalada → la tienda queda
-//                           'desinstalada'. Ventas: fase 3 (hoy se ignoran).
+//                           'desinstalada'. Ventas (fase 3, 14/12/2026): se anotan en rev_tn_avisos y se registran en
+//                           rev_ordenes (canal 'tn') igual que las de ML; /sync reintenta las que fallaron.
 //   POST /panel/coincidencias | /panel/vincular | /panel/desvincular → desde el portal: el revendedor busca productos de
 //                           su tienda con SKU del catálogo y elige cuáles vincular (nunca por defecto, regla del usuario).
 //   POST /panel/publicar → crea un producto del catálogo en la tienda del revendedor y lo deja vinculado.
@@ -23,7 +24,9 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { tieneSistema } from "../_shared/acceso.ts";
 import { esCodigo, huella } from "../_shared/rev_invitacion.ts";
-import { coincidencias, confirmadas, crearState, datosTienda, firmaValida, invitacionDelState, llamadasDeStock, norm, type FilaPublicar, fotosDeVariantes, productoParaPublicar, type Pendiente, type ProductoTN, type Vinculo, variantesQueYaNoEstan } from "./logic.ts";
+import { clasificarCancelada, nuevoEstadoParaExistente } from "../rev-ordenes/logic.ts";
+import { despachadaTN, esAvisoDeVenta, estadoOrdenTN, lineasVentaTN, type OrdenTN } from "./ventas_logic.ts";
+import { coincidencias, confirmadas, crearState, datosTienda, firmaValida, invitacionDelState, llamadasDeStock, norm, type FilaPublicar, aplicarPrecios, fotosDeVariantes, productoParaPublicar, type Pendiente, type ProductoTN, type Vinculo, variantesQueYaNoEstan } from "./logic.ts";
 
 const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const APP_ID = Deno.env.get("TN_REV_APP_ID") ?? "";
@@ -174,7 +177,17 @@ async function aviso(req: Request): Promise<Response> {
     await supabase.from("rev_tn_tiendas").update({ estado: "desinstalada", actualizado_at: new Date().toISOString() }).eq("store_id", storeId);
     return new Response("ok");
   }
-  if (!ev.startsWith("product/") || !Number.isFinite(id)) return new Response("ok"); // ventas: fase 3
+  if (esAvisoDeVenta(ev) && Number.isFinite(id)) {
+    // Se anota primero (si el proceso falla, /sync lo reintenta) y se contesta ya: Tienda Nube espera respuesta en 3 s.
+    const { error } = await supabase.from("rev_tn_avisos").upsert(
+      { store_id: storeId, order_id: id, evento: ev, recibido_at: new Date().toISOString(), procesado_at: null, intentos: 0, error: null, resultado: null },
+      { onConflict: "store_id,order_id" },
+    );
+    if (error) { console.error("aviso venta:", error.message); return new Response("error", { status: 500 }); } // que Tienda Nube reintente
+    esperarFondo(procesarAvisoVenta(storeId, id));
+    return new Response("ok");
+  }
+  if (!ev.startsWith("product/") || !Number.isFinite(id)) return new Response("ok");
 
   // Solo importan los productos vinculados: si no hay ninguno, no se lee nada.
   const { data: vinc } = await supabase.from("rev_tn_publicaciones").select("variant_id,sku,vinculo").eq("store_id", storeId).eq("product_id", id);
@@ -201,6 +214,91 @@ async function aviso(req: Request): Promise<Response> {
     }
   })());
   return new Response("ok");
+}
+
+// ── Ventas (fase 3) ─────────────────────────────────────────────────────────────────────────────────────────────
+const MAX_INTENTOS_VENTA = 5;
+
+/** Lee la orden en Tienda Nube (nunca se confía en el aviso) y la registra / actualiza en rev_ordenes. */
+async function registrarVenta(storeId: number, orderId: number): Promise<Json> {
+  const { data: tRow } = await supabase.from("rev_tn_tiendas").select("store_id,token,revendedor_id,location_id,estado").eq("store_id", storeId).maybeSingle();
+  if (!tRow) return { ignorada: "tienda desconocida" };
+  const t = tRow as Tienda & { estado: string };
+  const r = await tn(t, "GET", `/orders/${orderId}`);
+  if (r.status === 404) return { ignorada: "la orden no existe" };
+  if (r.status !== 200 || !r.data) throw new Error(`Tienda Nube /orders -> ${r.status}`);
+  const orden = r.data as OrdenTN;
+  const nuevo = estadoOrdenTN(orden);
+  if (!nuevo) return { sin_pago: true };
+
+  const { data: vinc, error: ev } = await supabase.from("rev_tn_publicaciones").select("variant_id,sku").eq("store_id", storeId)
+    .in("variant_id", (orden.products ?? []).map((l) => Number(l.variant_id)).filter(Number.isFinite));
+  if (ev) throw new Error(`vínculos: ${ev.message}`);
+  const lineas = lineasVentaTN(orden, new Map(((vinc ?? []) as { variant_id: number; sku: string }[]).map((v) => [Number(v.variant_id), v.sku])));
+
+  const { data: exData, error: exErr } = await supabase.from("rev_ordenes").select("id,sku,estado").eq("canal", "tn").eq("tn_store_id", storeId).eq("ml_order_id", orden.id);
+  if (exErr) throw new Error(`rev_ordenes: ${exErr.message}`);
+  const existentes = new Map(((exData ?? []) as { id: number; sku: string; estado: string }[]).map((e) => [norm(e.sku), e]));
+  const res = { registradas: 0, canceladas: 0, lineas_ajenas: (orden.products ?? []).length - lineas.length };
+  const ahora = new Date().toISOString();
+
+  for (const l of lineas) {
+    if (existentes.has(norm(l.sku))) continue;
+    if (nuevo === "cancelada") continue; // nunca se vio como venta: no hay nada que cancelar
+    const { error } = await supabase.from("rev_ordenes").insert({
+      revendedor_id: t.revendedor_id, canal: "tn", tn_store_id: storeId, ml_order_id: orden.id, tn_numero: orden.number ?? null,
+      sku: l.sku, cantidad: l.cantidad, precio_unitario: l.precio_unitario, estado: "sombra",
+      ...(orden.created_at ? { creado_at: orden.created_at } : {}),
+    });
+    if (error && error.code !== "23505") throw new Error(`rev_ordenes insert: ${error.message}`);
+    if (!error) res.registradas++;
+  }
+  if (nuevo === "cancelada") {
+    // Todas las filas de la orden (aunque la variante se haya desvinculado después de vender).
+    for (const ex of existentes.values()) {
+      const cambio = nuevoEstadoParaExistente(ex.estado, "cancelada");
+      if (!cambio) continue;
+      const { error } = await supabase.from("rev_ordenes").update({ estado: cambio, actualizado_at: ahora }).eq("id", ex.id);
+      if (error) throw new Error(`rev_ordenes update: ${error.message}`);
+      res.canceladas++;
+    }
+    // ¿El paquete había salido? Define cuándo vuelve el stock (una sola vez por fila), igual que en ML.
+    const { data: canc, error: ce } = await supabase.from("rev_ordenes").select("id,entregado_at")
+      .eq("canal", "tn").eq("tn_store_id", storeId).eq("ml_order_id", orden.id).eq("estado", "cancelada").is("reposicion", null);
+    if (ce) throw new Error(`rev_ordenes: ${ce.message}`);
+    const despachada = despachadaTN(orden);
+    for (const c of (canc ?? []) as { id: number; entregado_at: string | null }[]) {
+      const { error } = await supabase.from("rev_ordenes").update({ ...clasificarCancelada(c.entregado_at, despachada, true, despachada !== null), actualizado_at: ahora }).eq("id", c.id);
+      if (error) throw new Error(`rev_ordenes reposicion: ${error.message}`);
+    }
+  }
+  return res;
+}
+
+/** Procesa un aviso de venta anotado y deja el resultado (o el error, para reintentar). */
+async function procesarAvisoVenta(storeId: number, orderId: number): Promise<boolean> {
+  try {
+    const resultado = await registrarVenta(storeId, orderId);
+    await supabase.from("rev_tn_avisos").update({ procesado_at: new Date().toISOString(), error: null, resultado }).eq("store_id", storeId).eq("order_id", orderId);
+    return true;
+  } catch (e) {
+    const mensaje = e instanceof Error ? e.message : String(e);
+    console.error(`venta ${orderId} tienda ${storeId}: ${mensaje}`);
+    const { data } = await supabase.from("rev_tn_avisos").select("intentos").eq("store_id", storeId).eq("order_id", orderId).maybeSingle();
+    await supabase.from("rev_tn_avisos").update({ intentos: Number(data?.intentos ?? 0) + 1, error: mensaje.slice(0, 500) }).eq("store_id", storeId).eq("order_id", orderId);
+    return false;
+  }
+}
+
+/** Reintenta los avisos de venta que fallaron (o que quedaron a medias), con al menos 1 minuto de antigüedad. */
+async function reintentarVentas(): Promise<Json> {
+  const hace1 = new Date(Date.now() - 60_000).toISOString();
+  const { data, error } = await supabase.from("rev_tn_avisos").select("store_id,order_id").is("procesado_at", null)
+    .lt("intentos", MAX_INTENTOS_VENTA).lt("recibido_at", hace1).order("recibido_at").limit(50);
+  if (error) throw new Error(`avisos: ${error.message}`);
+  let ok = 0, fallas = 0;
+  for (const a of (data ?? []) as { store_id: number; order_id: number }[]) (await procesarAvisoVenta(Number(a.store_id), Number(a.order_id))) ? ok++ : fallas++;
+  return { ventas_reintentadas: ok, ventas_con_falla: fallas };
 }
 
 // ── Stock ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -233,8 +331,9 @@ async function sync(): Promise<Json> {
       res.enviadas += ok.length;
     }
   }
+  Object.assign(res, await reintentarVentas());
   res.segundos = Math.round((Date.now() - t0) / 100) / 10;
-  await estado("tn_stock", res.fallidas ? "con_fallas" : "ok", res);
+  await estado("tn_stock", res.fallidas || res.ventas_con_falla ? "con_fallas" : "ok", res);
   return { ok: true, ...res };
 }
 
@@ -333,8 +432,14 @@ async function publicar(t: Tienda, b: Json) {
   if (!grupo) throw new Error("Falta el producto.");
   const { data, error } = await supabase.rpc("rev_tn_para_publicar", { p_rev: t.revendedor_id, p_grupo: grupo });
   if (error) throw new Error(error.message);
-  const filas = (data ?? []) as FilaPublicar[];
-  if (!filas.length) throw new Error("Ese producto ya no está en el catálogo.");
+  const base = (data ?? []) as FilaPublicar[];
+  if (!base.length) throw new Error("Ese producto ya no está en el catálogo.");
+  // Precio: el que elige el revendedor (o el sugerido), nunca debajo del mínimo de Pret a Home.
+  const { data: mins } = await supabase.from("rev_catalogo").select("sku,precio_minimo").in("sku", base.map((f) => f.sku)).not("precio_minimo", "is", null);
+  const minimos = new Map(((mins ?? []) as { sku: string; precio_minimo: number }[]).map((m) => [m.sku.trim().toLowerCase(), Number(m.precio_minimo)]));
+  const ap = aplicarPrecios(base, (b.precios ?? undefined) as Record<string, unknown> | undefined, minimos);
+  if ("error" in ap) return json({ error: ap.error }, 400);
+  const filas = ap.filas;
   const skus = filas.map((f) => f.sku);
   const { data: ya } = await supabase.from("rev_tn_publicaciones").select("sku").eq("store_id", t.store_id).in("sku", skus);
   if (ya?.length) return json({ error: `Ya está en tu tienda (${(ya as { sku: string }[]).map((x) => x.sku).join(", ")}).` }, 409);

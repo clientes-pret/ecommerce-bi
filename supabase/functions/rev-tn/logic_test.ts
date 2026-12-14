@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { confirmadas, crearState, datosTienda, firmaValida, invitacionDelState, coincidencias, fotosDeVariantes, llamadasDeStock, productoParaPublicar, STATE_VIDA_MS, variantesQueYaNoEstan } from "./logic.ts";
+import { confirmadas, crearState, datosTienda, firmaValida, invitacionDelState, aplicarPrecios, coincidencias, fotosDeVariantes, llamadasDeStock, productoParaPublicar, STATE_VIDA_MS, variantesQueYaNoEstan } from "./logic.ts";
 
 Deno.test("firma: válida solo con el mismo cuerpo y secreto", async () => {
   const cuerpo = '{"store_id":123,"event":"product/updated","id":9}';
@@ -116,4 +116,15 @@ Deno.test("fotos por variante: cada color con su foto; si todas comparten la mis
   assertEquals(fotosDeVariantes(filas, imgs, [{ id: 1, sku: "a" }, { id: 2, sku: "B" }, { id: 3, sku: "C" }]),
     [{ variant_id: 1, image_id: 101 }, { variant_id: 2, image_id: 103 }, { variant_id: 3, image_id: 102 }]);
   assertEquals(fotosDeVariantes([f("A", ["x"]), f("B", ["x"])], [{ id: 9, position: 1 }], [{ id: 1, sku: "A" }, { id: 2, sku: "B" }]), []);
+});
+
+Deno.test("precios elegidos: reemplazan al sugerido, respetan el mínimo y no aceptan cualquier cosa", () => {
+  const f = (sku: string, sug: number | null) => ({ sku, nombre: "X", titulo: sku, atributos: [], valores: [], descripcion_html: null, descripcion: null,
+    fotos: [], precio_sugerido: sug, mayorista: 1000, stock: 1, peso: null, alto: null, ancho: null, profundidad: null });
+  const r = aplicarPrecios([f("A", 3000), f("B", 3000)], { a: 2500.4 }, new Map());
+  assertEquals("filas" in r && r.filas.map((x) => x.precio_sugerido), [2500.4, 3000]);
+  assertEquals("error" in aplicarPrecios([f("A", 3000)], { A: 1900 }, new Map([["a", 2000]])), true);
+  assertEquals("error" in aplicarPrecios([f("A", 1500)], {}, new Map([["a", 2000]])), true); // el sugerido también respeta el mínimo
+  assertEquals("error" in aplicarPrecios([f("A", 3000)], { A: "abc" }, new Map()), true);
+  assertEquals("error" in aplicarPrecios([f("A", null)], {}, new Map()), true);
 });
