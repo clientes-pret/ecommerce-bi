@@ -4,7 +4,8 @@
 // en cada pedido, contra el usuario como está ahora en la base; la función no usa verify_jwt para poder contestar el
 // preflight del navegador.
 //
-// Devuelve solo lo que muestra la pantalla: nombre de cada cuenta, líneas de venta (12 meses), pagos y títulos.
+// Devuelve solo lo que muestra la pantalla: nombre de cada cuenta, líneas de venta (12 meses, con lo que acreditó
+// MercadoPago para «Recibido de ML» y «Ganancia del revendedor», 14/12/2026), pagos y títulos.
 // Nada de datos de contacto, accesos, condiciones ni tokens, y no escribe nada.
 // deno-lint-ignore-file no-explicit-any
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
@@ -54,7 +55,7 @@ async function resumen() {
   const desde = new Date(Date.now() - 366 * 86400_000).toISOString();
   const [ventas, pagos] = ids.length
     ? await Promise.all([
-      leerTodo("rev_ordenes", "id,revendedor_id,ml_order_id,sku,cantidad,precio_unitario,precio_mayorista,estado,creado_at", (q) => q.in("revendedor_id", ids).gte("creado_at", desde)),
+      leerTodo("rev_ordenes", "id,revendedor_id,ml_order_id,sku,cantidad,precio_unitario,precio_mayorista,estado,creado_at,recibido_ml", (q) => q.in("revendedor_id", ids).gte("creado_at", desde)),
       leerTodo("rev_pagos", "id,revendedor_id,fecha,monto", (q) => q.in("revendedor_id", ids)),
     ])
     : [[], []];

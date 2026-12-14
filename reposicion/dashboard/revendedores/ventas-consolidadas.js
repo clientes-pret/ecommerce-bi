@@ -33,9 +33,10 @@ export function pintarVentas(box, resumen, estado) {
   if (!resumen || resumen.error) { box.innerHTML = `<section class="card"><p class="err" style="margin:0">No pude cargar las ventas: ${esc(resumen?.error?.message || 'sin datos')}</p></section>`; return; }
   estado.per ??= { modo: 'todo', desde: sumar(hoyAR(), -29), hasta: hoyAR() };
   const per = estado.per, esTodo = per.modo === 'todo';
-  const revs = resumen.revendedores, conRecibido = resumen.recibido instanceof Map;
+  // Lo recibido de ML llega como Map aparte (Dashboard) o dentro de cada línea (rev-ventas, vista de solo lectura).
+  const revs = resumen.revendedores, conRecibido = resumen.recibido instanceof Map || resumen.ventas.some((l) => 'recibido_ml' in l);
   const todas = resumen.ventas.filter((l) => !estado.revSel || String(l.revendedor_id) === estado.revSel)
-    .map((l) => (conRecibido ? { ...l, recibido_ml: resumen.recibido.get(l.id) ?? null } : l));
+    .map((l) => (resumen.recibido instanceof Map ? { ...l, recibido_ml: resumen.recibido.get(l.id) ?? null } : l));
   const pagos = resumen.pagos.filter((p) => !estado.revSel || String(p.revendedor_id) === estado.revSel);
   const primera = todas.filter((l) => CUENTAN.has(l.estado)).map((l) => diaAR(l.creado_at)).sort()[0] || hoyAR();
   const [desde, hasta] = rango(per, primera);
