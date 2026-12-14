@@ -17,6 +17,10 @@
     .barra[hidden] { display: none; }
     .sin-etiquetas .col-et, .sin-etiquetas td.ck, .sin-etiquetas td[data-label="Etiqueta"] { display: none !important; }
     .barra .grow { font-weight: 600; flex: 1; }
+    /* Tipo de envío (14/12/2026): Flex y Colecta con color propio para distinguirlos de un vistazo. */
+    .chip.log { margin-left: 6px; vertical-align: 1px; }
+    .chip.log-flex { background: #E3EEFF; color: #1F4FB0; }
+    .chip.log-colecta { background: #F1E6FF; color: #6A2FB0; }
     .barra .btn.primary { background: #fff; color: var(--ink); border-color: #fff; }
     .barra .btn:not(.primary) { background: transparent; color: #fff; border-color: rgba(255,255,255,.35); }
   </style>
@@ -39,6 +43,12 @@ const ENVIO = {
   shipped: 'En camino', delivered: 'Entregada', not_delivered: 'No entregada', cancelled: 'Envío cancelado',
 };
 const LOGISTICA = { xd_drop_off: 'Despacho en agencia', drop_off: 'Correo', self_service: 'Flex', cross_docking: 'Colecta', fulfillment: 'Full' };
+// Etiqueta del tipo de envío al lado del número de venta. Sale del envío leído en vivo de ML (las más recientes).
+const CLASE_LOG = { self_service: 'log-flex', cross_docking: 'log-colecta' };
+const logisticaHTML = (x) => {
+  const t = x.envio?.logistic_type;
+  return t ? `<span class="chip log ${CLASE_LOG[t] || ''}" title="Tipo de envío de Mercado Libre">${esc(LOGISTICA[t] || t)}</span>` : '';
+};
 
 $('#app').innerHTML = `<div class="cabecera"><div><h1>Ventas</h1><p>${admin ? 'Ventas de todos los revendedores' : 'Tus ventas de Mercado Libre'}: <span id="queMuestra">qué se vendió, en qué estado está el pedido y la etiqueta de envío.</span></p></div></div>
 <div class="centro-comando compacto" id="kpis"></div>
@@ -123,7 +133,7 @@ async function cargar() {
   } catch (e) { $('#tb').innerHTML = `<tr><td colspan="5" class="err">No pude cargar las ventas: ${esc(e.message)}</td></tr>`; $('#cuenta').textContent = ''; return; }
   for (const v of ventas) {
     v.e = estadoDe(v);
-    v.hay = [v.ml_order_id, v.orden_ml?.pack_id, v.orden_ml?.comprador, v.revendedor, ...v.lineas.flatMap((l) => [l.sku, l.ml_item_id, l.titulo])].join(' ').toLowerCase();
+    v.hay = [v.ml_order_id, v.orden_ml?.pack_id, v.orden_ml?.comprador, v.revendedor, LOGISTICA[v.envio?.logistic_type], ...v.lineas.flatMap((l) => [l.sku, l.ml_item_id, l.titulo])].join(' ').toLowerCase();
   }
   const c = (g) => ventas.filter((v) => v.e.grupo === g).length;
   const unidades = ventas.filter((v) => v.e.grupo !== 'canceladas').reduce((s, v) => s + v.lineas.reduce((a, l) => a + l.cantidad, 0), 0);
@@ -154,14 +164,14 @@ function pintar() {
   $('#ant').disabled = pag === 0; $('#sig').disabled = pag >= pags - 1;
   $('#tb').innerHTML = v.map((x) => `<tr>
     <td class="ck">${x.etiqueta ? `<input type="checkbox" class="sel" data-o="${x.ml_order_id}" ${sel.has(String(x.ml_order_id)) ? 'checked' : ''} aria-label="Elegir la venta ${x.ml_order_id}">` : ''}</td>
-    <th scope="row" style="font-weight:500"><b>${esc(String(x.orden_ml?.pack_id || x.ml_order_id))}</b>
+    <th scope="row" style="font-weight:500"><b>${esc(String(x.orden_ml?.pack_id || x.ml_order_id))}</b>${logisticaHTML(x)}
       <div class="muted small">${fecha(x.fecha)}${x.orden_ml?.comprador ? ' · ' + esc(x.orden_ml.comprador) : ''}</div></th>
     ${admin ? `<td data-label="Revendedor"><b>${esc(x.revendedor || '—')}</b></td>` : ''}
     <td data-label="Productos">${x.lineas.map((l) => `<div class="linea"><b>${esc(l.titulo || l.sku)}</b><br>
       <span class="muted">${esc(l.sku)}${l.ml_item_id ? ` · <a href="${linkML(l.ml_item_id)}" target="_blank" rel="noopener">${esc(l.ml_item_id)} ↗</a>` : ''} · ${l.cantidad} u.${l.precio_unitario != null ? ' × ' + peso0(l.precio_unitario) : ''}</span></div>`).join('')}</td>
     <td data-label="Estado"><span class="chip ${x.e.chip}">${esc(x.e.txt)}</span>${x.e.extra ? `<div class="small warn-t">${esc(x.e.extra)}</div>` : ''}
       ${stockHTML(x)}
-      ${x.envio?.logistic_type ? `<div class="muted small">${esc(LOGISTICA[x.envio.logistic_type] || x.envio.logistic_type)}${x.envio.tracking ? ' · seguimiento ' + esc(x.envio.tracking) : ''}</div>` : ''}</td>
+      ${x.envio?.tracking ? `<div class="muted small">seguimiento ${esc(x.envio.tracking)}</div>` : ''}</td>
     <td data-label="Etiqueta">${x.etiqueta ? `<button class="btn sm primary" data-imp="${x.ml_order_id}">Imprimir</button>` : x.sistema_mixto ? '<span class="muted small">La imprime el revendedor</span>' : '<span class="muted small">—</span>'}</td></tr>`).join('')
     || `<tr><td colspan="${admin ? 6 : 5}" class="muted">${ventas.length ? 'No hay ventas con ese filtro.' : 'No hay ventas en este período.'}</td></tr>`;
   const imprimibles = v.filter((x) => x.etiqueta).map((x) => String(x.ml_order_id));
