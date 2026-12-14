@@ -3,8 +3,8 @@ import { aporteML, claveDe, type Config, cuerpoEntrar, decidir, deduplicar, leer
 
 const cfg = (x: Partial<Config> = {}): Config => ({ margen_min: 10, auto: true, relampago: "manual", relampago_fijo: null, ...x });
 
-Deno.test("puedeVerPromos: admin y Florinda sí, otros no", () => {
-  assertEquals([puedeVerPromos(true, null), puedeVerPromos(false, 4), puedeVerPromos(false, 14), puedeVerPromos(false, null)], [true, true, false, false]);
+Deno.test("puedeVerPromos: admin, Florinda, Casapinar y Pinarhome sí, otros no", () => {
+  assertEquals([puedeVerPromos(true, null), puedeVerPromos(false, 4), puedeVerPromos(false, 7), puedeVerPromos(false, 14), puedeVerPromos(false, 15), puedeVerPromos(false, null)], [true, true, true, true, false, false]);
 });
 
 Deno.test("precioDe: participando usa el precio de la promo; si hay rango, el más alto; descarta 'descuentos' más caros", () => {

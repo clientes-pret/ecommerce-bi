@@ -211,9 +211,11 @@ Deno.test("opciones con márgenes extra (sección «Márgenes»): un precio por 
 });
 
 import { puedeVerMargenes } from "./precios.ts";
-Deno.test("«Márgenes» en prueba: el administrador y Florinda (4) sí; los demás revendedores no", () => {
+Deno.test("«Márgenes» en prueba: el administrador, Florinda (4), Casapinar (7) y Pinarhome (14) sí; los demás no", () => {
   assert(puedeVerMargenes(true, null));
   assert(puedeVerMargenes(false, 4));
-  assert(!puedeVerMargenes(false, 14));
+  assert(puedeVerMargenes(false, 7));
+  assert(puedeVerMargenes(false, 14));
+  assert(!puedeVerMargenes(false, 15));
   assert(!puedeVerMargenes(false, null));
 });

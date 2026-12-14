@@ -106,11 +106,11 @@ async function cerrarLocal() {
 // `permitidos`: ['rev', 'admin']. Si no corresponde, redirige. Devuelve { tipo, nombre, cuenta? }.
 /** «Márgenes» (10/12/2026): en prueba, solo el administrador y estos revendedores (4 = Florinda). Para abrirlo a todos,
  *  vaciar la condición acá y REV_MARGENES_PRUEBA en rev-publicar/precios.ts. */
-export const MARGENES_PRUEBA = [4];
+export const MARGENES_PRUEBA = [4, 7, 14]; // 4 Florinda, 7 Casapinar, 14 Pinarhome (14/12/2026)
 export const veMargenes = (s) => s.tipo === 'admin' || MARGENES_PRUEBA.includes(Number(s.cuenta?.id));
 /** «Promociones» en prueba: solo estos revendedores (y el administrador). Para abrirla a todos, vaciar también
  *  REV_PROMOS_PRUEBA en rev-publicar/promos.ts. */
-export const PROMOS_PRUEBA = [4];
+export const PROMOS_PRUEBA = [4, 7, 14]; // 4 Florinda, 7 Casapinar, 14 Pinarhome (14/12/2026)
 export const vePromos = (s) => s.tipo === 'admin' || PROMOS_PRUEBA.includes(Number(s.cuenta?.id));
 
 export async function guardRev(permitidos = ['rev', 'admin']) {
@@ -151,13 +151,17 @@ const GRUPOS_REV = [
   ['precios', 'Precios', [['precios.html?vista=margen', 'Márgenes', 'margenes'], ['precios.html', 'Precios bajos', 'precios'], ['minimos.html', 'Precios mínimos', 'minimos'], ['promociones.html', 'Promociones', 'promos']]],
   ['publicaciones', 'Publicaciones', [['catalogo.html', 'Catálogo PAH', 'catalogo'], ['publicaciones.html', 'Mis publicaciones', 'publicaciones'], ['tiendanube.html', 'Mi Tienda Nube', 'tiendanube'], ['configuracion.html', 'Configuración', 'configuracion']]],
 ];
+const BETA = ['margenes', 'promos', 'tiendanube'];
+const ESTILO_BETA = '.rev-beta{display:inline-block;margin-left:6px;padding:1px 5px;border-radius:4px;background:#F5B700;color:#3A2A00;font-size:9px;font-weight:800;letter-spacing:.06em;line-height:1.4;vertical-align:middle}';
 const ABIERTOS = 'rev_menu_abierto', CERRADOS = 'rev_menu_cerrado';
 const leerLista = (clave) => { try { const v = JSON.parse(localStorage.getItem(clave)); return Array.isArray(v) ? v : []; } catch { return []; } };
 const leerAbiertos = () => leerLista(ABIERTOS), leerCerrados = () => leerLista(CERRADOS);
 
 // Menú lateral (en el celular se vuelve una fila que se desliza, igual que el panel de control).
 export function navRev(sesion, activa) {
-  const it = (href, txt, k, cls = '') => `<a href="${href}" class="${[cls, activa === k ? 'on' : ''].filter(Boolean).join(' ')}"${activa === k ? ' aria-current="page"' : ''}>${txt}</a>`;
+  // Secciones nuevas en prueba: llevan la etiqueta BETA en el menú (14/12/2026, pedido del usuario).
+  const beta = (k) => (BETA.includes(k) ? ' <span class="rev-beta">BETA</span>' : '');
+  const it = (href, txt, k, cls = '') => `<a href="${href}" class="${[cls, activa === k ? 'on' : ''].filter(Boolean).join(' ')}"${activa === k ? ' aria-current="page"' : ''}>${txt}${beta(k)}</a>`;
   const el = document.createElement('nav');
   el.className = 'side';
   el.setAttribute('aria-label', 'Portal de revendedores');
@@ -178,6 +182,9 @@ export function navRev(sesion, activa) {
       : GRUPOS_REV.map(grupo).join('') + it('ventas.html', 'Ventas', 'ventas') + it('cuenta.html', 'Mi cuenta', 'cuenta')) +
     '<span class="sp"></span></div>' +
     `<div class="usuario"><span>${esc(sesion.nombre)}</span><a href="#" id="salir">Salir</a></div>`;
+  if (!document.getElementById('rev-beta-css')) {
+    const st = document.createElement('style'); st.id = 'rev-beta-css'; st.textContent = ESTILO_BETA; document.head.append(st);
+  }
   document.body.classList.add('panel');
   document.body.prepend(el);
   const links = $('.links', el), on = $('a.on', el);
