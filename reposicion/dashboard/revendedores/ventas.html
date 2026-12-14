@@ -149,6 +149,24 @@ async function cargar() {
   pintar();
 }
 
+// Fechas del envío (14/12/2026) según en qué está: por despachar → límite para despachar (en rojo si ya pasó),
+// en camino → cuándo salió y entrega estimada, entregada → cuándo llegó. Vienen de ML en vivo (las más recientes).
+const diaHora = (iso) => new Date(iso).toLocaleString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+const dia = (iso) => new Date(iso).toLocaleDateString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', day: '2-digit', month: '2-digit' });
+function fechasHTML(x) {
+  const f = x.envio?.fechas; if (!f) return '';
+  const g = x.e.grupo, out = [];
+  if (g === 'entregadas' && f.entregado) out.push(`Entregada el ${diaHora(f.entregado)}`);
+  else if (g === 'camino') {
+    if (f.despachado) out.push(`Despachada el ${dia(f.despachado)}`);
+    if (f.llega_estimado) out.push(`llega aprox. el ${dia(f.llega_estimado)}`);
+  } else if (g === 'despachar' && f.despachar_antes) {
+    const tarde = new Date(f.despachar_antes) < new Date();
+    return `<div class="small ${tarde ? 'err' : ''}" style="margin-top:4px"><b>Despachar antes del ${diaHora(f.despachar_antes)}</b>${tarde ? ' (ya pasó)' : ''}${f.llega_estimado ? `<span class="muted"> · llega aprox. el ${dia(f.llega_estimado)}</span>` : ''}</div>`;
+  }
+  return out.length ? `<div class="small" style="margin-top:4px">${out.join(' · ')}</div>` : '';
+}
+
 const linkML = (id) => `https://articulo.mercadolibre.com.ar/${String(id).replace(/^([A-Z]{3})(\d+)$/, '$1-$2')}`;
 const fecha = (iso) => new Date(iso).toLocaleString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
@@ -169,7 +187,7 @@ function pintar() {
     ${admin ? `<td data-label="Revendedor"><b>${esc(x.revendedor || '—')}</b></td>` : ''}
     <td data-label="Productos">${x.lineas.map((l) => `<div class="linea"><b>${esc(l.titulo || l.sku)}</b><br>
       <span class="muted">${esc(l.sku)}${l.ml_item_id ? ` · <a href="${linkML(l.ml_item_id)}" target="_blank" rel="noopener">${esc(l.ml_item_id)} ↗</a>` : ''} · ${l.cantidad} u.${l.precio_unitario != null ? ' × ' + peso0(l.precio_unitario) : ''}</span></div>`).join('')}</td>
-    <td data-label="Estado"><span class="chip ${x.e.chip}">${esc(x.e.txt)}</span>${x.e.extra ? `<div class="small warn-t">${esc(x.e.extra)}</div>` : ''}
+    <td data-label="Estado"><span class="chip ${x.e.chip}">${esc(x.e.txt)}</span>${x.e.extra ? `<div class="small warn-t">${esc(x.e.extra)}</div>` : ''}${fechasHTML(x)}
       ${stockHTML(x)}
       ${x.envio?.tracking ? `<div class="muted small">seguimiento ${esc(x.envio.tracking)}</div>` : ''}</td>
     <td data-label="Etiqueta">${x.etiqueta ? `<button class="btn sm primary" data-imp="${x.ml_order_id}">Imprimir</button>` : x.sistema_mixto ? '<span class="muted small">La imprime el revendedor</span>' : '<span class="muted small">—</span>'}</td></tr>`).join('')

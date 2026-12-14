@@ -24,7 +24,29 @@ interface FilaOrden {
   descontado_at: string | null; repuesto_at: string | null; detalle: string | null;
 }
 interface OrdenML { id: number; status?: string; date_created?: string; pack_id?: number | null; shipping?: { id?: number | null } | null; buyer?: { nickname?: string } | null }
-interface EnvioML { id: number; status?: string; substatus?: string | null; logistic_type?: string | null; tracking_number?: string | null }
+interface FechaML { date?: string | null }
+interface EnvioML {
+  id: number; status?: string; substatus?: string | null; logistic_type?: string | null; tracking_number?: string | null;
+  status_history?: { date_shipped?: string | null; date_delivered?: string | null } | null;
+  shipping_option?: {
+    estimated_handling_limit?: FechaML | null; estimated_delivery_time?: FechaML | null;
+    estimated_delivery_final?: FechaML | null; estimated_delivery_limit?: FechaML | null;
+  } | null;
+}
+
+/** Fechas del envío (14/12/2026): límite para despachar, cuándo salió, entrega estimada y cuándo se entregó. */
+// `limiteSla` = expected_date de /shipments/{id}/sla: el límite para despachar (en despacho en agencia el envío no
+// trae estimated_handling_limit; visto el 14/12/2026).
+export function fechasEnvio(e: EnvioML | null | undefined, limiteSla: string | null = null) {
+  const o = e?.shipping_option;
+  return {
+    despachar_antes: limiteSla ?? o?.estimated_handling_limit?.date ?? null,
+    despachado: e?.status_history?.date_shipped ?? null,
+    llega_estimado: o?.estimated_delivery_time?.date ?? o?.estimated_delivery_final?.date ?? null,
+    llega_limite: o?.estimated_delivery_limit?.date ?? null,
+    entregado: e?.status_history?.date_delivered ?? null,
+  };
+}
 
 
 async function enLotes<T, R>(xs: T[], n: number, f: (x: T) => Promise<R>): Promise<R[]> {
@@ -88,7 +110,10 @@ export async function listarVentas(q: Quien, b: Record<string, unknown>) {
     if (!tok) return null;
     const ord = (await mlGet<OrdenML>(tok, `/orders/${o.ml_order_id}`)).body;
     const env = ord?.shipping?.id ? (await mlGet<EnvioML>(tok, `/shipments/${ord.shipping.id}`)).body : null;
-    return { ord, env };
+    // Límite para despachar: solo de los que todavía no salieron.
+    const sinSalir = env && ["pending", "handling", "ready_to_ship"].includes(env.status ?? "");
+    const sla = sinSalir ? (await mlGet<{ expected_date?: string | null }>(tok, `/shipments/${env.id}/sla`)).body : null;
+    return { ord, env, limite: sla?.expected_date ?? null };
   });
 
   return {
@@ -101,7 +126,7 @@ export async function listarVentas(q: Quien, b: Record<string, unknown>) {
         sistema_mixto: mixtos.has(o.revendedor_id),
         en_vivo: !!v,
         orden_ml: v?.ord ? { status: v.ord.status, pack_id: v.ord.pack_id ?? null, comprador: v.ord.buyer?.nickname ?? null } : null,
-        envio: v?.env ? { id: v.env.id, status: v.env.status, substatus: v.env.substatus ?? null, logistic_type: v.env.logistic_type ?? null, tracking: v.env.tracking_number ?? null } : null,
+        envio: v?.env ? { id: v.env.id, status: v.env.status, substatus: v.env.substatus ?? null, logistic_type: v.env.logistic_type ?? null, tracking: v.env.tracking_number ?? null, fechas: fechasEnvio(v.env, v.limite) } : null,
         etiqueta: !mixtos.has(o.revendedor_id) && etiquetaDisponible(v?.env),
       };
     }),
