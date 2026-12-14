@@ -11,11 +11,18 @@
   <link rel="stylesheet" href="../proveedores/estilo.css?v=12">
   <style>
     .graf { position: relative; padding: 8px 4px 0; }
-    .graf svg { width: 100%; height: auto; display: block; overflow: visible; }
+    .graf svg { display: block; overflow: visible; max-width: 100%; }
+    .graf .lcp, .graf .lmg { fill: none; stroke-width: 2.25; stroke-linejoin: round; stroke-linecap: round; }
+    .graf .lcp { stroke: var(--ok); } .graf .lmg { stroke: #B7791F; stroke-dasharray: 5 4; }
+    .graf .lcp-p { fill: var(--card, #fff); stroke: var(--ok); stroke-width: 2; } .graf .lmg-p { fill: var(--card, #fff); stroke: #B7791F; stroke-width: 2; }
+    .leyenda { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12px; color: var(--muted); margin: 10px 0 2px; }
+    .leyenda span { display: inline-flex; align-items: center; gap: 7px; }
+    .leyenda .lb { width: 12px; height: 12px; border-radius: 3px; background: var(--brand); display: inline-block; }
+    .leyenda .ll { width: 20px; height: 0; border-top: 2.5px solid var(--ok); display: inline-block; } .leyenda .ll.pun { border-top: 2.5px dashed #B7791F; }
     .graf .eje { stroke: var(--line, #e4e2dc); stroke-width: 1; }
     .graf .barra { fill: var(--brand); }
     .graf .barra:hover, .graf .barra.on { fill: #1a3890; }
-    .graf text { font-size: 11px; fill: var(--muted, #6b6b6b); }
+    .graf text { font-size: 11px; fill: var(--muted, #6b6b6b); font-variant-numeric: tabular-nums; }
     .tip { position: absolute; pointer-events: none; background: #1B1D21; color: #fff; font-size: 12px; line-height: 1.4; padding: 6px 9px; border-radius: 8px; white-space: nowrap; transform: translate(-50%, -100%); display: none; }
     .rank td, .rank th { padding-top: 8px; padding-bottom: 8px; }
     .proc { display: flex; gap: 8px; flex-wrap: wrap; font-size: 13px; }
@@ -28,7 +35,7 @@
 <script type="module">
 // Dashboard del portal de ADMINISTRADOR de revendedores (19/11/2026): cómo va el proyecto. Datos de rev-publicar
 // /admin/resumen; las cuentas (semanas, totales, saldo) en admin-lib.js. En modo prueba las ventas son simuladas.
-import { sb, $, esc, peso0, num, hoy, parseMonto, guardRev, navRev, apiPublicar } from './app.js';
+import { sb, $, esc, peso0, num, hoy, parseMonto, guardRev, navRev, apiPublicar, leerRpc } from './app.js';
 import { pintarVentas } from './ventas-consolidadas.js';
 import { agrupar, etiquetaSemana, saldo, semanaDe, totales, ultimasSemanas, diaAR } from './admin-lib.js';
 
@@ -36,8 +43,14 @@ const sesion = await guardRev(['admin']);
 navRev(sesion, 'dashboard');
 
 let d;
-try { d = await apiPublicar('admin/resumen', {}); }
-catch (e) { $('#app').innerHTML = `<p class="err">No pude cargar el resumen: ${esc(e.message)}</p>`; throw e; }
+// Lo recibido de ML (para «Ventas por revendedor») y nuestro costo por semana (para el gráfico) son datos extra: si no
+// se pueden leer, el resto del Dashboard sigue andando.
+const desdeGraf = ultimasSemanas(12)[0];
+const [rRes, rRec, rSc] = await Promise.allSettled([apiPublicar('admin/resumen', {}), leerRpc('rev_recibido_ml', {}), leerRpc('rev_scorecard_dias', { p_desde: desdeGraf })]);
+if (rRes.status === 'rejected') { $('#app').innerHTML = `<p class="err">No pude cargar el resumen: ${esc(rRes.reason.message)}</p>`; throw rRes.reason; }
+d = rRes.value;
+if (rRec.status === 'fulfilled') d.recibido = new Map(rRec.value.map((x) => [x.id, x.recibido_ml]));
+const scorecard = rSc.status === 'fulfilled' ? rSc.value : null;
 
 const revs = d.revendedores, lineas = d.ventas, prueba = d.config?.modo !== 'real';
 // Con el sistema en prueba, una cuenta puede estar en vivo por su cuenta ("Sincroniza stock" en Administración).
@@ -51,10 +64,23 @@ const pubs = revs.reduce((a, r) => ({ v: a.v + r.publicaciones.vinculadas, act: 
 const activos = revs.filter((r) => r.estado === 'activo').length;
 const nuevos30 = revs.filter((r) => r.conectado_at && r.conectado_at >= hace(30)).length;
 
-// Ventas por semana (últimas 12): unidades vendidas.
+// Por semana (últimas 12, desde la primera con ventas): facturación de Pret a Home = lo que nos pagan los revendedores
+// (costo mayorista de sus ventas), y los márgenes de Pret a Home sobre esas ventas (rev_scorecard_dias: precio
+// revendedor − nuestro costo, solo líneas con los dos datos). Pedido del usuario 14/12/2026.
 const semanas = ultimasSemanas(12);
 const porSemana = new Map(agrupar(lineas, (l) => semanaDe(l.creado_at)).map((g) => [g.clave, g]));
-const serie = semanas.map((k) => ({ k, ...(porSemana.get(k) ?? { ventas: 0, unidades: 0, vendido: 0, costo: 0 }) }));
+const margenSem = new Map();
+for (const f of scorecard || []) {
+  const k = semanaDe(f.fecha + 'T15:00:00Z'), m = margenSem.get(k) || { precio: 0, costo: 0 };
+  m.precio += Number(f.precio); m.costo += Number(f.costo); margenSem.set(k, m);
+}
+const serieTodas = semanas.map((k) => {
+  const m = margenSem.get(k);
+  return { k, ...(porSemana.get(k) ?? { ventas: 0, unidades: 0, vendido: 0, costo: 0 }),
+    nuestroCosto: m?.costo ?? null, cp: m && m.costo > 0 ? (m.precio - m.costo) / m.costo : null, mg: m && m.precio > 0 ? (m.precio - m.costo) / m.precio : null };
+});
+const primeraCon = serieTodas.findIndex((x) => x.ventas > 0);
+const serie = primeraCon < 0 ? serieTodas : serieTodas.slice(Math.min(primeraCon, serieTodas.length - 6));
 
 // Ranking de revendedores (30 días) y productos (30 días).
 const porRev = agrupar(ult30, (l) => l.revendedor_id);
@@ -65,6 +91,7 @@ const ranking = revs.map((r) => {
 }).sort((a, b) => b.vendido - a.vendido || b.r.publicaciones.vinculadas - a.r.publicaciones.vinculadas);
 const productos = agrupar(ult30, (l) => l.sku).sort((a, b) => b.unidades - a.unidades).slice(0, 8);
 
+const pctG = (p) => (p == null ? '—' : (p * 100).toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' %');
 const card = (l, v, s, cls = '') => `<div class="cc-card ${cls}"><div class="cc-label">${l}</div><div class="cc-valor num">${v}</div><div class="cc-sub">${s}</div></div>`;
 $('#app').innerHTML = `<div class="cabecera"><div><h1>Dashboard</h1><p>Cómo va el proyecto de revendedores</p></div></div>
 ${prueba ? `<div class="card" style="background:var(--warn-bg)">${enVivo.length
@@ -78,11 +105,13 @@ ${prueba ? `<div class="card" style="background:var(--warn-bg)">${enVivo.length
   ${card('Costo mayorista', peso0(t30.costo), `últimos 30 días${t30.sinCosto ? ` · ${t30.sinCosto} sin costo cargado` : ''}`)}
   ${card('Te deben', peso0(s.saldo), `costo mayorista acumulado ${peso0(s.costo)} − pagado ${peso0(s.pagado)}`, s.saldo > 0 ? 'destacada' : '')}
 </div>
-<section class="card"><div class="row between wrapRow"><h2 style="margin:0">Unidades vendidas por semana</h2><span class="muted small">últimas 12 semanas · de lunes a domingo</span></div>
+<section class="card"><div class="row between wrapRow"><h2 style="margin:0">Facturación de Pret a Home por semana</h2><span class="muted small">lo que nos pagan los revendedores · de lunes a domingo</span></div>
+  <div class="leyenda"><span><i class="lb"></i>Facturación (costo mayorista)</span><span><i class="ll"></i>Rentabilidad sobre nuestro costo</span><span><i class="ll pun"></i>Margen sobre la facturación</span></div>
   <div class="graf" id="graf"></div>
+  ${scorecard ? '' : '<p class="muted small" style="margin:6px 0 0">Sin los márgenes: tu usuario no tiene acceso a los costos (sistema Gestión).</p>'}
   <details style="margin-top:8px"><summary class="small">Ver como tabla</summary>
-    <div class="scroll"><table style="min-width:520px;margin-top:8px"><thead><tr><th scope="col">Semana del</th><th scope="col" class="r">Ventas</th><th scope="col" class="r">Unidades</th><th scope="col" class="r">Vendido</th><th scope="col" class="r">Costo mayorista</th></tr></thead>
-    <tbody>${serie.slice().reverse().map((x) => `<tr><td>${etiquetaSemana(x.k)}</td><td class="r num">${x.ventas}</td><td class="r num">${x.unidades}</td><td class="r num">${peso0(x.vendido)}</td><td class="r num">${peso0(x.costo)}</td></tr>`).join('')}</tbody></table></div></details>
+    <div class="scroll"><table style="min-width:680px;margin-top:8px"><thead><tr><th scope="col">Semana del</th><th scope="col" class="r">Ventas</th><th scope="col" class="r">Unidades</th><th scope="col" class="r">Facturación Pret</th><th scope="col" class="r">Nuestro costo</th><th scope="col" class="r">Rentab. s/ costo</th><th scope="col" class="r">Margen s/ facturación</th></tr></thead>
+    <tbody>${serie.slice().reverse().map((x) => `<tr><td>${etiquetaSemana(x.k)}</td><td class="r num">${x.ventas}</td><td class="r num">${x.unidades}</td><td class="r num">${peso0(x.costo)}</td><td class="r num">${x.nuestroCosto != null ? peso0(x.nuestroCosto) : '—'}</td><td class="r num">${pctG(x.cp)}</td><td class="r num">${pctG(x.mg)}</td></tr>`).join('')}</tbody></table></div></details>
 </section>
 <div id="ventasRev" style="scroll-margin-top:12px"></div>
 <section class="card"><h2 style="margin-top:0">Registrar un pago recibido</h2>
@@ -122,32 +151,50 @@ $('#fp').onsubmit = async (e) => {
   if (!error) setTimeout(() => location.reload(), 600);
 };
 
-// Gráfico de barras (una serie: el título la nombra). Barras finas con la punta redondeada, separación entre barras,
-// grilla tenue y un cartel al pasar el mouse (o tocar) cada barra.
-(function graficar() {
-  const W = 720, H = 220, mi = 34, ab = 22, ar = 8, max = Math.max(1, ...serie.map((x) => x.unidades));
-  const paso = Math.pow(10, Math.floor(Math.log10(max))), tope = Math.ceil(max / paso) * paso;
-  const y = (v) => ar + (H - ar - ab) * (1 - v / tope);
-  const ancho = (W - mi) / serie.length, bw = Math.min(28, ancho - 6);
-  const lineas = [0, tope / 2, tope].map((v) => `<line class="eje" x1="${mi}" x2="${W}" y1="${y(v)}" y2="${y(v)}"/><text x="${mi - 6}" y="${y(v) + 4}" text-anchor="end">${num.format(v)}</text>`).join('');
-  const barras = serie.map((x, i) => {
-    const cx = mi + ancho * i + ancho / 2, top = y(x.unidades), h = Math.max(0, H - ab - top);
-    const r = Math.min(4, h / 2);
-    const path = h > 0 ? `M${cx - bw / 2},${H - ab} V${top + r} Q${cx - bw / 2},${top} ${cx - bw / 2 + r},${top} H${cx + bw / 2 - r} Q${cx + bw / 2},${top} ${cx + bw / 2},${top + r} V${H - ab} Z` : '';
-    return `<g data-i="${i}"><rect x="${cx - ancho / 2}" y="${ar}" width="${ancho}" height="${H - ab - ar}" fill="transparent"/>${path ? `<path class="barra" d="${path}"/>` : ''}
-      ${i % 2 === serie.length % 2 ? '' : `<text x="${cx}" y="${H - 6}" text-anchor="middle">${etiquetaSemana(x.k)}</text>`}</g>`;
+// Gráfico: facturación en barras (eje $ a la izquierda) y los dos márgenes en líneas (eje % a la derecha). Se dibuja
+// al ancho real de la pantalla, así las letras quedan siempre del mismo tamaño (antes el SVG se estiraba y los números
+// salían enormes); se vuelve a dibujar si cambia el ancho.
+const corto = (v) => (v >= 1e6 ? `$ ${(v / 1e6).toLocaleString('es-AR', { maximumFractionDigits: 1 })} M` : v >= 1e3 ? `$ ${Math.round(v / 1e3)} k` : `$ ${Math.round(v)}`);
+function graficar() {
+  const caja = $('#graf'), W = Math.max(320, caja.clientWidth || 700), H = W > 640 ? 260 : 220;
+  const mi = 58, md = scorecard ? 46 : 10, ar = 12, ab = 26, pw = W - mi - md, ph = H - ar - ab;
+  const maxF = Math.max(1, ...serie.map((x) => x.costo));
+  const paso = Math.pow(10, Math.floor(Math.log10(maxF))), unidad = [1, 2, 2.5, 5, 10].map((m) => m * paso).find((p) => maxF / p <= 4) || paso * 10;
+  const topeF = Math.ceil(maxF / unidad) * unidad;
+  const pcts = serie.flatMap((x) => [x.cp, x.mg]).filter((v) => v != null);
+  const topeP = Math.max(0.1, Math.ceil(Math.max(0, ...pcts) * 10 + 0.5) / 10), minP = Math.min(0, Math.floor(Math.min(0, ...pcts) * 10) / 10);
+  const yF = (v) => ar + ph * (1 - v / topeF), yP = (v) => ar + ph * (1 - (v - minP) / (topeP - minP));
+  const ancho = pw / serie.length, bw = Math.min(44, ancho * 0.56), cx = (i) => mi + ancho * i + ancho / 2;
+  const marcas = Array.from({ length: Math.round(topeF / unidad) + 1 }, (_, i) => i * unidad);
+  let svg = marcas.map((v) => `<line class="eje" x1="${mi}" x2="${W - md}" y1="${yF(v)}" y2="${yF(v)}"/><text x="${mi - 8}" y="${yF(v) + 4}" text-anchor="end">${corto(v)}</text>`).join('');
+  if (scorecard) svg += [0, 0.25, 0.5, 0.75, 1].map((f) => minP + (topeP - minP) * f).map((v) => `<text x="${W - md + 8}" y="${yP(v) + 4}">${Math.round(v * 100)} %</text>`).join('');
+  svg += serie.map((x, i) => {
+    const top = yF(x.costo), h = Math.max(0, H - ab - top), r = Math.min(4, h / 2), c = cx(i);
+    const path = h > 0 ? `M${c - bw / 2},${H - ab} V${top + r} Q${c - bw / 2},${top} ${c - bw / 2 + r},${top} H${c + bw / 2 - r} Q${c + bw / 2},${top} ${c + bw / 2},${top + r} V${H - ab} Z` : '';
+    const salto = serie.length > 8 && W < 640 ? 2 : 1;
+    return `<g data-i="${i}"><rect x="${c - ancho / 2}" y="${ar}" width="${ancho}" height="${ph}" fill="transparent"/>${path ? `<path class="barra" d="${path}"/>` : ''}
+      ${(serie.length - 1 - i) % salto ? '' : `<text x="${c}" y="${H - 8}" text-anchor="middle">${etiquetaSemana(x.k)}</text>`}</g>`;
   }).join('');
-  $('#graf').innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Unidades vendidas por semana, últimas 12 semanas">${lineas}${barras}</svg><div class="tip" id="tip"></div>`;
-  const tip = $('#tip'), svg = $('#graf svg');
-  const mostrar = (g) => {
-    const x = serie[Number(g.dataset.i)], b = g.getBoundingClientRect(), base = $('#graf').getBoundingClientRect();
-    svg.querySelectorAll('.barra.on').forEach((p) => p.classList.remove('on')); g.querySelector('.barra')?.classList.add('on');
-    tip.innerHTML = `<b>Semana del ${etiquetaSemana(x.k)}</b><br>${num.format(x.unidades)} unidades · ${x.ventas} ventas<br>Vendido ${peso0(x.vendido)}`;
-    tip.style.left = (b.left - base.left + b.width / 2) + 'px'; tip.style.top = (b.top - base.top + 6) + 'px'; tip.style.display = 'block';
+  const linea = (campo, cls) => {
+    const pts = serie.map((x, i) => (x[campo] == null ? null : [cx(i), yP(x[campo])]));
+    let d = '', antes = false;
+    for (const p of pts) { if (!p) { antes = false; continue; } d += `${antes ? 'L' : 'M'}${p[0]},${p[1]} `; antes = true; }
+    return `<path class="${cls}" d="${d}"/>` + pts.filter(Boolean).map((p) => `<circle class="${cls}-p" cx="${p[0]}" cy="${p[1]}" r="3.5"/>`).join('');
   };
-  svg.addEventListener('pointerover', (e) => { const g = e.target.closest('g[data-i]'); if (g) mostrar(g); });
-  svg.addEventListener('pointerleave', () => { tip.style.display = 'none'; svg.querySelectorAll('.barra.on').forEach((p) => p.classList.remove('on')); });
-})();
+  if (scorecard) svg += linea('cp', 'lcp') + linea('mg', 'lmg');
+  caja.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Facturación de Pret a Home por semana y márgenes">${svg}</svg><div class="tip" id="tip"></div>`;
+  const tip = $('#tip'), el = caja.querySelector('svg');
+  const mostrar = (g) => {
+    const x = serie[Number(g.dataset.i)], c = cx(Number(g.dataset.i));
+    el.querySelectorAll('.barra.on').forEach((p) => p.classList.remove('on')); g.querySelector('.barra')?.classList.add('on');
+    tip.innerHTML = `<b>Semana del ${etiquetaSemana(x.k)}</b><br>Facturación ${peso0(x.costo)} · ${x.ventas} ventas${scorecard ? `<br>Rentab. s/ costo ${pctG(x.cp)} · Margen ${pctG(x.mg)}` : ''}`;
+    tip.style.left = Math.min(Math.max(c, 110), W - 110) + 'px'; tip.style.top = (Math.min(yF(x.costo), x.cp != null ? yP(x.cp) : H) - 4) + 'px'; tip.style.display = 'block';
+  };
+  el.addEventListener('pointerover', (e) => { const g = e.target.closest('g[data-i]'); if (g) mostrar(g); });
+  el.addEventListener('pointerleave', () => { tip.style.display = 'none'; el.querySelectorAll('.barra.on').forEach((p) => p.classList.remove('on')); });
+}
+graficar();
+{ let ultimo = $('#graf').clientWidth, t; window.addEventListener('resize', () => { clearTimeout(t); t = setTimeout(() => { if (Math.abs($('#graf').clientWidth - ultimo) > 30) { ultimo = $('#graf').clientWidth; graficar(); } }, 200); }); }
 </script>
 </body>
 </html>
