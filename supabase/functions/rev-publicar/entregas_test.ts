@@ -1,5 +1,5 @@
 import { assertEquals } from "jsr:@std/assert@1";
-import { armarPaquetes, claseEntrega, type EnVivo, type FilaEntrega, paraJuntar } from "./entregas_logic.ts";
+import { armarPaquetes, claseEntrega, type EnVivo, type FilaEntrega, paraJuntar, vivoTN } from "./entregas_logic.ts";
 
 const fila = (o: Partial<FilaEntrega>): FilaEntrega => ({
   revendedor_id: 1, ml_order_id: 10, sku: "A", ml_item_id: "MLA1", cantidad: 1, estado: "sombra", creado_at: "2026-12-01T10:00:00Z",
@@ -28,4 +28,20 @@ Deno.test("un carrito es un solo paquete y se suma lo que hay que juntar", () =>
   );
   assertEquals(p.map((x) => [x.numero, x.clase, x.ml_order_ids]), [["12", "salio", [12]], ["999", "pendiente", [10, 11]]]);
   assertEquals(paraJuntar(p), [{ sku: "A", cantidad: 2, paquetes: 1 }, { sku: "B", cantidad: 1, paquetes: 1 }]);
+});
+
+Deno.test("ventas de Tienda Nube: número #, comprador y si ya salió", () => {
+  const abierta = vivoTN({ status: "open", shipping_status: "unpacked", shipping_option: "Envío a domicilio", customer: { name: "Ana" } });
+  const salio = vivoTN({ status: "open", shipping_status: "fulfilled", shipping_tracking_number: "TN123" });
+  const cancelada = vivoTN({ status: "cancelled", shipping_status: "unpacked" });
+  const f = fila({ canal: "tn", tn_numero: 1042, ml_order_id: 1600000001, ml_item_id: null });
+  assertEquals(claseEntrega(f, abierta), "pendiente");
+  assertEquals(claseEntrega(f, salio), "salio");
+  assertEquals(claseEntrega(f, cancelada), "cancelada");
+  assertEquals(claseEntrega(f, vivoTN(null)), "pendiente"); // sin datos: no se esconde
+  const [p] = armarPaquetes([f], new Map([[1600000001, abierta!]]));
+  assertEquals([p.canal, p.numero, p.comprador, p.envio?.metodo, p.ml_order_ids], ["tn", "#1042", "Ana", "Envío a domicilio", [1600000001]]);
+  // Una venta de ML con el mismo número no se mezcla con una de Tienda Nube.
+  const dos = armarPaquetes([fila({ ml_order_id: 1042 }), fila({ canal: "tn", tn_numero: 1042, ml_order_id: 1600000002 })], new Map());
+  assertEquals(dos.length, 2);
 });

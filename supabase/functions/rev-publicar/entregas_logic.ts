@@ -2,16 +2,36 @@
 // Tests: deno test supabase/functions/rev-publicar/entregas_test.ts
 
 import { fueDespachada } from "../rev-ordenes/logic.ts";
+import { despachadaTN } from "../rev-tn/ventas_logic.ts";
 
 export interface FilaEntrega {
   revendedor_id: number; ml_order_id: number; sku: string; ml_item_id: string | null; cantidad: number; estado: string;
   creado_at: string; entregado_at: string | null; entregado_por: string | null; devolver_auto_at: string | null;
   recibido_estado: string | null; recibido_por: string | null;
+  canal?: string | null; tn_numero?: number | null; tn_store_id?: number | null; // ventas de Tienda Nube (14/12/2026): ml_order_id = id de la orden en TN
 }
 export interface EnVivo {
   orden: { status?: string | null; pack_id?: number | null; comprador?: string | null } | null;
-  envio: { status?: string | null; substatus?: string | null; logistic_type?: string | null; tracking?: string | null } | null;
+  envio: { status?: string | null; substatus?: string | null; logistic_type?: string | null; tracking?: string | null; metodo?: string | null } | null;
   envio_leido: boolean; // false = la venta tiene envío pero no se pudo leer
+}
+
+/** Orden de Tienda Nube (GET /orders/{id} de la tienda del revendedor) traducida a lo que usa la pantalla. El envío
+ *  queda como «salió» si Tienda Nube lo da por despachado, y si no, como listo para despachar. */
+export function vivoTN(o: {
+  status?: string | null; shipping_status?: string | null; shipping_option?: string | null;
+  shipping_tracking_number?: string | null; customer?: { name?: string | null } | null;
+} | null): EnVivo | null {
+  if (!o) return null;
+  const salio = despachadaTN({ id: 0, shipping_status: o.shipping_status ?? null });
+  return {
+    orden: { status: o.status === "cancelled" ? "cancelled" : (o.status ?? null), pack_id: null, comprador: o.customer?.name ?? null },
+    envio: {
+      status: o.status === "cancelled" ? "cancelled" : salio ? "shipped" : "ready_to_ship", substatus: null, logistic_type: "tiendanube",
+      tracking: o.shipping_tracking_number || null, metodo: o.shipping_option || null,
+    },
+    envio_leido: true,
+  };
 }
 
 /** pendiente = hay que entregárselo · entregado = ya se lo marcaron · salio = ML dice que ya se despachó y nadie lo marcó ·
@@ -26,7 +46,7 @@ export function claseEntrega(f: Pick<FilaEntrega, "estado" | "entregado_at">, v:
 }
 
 export interface Paquete {
-  clave: string; revendedor_id: number; numero: string; ml_order_ids: number[]; fecha: string; clase: Clase;
+  clave: string; revendedor_id: number; canal: "ml" | "tn"; numero: string; ml_order_ids: number[]; fecha: string; clase: Clase;
   comprador: string | null; en_vivo: boolean; envio: EnVivo["envio"]; cancelada: boolean; sin_stock: boolean;
   entregado_at: string | null; entregado_por: string | null; devolver_auto_at: string | null;
   recibido_estado: string | null; recibido_por: string | null;
@@ -39,13 +59,14 @@ export function armarPaquetes(filas: FilaEntrega[], vivo: Map<number, EnVivo>): 
   for (const f of [...filas].sort((a, b) => a.creado_at.localeCompare(b.creado_at) || a.ml_order_id - b.ml_order_id)) {
     const v = vivo.get(f.ml_order_id) ?? null;
     const clase = claseEntrega(f, v);
-    const numero = String(v?.orden?.pack_id || f.ml_order_id);
+    const canal = f.canal === "tn" ? "tn" : "ml";
+    const numero = canal === "tn" ? `#${f.tn_numero ?? f.ml_order_id}` : String(v?.orden?.pack_id || f.ml_order_id);
     const cancelada = f.estado === "cancelada" || v?.orden?.status === "cancelled";
-    const clave = `${f.revendedor_id}|${numero}|${clase}|${cancelada ? "c" : ""}`;
+    const clave = `${f.revendedor_id}|${canal}|${numero}|${clase}|${cancelada ? "c" : ""}`;
     let p = out.get(clave);
     if (!p) {
       p = {
-        clave, revendedor_id: f.revendedor_id, numero, ml_order_ids: [], fecha: f.creado_at, clase, comprador: v?.orden?.comprador ?? null,
+        clave, revendedor_id: f.revendedor_id, canal, numero, ml_order_ids: [], fecha: f.creado_at, clase, comprador: v?.orden?.comprador ?? null,
         en_vivo: !!v?.orden && v.envio_leido, envio: v?.envio ?? null, cancelada, sin_stock: false,
         entregado_at: f.entregado_at, entregado_por: f.entregado_por, devolver_auto_at: f.devolver_auto_at,
         recibido_estado: f.recibido_estado, recibido_por: f.recibido_por, lineas: [],

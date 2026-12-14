@@ -40,9 +40,10 @@ async function cargar() {
 const nick = (id) => d.revendedores.find((r) => r.id === id)?.nickname || 'ID ' + id;
 const titulo = (sku) => d.titulos[sku] || sku;
 const productos = (p) => p.lineas.map((l) => `<div class="linea"><b>${num.format(l.cantidad)} × ${esc(titulo(l.sku))}</b><br><span class="muted">${esc(l.sku)}</span></div>`).join('');
-const venta = (p) => `<th scope="row" style="font-weight:500"><b>${esc(p.numero)}</b><div class="muted small">${fh(p.fecha)}${p.comprador ? ' · ' + esc(p.comprador) : ''}</div></th>`;
+const venta = (p) => `<th scope="row" style="font-weight:500">${p.canal === 'tn' ? '<span class="chip">Tienda Nube</span> ' : ''}<b>${esc(p.numero)}</b><div class="muted small">${fh(p.fecha)}${p.comprador ? ' · ' + esc(p.comprador) : ''}</div></th>`;
 const envio = (p) => {
-  if (!p.en_vivo) return '<span class="chip warn">No pude leerlo en Mercado Libre</span>';
+  if (!p.en_vivo) return `<span class="chip warn">No pude leerlo en ${p.canal === 'tn' ? 'Tienda Nube' : 'Mercado Libre'}</span>`;
+  if (p.canal === 'tn') return `${esc(p.envio?.metodo || 'Tienda Nube')}${p.envio?.tracking ? `<div class="muted small">seguimiento ${esc(p.envio.tracking)}</div>` : ''}`;
   if (!p.envio) return '<span class="chip">Sin envío de Mercado Envíos</span>';
   const sin = p.envio.status === 'pending' ? '<div class="small warn-t">todavía sin etiqueta</div>' : '';
   return `${esc(LOGISTICA[p.envio.logistic_type] || p.envio.logistic_type || '—')}${p.envio.tracking ? `<div class="muted small">seguimiento ${esc(p.envio.tracking)}</div>` : ''}${sin}`;

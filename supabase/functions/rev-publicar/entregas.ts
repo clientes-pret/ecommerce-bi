@@ -2,14 +2,17 @@
 //   POST /admin/entregas          { dia? }                              → pendientes, juntar, y lo entregado ese día
 //   POST /admin/entregas/marcar   { revendedor_id, ordenes, entregado } → marca o desmarca la entrega
 // En Mercado Libre solo lee (estado de la orden y del envío). No mueve stock.
+// Ventas de Tienda Nube (14/12/2026): mismas reglas; el estado se lee en vivo de la tienda del revendedor (solo lectura).
 
 import { mlGet, COLUMNAS_REVENDEDOR, type Revendedor, tokenValido } from "../_shared/rev_ml.ts";
 import { supabase } from "./nucleo.ts";
-import { armarPaquetes, type EnVivo, type FilaEntrega, paraJuntar } from "./entregas_logic.ts";
+import { armarPaquetes, type EnVivo, type FilaEntrega, paraJuntar, vivoTN } from "./entregas_logic.ts";
 
 const DIAS_PENDIENTES = 15;
 const MAX_EN_VIVO = 300;
-const COLUMNAS = "revendedor_id,ml_order_id,sku,ml_item_id,cantidad,estado,creado_at,entregado_at,entregado_por,devolver_auto_at,recibido_estado,recibido_por";
+const TN_API = "https://api.tiendanube.com/2025-03";
+const TN_USER_AGENT = "PretAHomeRevendedores (info@pretahome.com)";
+const COLUMNAS = "canal,tn_numero,tn_store_id,revendedor_id,ml_order_id,sku,ml_item_id,cantidad,estado,creado_at,entregado_at,entregado_por,devolver_auto_at,recibido_estado,recibido_por";
 
 const diaAR = (d: Date) => new Date(d.getTime() - 3 * 3600_000).toISOString().slice(0, 10);
 
@@ -54,7 +57,28 @@ export async function entregas(b: Record<string, unknown>) {
   const nuevas = (xs: FilaEntrega[]) => [...xs].sort((a, b) => b.creado_at.localeCompare(a.creado_at));
   const ordenes = [...new Map([...nuevas(sinEntregar), ...nuevas(delDia), ...nuevas(aRecuperar)].map((f) => [f.ml_order_id, f.revendedor_id]))];
   const vivo = new Map<number, EnVivo>();
-  const consultar = ordenes.slice(0, MAX_EN_VIVO);
+  // Tienda Nube: se lee cada orden con el acceso de la tienda del revendedor.
+  const filasTN = [...new Map(todas.filter((f) => f.canal === "tn").map((f) => [f.ml_order_id, f])).values()].slice(0, MAX_EN_VIVO);
+  const tiendasTN = new Map<number, string>();
+  const storeIds = [...new Set(filasTN.map((f) => Number(f.tn_store_id)).filter(Boolean))];
+  if (storeIds.length) {
+    const { data } = await supabase.from("rev_tn_tiendas").select("store_id,token").in("store_id", storeIds).eq("estado", "activa");
+    for (const t of (data ?? []) as { store_id: number; token: string }[]) tiendasTN.set(Number(t.store_id), t.token);
+  }
+  for (let i = 0; i < filasTN.length; i += 8) {
+    await Promise.all(filasTN.slice(i, i + 8).map(async (f) => {
+      const tok = tiendasTN.get(Number(f.tn_store_id));
+      if (!tok) return;
+      try {
+        const r = await fetch(`${TN_API}/${f.tn_store_id}/orders/${f.ml_order_id}?fields=status,shipping_status,shipping_option,shipping_tracking_number,customer`, {
+          headers: { Authentication: `bearer ${tok}`, "User-Agent": TN_USER_AGENT },
+        });
+        if (r.ok) { const v = vivoTN(await r.json()); if (v) vivo.set(f.ml_order_id, v); }
+        else await r.body?.cancel();
+      } catch { /* queda «no pude leerla» */ }
+    }));
+  }
+  const consultar = ordenes.filter(([orden]) => !todas.some((f) => f.ml_order_id === orden && f.canal === "tn")).slice(0, MAX_EN_VIVO);
   for (let i = 0; i < consultar.length; i += 8) {
     await Promise.all(consultar.slice(i, i + 8).map(async ([orden, rev]) => {
       const tok = tokens.get(rev);
