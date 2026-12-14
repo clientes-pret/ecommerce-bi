@@ -9,6 +9,23 @@
   <title>Mi cuenta · Revendedores</title>
   <meta name="theme-color" content="#F5F4F0">
   <link rel="stylesheet" href="../proveedores/estilo.css?v=12">
+  <style>
+    /* Tarjeta de Ganancia: verde si gana, rojo si pierde; sobria (fondo apenas teñido, sin sombras). */
+    .cc-card.ganancia { --g: var(--ok); --g-bg: var(--ok-bg); background: linear-gradient(180deg, #F6FBF8 0%, var(--card) 70%); border: 1px solid #BFE0CB; border-top: 3px solid var(--g); padding-top: 16px; }
+    .cc-card.ganancia.pierde { --g: var(--bad); --g-bg: var(--bad-bg); background: linear-gradient(180deg, #FEF6F5 0%, var(--card) 70%); border-color: #F3C3BE; border-top-color: var(--g); }
+    .cc-card.ganancia .cc-valor { color: var(--g); }
+    .rentab { display: inline-flex; align-items: baseline; gap: 6px; background: var(--g-bg); color: var(--g); border-radius: 999px; padding: 3px 10px; font-weight: 700; font-size: 14px; font-variant-numeric: tabular-nums; }
+    .periodo { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--ink-soft); background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px 5px 6px; margin: 4px 0 12px; }
+    .periodo-l { background: var(--brand-bg); color: var(--brand); font-weight: 600; border-radius: 999px; padding: 2px 9px; font-size: 12px; }
+    .barra-per { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 6px 0 10px; }
+    .barra-per .seg button { padding: 7px 14px; min-height: 36px; font-size: 13px; }
+    .fechas-per { display: inline-flex; gap: 10px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+    .fechas-per[hidden] { display: none; }
+    .fechas-per input { font: inherit; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; margin-left: 4px; background: var(--card); }
+    .tabla .btn.sm { white-space: nowrap; }
+    @media (min-width: 761px) { table.liq th, table.liq td { padding-left: 10px; padding-right: 10px; } }
+    .rentab small { font-weight: 500; font-size: 12px; opacity: .85; }
+  </style>
 </head>
 <body>
 <div class="wrap" id="app"></div>
@@ -37,52 +54,114 @@ const recibidoDe = new Map(ml.map((x) => [x.id, x.recibido_ml]));
 const ventas = vs.data.filter((v) => v.estado !== 'sombra').map((v) => ({ ...v, recibido_ml: recibidoDe.get(v.id) ?? null }));
 
 // Totales y semanas (lunes a domingo, hora de Argentina) de las órdenes confirmadas: cuentas en cuenta-lib.js.
-const { total: t, semanas: filasSem } = resumirCuenta(ventas, pagos, (ts) => lunesDe(diaAR(ts)), lunesDe);
-
+const semanaDe = (ts) => lunesDe(diaAR(ts));
 const saldo = Number(r.saldo);
+// Adeudado al cierre de cada semana = costo acumulado − pagado acumulado hasta ese domingo, SIEMPRE sobre toda la historia:
+// la deuda no se parte por período (decisión del usuario 14/12/2026). La última semana = el saldo de hoy.
+const adeudadoAl = new Map();
+{ let acum = 0; for (const w of [...resumirCuenta(ventas, pagos, semanaDe, lunesDe).semanas].reverse()) { acum += w.costo - w.pagado; adeudadoAl.set(w.k, acum); } }
+
 // Lo recibido de ML llega un rato después de la venta: nunca se muestra un total incompleto sin decirlo.
 const recibido = (x) => (x.ordenes && x.sinRecibido && !x.recibido ? '—' : peso0(x.recibido));
 const faltan = (x) => (x.sinRecibido ? `falta el dato de ${x.sinRecibido} ${x.sinRecibido === 1 ? 'venta' : 'ventas'}` : '');
+const pct = (n) => `${n.toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`;
+const adeudoTxt = (n) => (n < 0 ? `${peso0(-n)} a favor` : peso0(n));
+const maxD = (a, b) => (a > b ? a : b), minD = (a, b) => (a < b ? a : b);
+
+// Período (pedido del usuario 14/12/2026): cambia tarjetas, semanas y lista de ventas; arranca en «Todo» en cada visita.
+const hoyAR = diaAR(Date.now());
+const diasVenta = ventas.filter((v) => v.estado === 'descontada').map((v) => diaAR(v.creado_at)).sort();
+const primera = diasVenta[0] || hoyAR;
+const inicioMes = hoyAR.slice(0, 8) + '01';
+const PERIODOS = {
+  todo: { txt: 'Todo', rango: () => [primera, hoyAR] },
+  mes: { txt: 'Este mes', rango: () => [inicioMes, hoyAR] },
+  mesPasado: { txt: 'Mes pasado', rango: () => { const fin = sumarDias(inicioMes, -1); return [fin.slice(0, 8) + '01', fin]; } },
+  d30: { txt: 'Últimos 30 días', rango: () => [sumarDias(hoyAR, -29), hoyAR] },
+  elegir: { txt: 'Elegir fechas', rango: () => [per.desde, per.hasta] },
+};
+const per = { modo: 'todo', desde: sumarDias(hoyAR, -29), hasta: hoyAR };
+
 $('#app').innerHTML = `<div class="cabecera"><div><h1>${admin ? 'Cuenta de ' + esc(r.nickname) : 'Mi cuenta'}</h1><p>Lo vendido, lo que te entró de Mercado Libre, lo que costaron los productos y lo que queda por pagar a Pret a Home</p></div>${admin ? '<a class="btn" href="admin.html">← Volver</a>' : ''}</div>
-<div class="centro-comando compacto">
-  <div class="cc-card"><div class="cc-label">Total vendido</div><div class="cc-valor num">${peso0(t.vendido)}</div><div class="cc-sub">${num.format(t.ordenes)} ${t.ordenes === 1 ? 'orden confirmada' : 'órdenes confirmadas'} · ${num.format(t.unidades)} unidades</div></div>
-  <div class="cc-card"><div class="cc-label">Recibido de Mercado Libre</div><div class="cc-valor num">${recibido(t)}</div><div class="cc-sub">${faltan(t) || 'lo que te acreditó, ya sin sus cargos'}</div></div>
-  <div class="cc-card"><div class="cc-label">Costo de productos</div><div class="cc-valor num">${peso0(t.costo)}</div><div class="cc-sub">a precio mayorista</div></div>
-  <div class="cc-card ${saldo > 0 ? 'destacada' : ''}"><div class="cc-label">${saldo < 0 ? 'Saldo a favor' : 'Adeudado'}</div><div class="cc-valor num">${peso0(Math.abs(saldo))}</div><div class="cc-sub">costo ${peso0(r.ventas_mayorista)} − pagado ${peso0(r.pagado)}</div></div>
-</div>
-${t.sinCosto ? `<div class="card" style="background:var(--warn-bg)"><b>${t.sinCosto} ${t.sinCosto === 1 ? 'venta' : 'ventas'} sin precio mayorista</b> (el producto no tiene costo cargado o el margen no está definido). No suman a lo adeudado hasta que Pret a Home lo complete.</div>` : ''}
-<section class="card tabla"><div class="cab"><div><h2>Liquidación semanal</h2><span class="muted">De lunes a domingo · solo órdenes confirmadas · «Orden de compra» descarga el PDF de esa semana</span></div></div>
-  <div class="scroll"><table class="apilar c3" style="min-width:760px"><thead><tr><th scope="col">Semana</th><th scope="col" class="r">Órdenes</th><th scope="col" class="r">Unidades</th><th scope="col" class="r">Total vendido</th><th scope="col" class="r">Recibido de ML</th><th scope="col" class="r">Costo de productos</th><th scope="col" class="r">Pagado esa semana</th><th scope="col"></th></tr></thead><tbody>${
-    filasSem.map((w) => `<tr><th scope="row" class="tit">${fecha(w.k)} al ${fecha(sumarDias(w.k, 6))}</th><td class="r num" data-label="Órdenes">${w.ordenes}</td><td class="r num" data-label="Unidades">${w.unidades}</td>
-    <td class="r num" data-label="Total vendido">${peso0(w.vendido)}</td><td class="r num" data-label="Recibido de ML">${recibido(w)}${w.sinRecibido ? `<div class="muted small">${faltan(w)}</div>` : ''}</td><td class="r num" data-label="Costo" style="font-weight:600">${peso0(w.costo)}</td><td class="r num" data-label="Pagado">${w.pagado ? peso0(w.pagado) : '—'}</td><td class="full">${w.ordenes ? `<button class="btn sm" data-oc="${w.k}">⬇ Orden de compra</button>` : ''}</td></tr>`).join('')
-    || '<tr><td colspan="8" class="muted">Todavía no hay ventas.</td></tr>'}${filasSem.length ? `<tr style="font-weight:700;border-top:2px solid var(--line-strong)"><th scope="row" class="tit">Total</th><td class="r num" data-label="Órdenes">${t.ordenes}</td><td class="r num" data-label="Unidades">${t.unidades}</td>
-    <td class="r num" data-label="Total vendido">${peso0(t.vendido)}</td><td class="r num" data-label="Recibido de ML">${recibido(t)}</td><td class="r num" data-label="Costo">${peso0(t.costo)}</td><td class="r num" data-label="Pagado">${t.pagado ? peso0(t.pagado) : '—'}</td><td></td></tr>` : ''}</tbody></table></div></section>
+<div class="barra-per"><div class="seg" role="group" aria-label="Período">${Object.entries(PERIODOS).map(([k, p]) => `<button type="button" data-per="${k}" aria-pressed="${k === per.modo}">${p.txt}</button>`).join('')}</div>
+  <span id="fechasPer" class="fechas-per" hidden><label>Desde <input type="date" id="perDesde" value="${per.desde}" max="${hoyAR}"></label><label>Hasta <input type="date" id="perHasta" value="${per.hasta}" max="${hoyAR}"></label></span></div>
+<div id="periodo"></div>
+<div id="tarjetas"></div>
+<section class="card tabla"><div class="cab"><div><h2>Liquidación semanal</h2><span class="muted">De lunes a domingo · solo órdenes confirmadas · «Orden de compra» descarga el PDF de esa semana (o de la parte que entra en el período)</span></div></div>
+  <div class="scroll"><table class="apilar c3 liq" style="min-width:880px"><thead><tr><th scope="col">Semana</th><th scope="col" class="r">Órdenes</th><th scope="col" class="r">Unidades</th><th scope="col" class="r">Total vendido</th><th scope="col" class="r">Recibido de ML<div class="muted small" style="font-weight:400">estimado</div></th><th scope="col" class="r">Costo de productos</th><th scope="col" class="r" title="Pagos registrados en esa semana">Pagado</th><th scope="col" class="r" title="Costo acumulado menos pagado acumulado hasta el domingo de esa semana, desde la primera venta (no depende del período)">Adeudado al cierre</th><th scope="col"></th></tr></thead><tbody id="tl"></tbody></table></div></section>
 <section class="card tabla"><div class="cab"><div><h2>Ventas</h2><span class="muted" id="vCuenta"></span></div></div>
   <div class="scroll"><table class="apilar" style="min-width:960px"><thead><tr><th scope="col">Fecha</th><th scope="col">Venta ML</th><th scope="col">Producto</th><th scope="col" class="r">Cant.</th><th scope="col" class="r">Vendiste a</th><th scope="col" class="r">Recibido de ML</th><th scope="col" class="r">Costo mayorista</th><th scope="col" class="r">Costo total</th><th scope="col">Estado</th></tr></thead><tbody id="tv"></tbody></table></div></section>
-<section class="card tabla"><div class="cab"><div><h2>Pagos registrados</h2></div></div>
+<section class="card tabla"><div class="cab"><div><h2>Pagos registrados</h2><span class="muted">todos, sin filtro de período</span></div></div>
   <div class="scroll"><table class="apilar" style="min-width:520px"><thead><tr><th scope="col">Fecha</th><th scope="col" class="r">Monto</th><th scope="col">Nota</th>${admin ? '<th scope="col"></th>' : ''}</tr></thead><tbody id="tp"></tbody></table></div></section>`;
 
-// Orden de compra de la semana en PDF: las mismas ventas que suman al «Costo de productos» de esa fila.
-$('#app').addEventListener('click', async (e) => {
-  const b = e.target.closest('[data-oc]'); if (!b) return;
-  const k = b.dataset.oc, txt = b.textContent;
-  b.disabled = true; b.textContent = 'Armando…';
-  try {
-    const { descargarOC } = await import('./oc-pdf.js');
-    await descargarOC({ revendedor: r.nickname, desde: k, hasta: sumarDias(k, 6), oc: lineasOC(ventas, k, (ts) => lunesDe(diaAR(ts))) });
-  } catch (err) { alert(err.message); }
-  b.disabled = false; b.textContent = txt;
-});
-
+let ventasPer = ventas, desde = primera, hasta = hoyAR;
 const MAX = 300;
-$('#vCuenta').textContent = ventas.length > MAX ? `Últimas ${MAX} de ${num.format(ventas.length)}` : `${num.format(ventas.length)} ${ventas.length === 1 ? 'línea' : 'líneas'}`;
-$('#tv').innerHTML = ventas.slice(0, MAX).map((v) => `<tr><td data-label="Fecha">${fechaHora(v.creado_at)}</td><td data-label="Venta ML">${v.ml_order_id}</td>
+function pintar() {
+  [desde, hasta] = PERIODOS[per.modo].rango();
+  if (desde > hasta) [desde, hasta] = [hasta, desde];
+  const esTodo = per.modo === 'todo';
+  // «Todo» no filtra nada (ni corta semanas): igual que antes de existir el selector.
+  const dentro = (dia) => esTodo || (dia >= desde && dia <= hasta);
+  ventasPer = ventas.filter((v) => dentro(diaAR(v.creado_at)));
+  const { total: t, semanas: filasSem } = resumirCuenta(ventasPer, pagos.filter((g) => dentro(g.fecha)), semanaDe, lunesDe);
+  // Ganancia = recibido de ML (estimado) − costo de productos; rentabilidad = ganancia ÷ total vendido.
+  const sinDatoRecibido = t.ordenes && t.sinRecibido && !t.recibido;
+  const ganancia = t.recibido - t.costo;
+  const rentab = t.vendido ? (ganancia / t.vendido) * 100 : null;
+
+  $('#periodo').innerHTML = `<div class="periodo"><span class="periodo-l">Período</span> ${esTodo ? `Del ${fecha(desde)} (tu primera venta) al ${fecha(hasta)} (hoy) · todo lo acumulado` : `Del ${fecha(desde)} al ${fecha(hasta)}${hasta === hoyAR ? ' (hoy)' : ''}`}</div>`;
+  $('#tarjetas').innerHTML = `<div class="centro-comando compacto">
+  <div class="cc-card"><div class="cc-label">Total vendido</div><div class="cc-valor num">${peso0(t.vendido)}</div><div class="cc-sub">${num.format(t.ordenes)} ${t.ordenes === 1 ? 'orden confirmada' : 'órdenes confirmadas'} · ${num.format(t.unidades)} unidades</div></div>
+  <div class="cc-card"><div class="cc-label">Recibido de Mercado Libre</div><div class="cc-valor num">${recibido(t)}</div><div class="cc-sub">${faltan(t) || 'estimado de lo que te acredita, ya sin sus cargos'}</div></div>
+  <div class="cc-card"><div class="cc-label">Costo de productos</div><div class="cc-valor num">${peso0(t.costo)}</div><div class="cc-sub">a precio mayorista</div></div>
+  <div class="cc-card ganancia ${!sinDatoRecibido && ganancia < 0 ? 'pierde' : ''}"><div class="cc-label">Ganancia</div><div class="cc-valor num">${sinDatoRecibido || !t.ordenes ? '—' : peso0(ganancia)}</div><div class="cc-sub">${sinDatoRecibido || rentab == null ? 'recibido − costo' : `<span class="rentab" title="Ganancia ÷ total vendido">${pct(rentab)} <small>rentabilidad</small></span><span>sobre lo vendido</span>`}${t.sinRecibido && !sinDatoRecibido ? `<span>${faltan(t)}</span>` : ''}</div></div>
+</div>
+${t.sinCosto ? `<div class="card" style="background:var(--warn-bg)"><b>${t.sinCosto} ${t.sinCosto === 1 ? 'venta' : 'ventas'} sin precio mayorista</b> (el producto no tiene costo cargado o el margen no está definido). No suman al costo ni a lo adeudado hasta que Pret a Home lo complete.</div>` : ''}`;
+
+  // Una semana cortada por el período muestra solo los días que entran (y su orden de compra, lo mismo).
+  $('#tl').innerHTML = filasSem.map((w) => {
+    const d = esTodo ? w.k : maxD(w.k, desde), h = esTodo ? sumarDias(w.k, 6) : minD(sumarDias(w.k, 6), hasta), parcial = d !== w.k || h !== sumarDias(w.k, 6);
+    return `<tr><th scope="row" class="tit" style="white-space:nowrap">${fecha(d)} al ${fecha(h)}${parcial ? '<div class="muted small" style="font-weight:400">parte de la semana</div>' : ''}</th><td class="r num" data-label="Órdenes">${w.ordenes}</td><td class="r num" data-label="Unidades">${w.unidades}</td>
+    <td class="r num" data-label="Total vendido">${peso0(w.vendido)}</td><td class="r num" data-label="Recibido de ML">${recibido(w)}${w.sinRecibido ? `<div class="muted small">${faltan(w)}</div>` : ''}</td><td class="r num" data-label="Costo" style="font-weight:600">${peso0(w.costo)}</td><td class="r num" data-label="Pagado">${w.pagado ? peso0(w.pagado) : '—'}</td><td class="r num" data-label="Adeudado al cierre">${adeudadoAl.has(w.k) ? adeudoTxt(adeudadoAl.get(w.k)) : '—'}</td><td class="full">${w.ordenes ? `<button class="btn sm" data-oc="${w.k}" data-d="${d}" data-h="${h}">⬇ Orden de compra</button>` : ''}</td></tr>`;
+  }).join('')
+    || `<tr><td colspan="9" class="muted">${ventas.length ? 'No hay ventas en este período.' : 'Todavía no hay ventas.'}</td></tr>`;
+  $('#tl').insertAdjacentHTML('beforeend', `<tr style="font-weight:700;border-top:2px solid var(--line-strong)"><th scope="row" class="tit">Total<div class="muted small" style="font-weight:400">${esTodo ? 'desde la primera venta' : 'del período'}</div></th><td class="r num" data-label="Órdenes">${t.ordenes}</td><td class="r num" data-label="Unidades">${t.unidades}</td>
+    <td class="r num" data-label="Total vendido">${peso0(t.vendido)}</td><td class="r num" data-label="Recibido de ML">${recibido(t)}</td><td class="r num" data-label="Costo">${peso0(t.costo)}</td><td class="r num" data-label="Pagado">${t.pagado ? peso0(t.pagado) : '—'}</td><td class="r num" data-label="Adeudado hoy" style="color:var(--brand)" title="Lo que se debe hoy, desde la primera venta: costo ${peso0(r.ventas_mayorista)} − pagado ${peso0(r.pagado)}">${adeudoTxt(saldo)}<div class="muted small" style="font-weight:400">hoy, total</div></td><td></td></tr>`);
+
+  $('#vCuenta').textContent = ventasPer.length > MAX ? `Últimas ${MAX} de ${num.format(ventasPer.length)}` : `${num.format(ventasPer.length)} ${ventasPer.length === 1 ? 'línea' : 'líneas'}`;
+  $('#tv').innerHTML = ventasPer.slice(0, MAX).map((v) => `<tr><td data-label="Fecha">${fechaHora(v.creado_at)}</td><td data-label="Venta ML">${v.ml_order_id}</td>
   <th scope="row" class="tit" style="font-weight:500">${esc(v.titulo || v.sku)}<div class="muted small">${esc(v.sku)}</div></th><td class="r num" data-label="Cant.">${v.cantidad}</td>
   <td class="r num" data-label="Vendiste a">${v.precio_unitario != null ? peso0(v.precio_unitario) : '—'}</td>
   <td class="r num" data-label="Recibido de ML">${v.estado === 'descontada' && v.recibido_ml != null ? peso0(v.recibido_ml) : '—'}</td>
   <td class="r num" data-label="Costo mayorista">${v.precio_mayorista != null ? peso0(v.precio_mayorista) : '<span class="muted">a definir</span>'}</td>
   <td class="r num" data-label="Costo total" style="font-weight:600">${v.estado === 'cancelada' ? '<span class="muted">no se cobra</span>' : v.precio_mayorista != null ? peso0(v.cantidad * v.precio_mayorista) : '—'}</td><td data-label="Estado">${chipOrden(v.estado)}</td></tr>`).join('')
-  || '<tr><td colspan="9" class="muted">Todavía no hay ventas.</td></tr>';
+  || `<tr><td colspan="9" class="muted">${ventas.length ? 'No hay ventas en este período.' : 'Todavía no hay ventas.'}</td></tr>`;
+}
+pintar();
+
+$('.barra-per .seg').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-per]'); if (!b) return;
+  per.modo = b.dataset.per;
+  $$('.barra-per [data-per]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  $('#fechasPer').hidden = per.modo !== 'elegir';
+  pintar();
+});
+for (const id of ['perDesde', 'perHasta']) $('#' + id).addEventListener('change', () => {
+  per.desde = $('#perDesde').value || per.desde; per.hasta = $('#perHasta').value || per.hasta; pintar();
+});
+
+// Orden de compra de la semana en PDF: las mismas ventas que suman al «Costo de productos» de esa fila.
+$('#app').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-oc]'); if (!b) return;
+  const k = b.dataset.oc, d = b.dataset.d || k, h = b.dataset.h || sumarDias(k, 6), txt = b.textContent;
+  b.disabled = true; b.textContent = 'Armando…';
+  try {
+    const { descargarOC } = await import('./oc-pdf.js');
+    await descargarOC({ revendedor: r.nickname, desde: d, hasta: h, oc: lineasOC(ventasPer, k, semanaDe) });
+  } catch (err) { alert(err.message); }
+  b.disabled = false; b.textContent = txt;
+});
+
 $('#tp').innerHTML = pagos.map((g) => `<tr><td data-label="Fecha">${fecha(g.fecha)}</td><td class="r num" data-label="Monto" style="font-weight:600">${peso0(g.monto)}</td><td data-label="Nota">${esc(g.nota || '')}</td>${admin ? `<td class="full"><button class="btn sm danger" data-del="${g.id}">Borrar</button></td>` : ''}</tr>`).join('')
   || `<tr><td colspan="4" class="muted">Todavía no hay pagos registrados.</td></tr>`;
 $('#tp').onclick = async (e) => {
