@@ -4,6 +4,10 @@
   <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
   <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+  <link rel="manifest" href="armado.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Depósito">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f1512">
@@ -307,6 +311,14 @@
   .donde button.on { border-color: var(--ok); background: var(--ok-soft); }
   .hoja input.texto { font: inherit; font-size: 17px; padding: 12px; border-radius: 12px; border: 2px solid var(--line); }
   /* ── Despacho ── */
+  /* ── Guardar como app ── */
+  .instalar { background: var(--card); border: 2.5px dashed var(--ink); border-radius: 18px; padding: 16px 18px; display: grid; gap: 8px; }
+  .instalar b { font-family: var(--display); font-size: 24px; font-weight: 800; line-height: 1.05; }
+  .instalar p, .instalar ol { margin: 0; color: var(--soft); font-size: 15px; }
+  .instalar ol { padding-left: 20px; display: grid; gap: 4px; }
+  .instalar .fila { display: flex; gap: 10px; align-items: center; margin-top: 4px; }
+  .instalar .si { background: var(--ok); color: #fff; border: none; border-radius: 12px; padding: 12px 18px; font-weight: 700; font-size: 16px; }
+  .instalar .no { background: none; border: none; color: var(--soft); text-decoration: underline; font-size: 15px; }
   .tarea.despacho { background: var(--ink); border-color: var(--ink); color: #fff; }
   .tarea.despacho span { color: #c8d0cb; }
   .tarea.despacho .badge.avance { background: #fff; color: var(--ink); }
@@ -381,6 +393,7 @@
     <button class="tarea principal" type="button" id="btnEmpaquetado"><b>Empaquetado</b><span>Escanear la etiqueta y controlar cada paquete</span><span class="badge avance" id="avEmpaq" hidden></span></button>
     <button class="tarea despacho" type="button" id="btnDespacho"><b>Despacho</b><span>Entregar los paquetes a la mensajería</span></button>
     <button class="tarea profunda" type="button" id="btnProfunda"><b>Búsqueda profunda</b><span>Lo que nadie encontró</span><span class="badge" id="profBadge" hidden></span></button>
+    <div id="instalarApp" hidden></div>
   </div>
 </section>
 
@@ -545,9 +558,42 @@ function mostrar(id) {
   if (id !== "vBusq") detenerBusqueda();
   if (id !== "vProf") detenerProfunda();
   if (id !== "vDesp" && id !== "vDespElegir") detenerDespacho();
-  if (id === "vInicio") contarProfunda();
+  if (id === "vInicio") { contarProfunda(); pintarInstalar(); }
   if (["vScan", "vPanel", "vInicio"].includes(id)) iniciarListos(); else detenerListos();
 }
+
+// ─── Guardar la app en el celular ────────────────────────────────────────────
+// Android/Chrome avisa con "beforeinstallprompt" y se instala con un botón; en iPhone hay que hacerlo
+// desde Compartir → Agregar a inicio, así que se explican los pasos. "Ahora no" lo esconde 7 días.
+let instPedido = null;
+const INST_OCULTO = "armado_instalar_oculto";
+const instInstalada = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const instIPhone = () => /iphone|ipad|ipod/i.test(navigator.userAgent);
+function pintarInstalar() {
+  const caja = $("instalarApp");
+  if (!caja) return;
+  let oculto = 0;
+  try { oculto = Number(localStorage.getItem(INST_OCULTO) || 0); } catch {}
+  if (instInstalada() || Date.now() - oculto < 7 * 864e5 || (!instPedido && !instIPhone())) { caja.hidden = true; return; }
+  caja.hidden = false;
+  caja.className = "instalar";
+  caja.innerHTML = instPedido
+    ? `<b>Guardala como app</b><p>Queda en el celular con su ícono, como una app más, y abre directo acá.</p>
+       <div class="fila"><button class="si" type="button" id="instSi">Guardar como app</button><button class="no" type="button" id="instNo">Ahora no</button></div>`
+    : `<b>Guardala como app</b><ol><li>Abrí esta página en <b style="font:inherit;font-weight:700">Safari</b>.</li>
+       <li>Tocá <b style="font:inherit;font-weight:700">Compartir</b> (el cuadrado con la flecha para arriba).</li>
+       <li>Elegí <b style="font:inherit;font-weight:700">Agregar a inicio</b> y después <b style="font:inherit;font-weight:700">Agregar</b>.</li></ol>
+       <div class="fila"><button class="no" type="button" id="instNo">Ahora no</button></div>`;
+  $("instNo").onclick = () => { try { localStorage.setItem(INST_OCULTO, String(Date.now())); } catch {} caja.hidden = true; };
+  if ($("instSi")) $("instSi").onclick = async () => {
+    const pedido = instPedido; instPedido = null;
+    try { await pedido.prompt(); } catch {}
+    pintarInstalar();
+  };
+}
+addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); instPedido = e; if (!$("vInicio").hidden) pintarInstalar(); });
+addEventListener("appinstalled", () => { instPedido = null; pintarInstalar(); });
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("armado-sw.js", { scope: "./armado" }).catch(() => {});
 
 function vibrar(ms) { try { navigator.vibrate?.(ms); } catch {} }
 let audio;
@@ -1215,7 +1261,7 @@ function estadoBusquedaPedido(p) {
 const SIN_CAT = "Sin categoría", SIN_MARCA = "Otros";
 const busq = {
   lineas: [], actualizado: null, cargando: false,
-  filtro: { canal: "todo", tienda: "todo" },
+  filtro: { canal: "todo", tienda: "todo", envio: "todo" },
   vista: "elegir", categoria: null, sku: null,
   marcas: new Map(), presencia: [], firma: "",
   pollId: null, refrescoId: null,
@@ -1266,9 +1312,15 @@ async function leerEstado() {
   } catch (err) { console.error(err); }
 }
 
+// Mercado Libre se separa en Flex (lo retira Zeta/Ninja), Colecta (lo retira ML) y Drop off (lo lleva el
+// depósito a un punto de ML). Un tipo de envío desconocido va en Colecta.
+const envioML = (l) => (l.logistica === "Flex" ? "flex" : l.logistica === "Drop off" ? "dropoff" : "colecta");
+const pasaEnvio = (l, envio) => !envio || envio === "todo" || l.canal !== "ml" || envioML(l) === envio;
+
 function lineasFiltradas() {
   const f = busq.filtro;
-  return busq.lineas.filter((l) => (f.canal === "todo" || l.canal === f.canal) && (f.tienda === "todo" || l.tienda === f.tienda));
+  return busq.lineas.filter((l) => (f.canal === "todo" || l.canal === f.canal) && (f.tienda === "todo" || l.tienda === f.tienda)
+    && (f.canal !== "ml" || pasaEnvio(l, f.envio)));
 }
 
 /** Un producto por SKU con el total a buscar y sus pedidos. */
@@ -1352,9 +1404,9 @@ function vistaElegir() {
     <button class="tarea principal" type="button" id="bTodo"><b>Todo</b><span>Mercado Libre y Tiendanube, las dos marcas</span>
       <span style="font-family:var(--display);font-size:22px;font-weight:800;color:#fff">${pl(r.pedidos, "pedido", "pedidos")} · ${pl(r.unidades, "unidad", "unidades")}</span></button>
     <button class="tarea" type="button" id="bPorCanal"><b>Por canal</b><span>Elegís Mercado Libre o Tiendanube, y Pret a Home o Casa Laván</span></button>`;
-  $("bTodo").onclick = () => { busq.filtro = { canal: "todo", tienda: "todo" }; ir("cats"); };
+  $("bTodo").onclick = () => { busq.filtro = { canal: "todo", tienda: "todo", envio: "todo" }; ir("cats"); };
   $("bPorCanal").onclick = () => {
-    if (busq.filtro.canal === "todo") busq.filtro = { canal: "ml", tienda: "pret" };
+    if (busq.filtro.canal === "todo") busq.filtro = { canal: "ml", tienda: "pret", envio: "todo" };
     ir("canal");
   };
 }
@@ -1362,22 +1414,32 @@ function vistaElegir() {
 function vistaCanal() {
   cabecera("‹ Por canal", "", () => ir("elegir"));
   const f = busq.filtro;
-  const cuenta = (canal, tienda) => resumenPedidos(busq.lineas.filter((l) => (!canal || l.canal === canal) && (!tienda || l.tienda === tienda))).pedidos;
+  const cuenta = (canal, tienda, envio) => resumenPedidos(busq.lineas.filter((l) => (!canal || l.canal === canal) && (!tienda || l.tienda === tienda)
+    && (canal !== "ml" || pasaEnvio(l, envio)))).pedidos;
   const sel = resumenPedidos(lineasFiltradas());
-  const nombreCanal = f.canal === "ml" ? "Mercado Libre" : "Tiendanube";
+  // Drop off casi no se usa: su botón aparece solo si hay pedidos así (o si ya estaba elegido).
+  const hayDropoff = f.envio === "dropoff" || busq.lineas.some((l) => l.canal === "ml" && envioML(l) === "dropoff");
+  const envios = [["flex", "Flex"], ["colecta", "Colecta"], ...(hayDropoff ? [["dropoff", "Drop off"]] : []), ["todo", hayDropoff ? "Todos" : "Los dos"]];
+  const envioSel = envios.some(([k]) => k === f.envio) ? f.envio : "todo";
+  const envioTxt = { flex: " · Flex", colecta: " · Colecta", dropoff: " · Drop off" }[f.envio] || "";
+  const nombreCanal = f.canal === "ml" ? "Mercado Libre" + envioTxt : "Tiendanube";
   $("bBody").innerHTML = `
     <div class="grupo"><span>Canal</span><div class="seg">
       <button type="button" data-canal="ml" class="${f.canal === "ml" ? "on" : ""}">Mercado Libre<small>${pl(cuenta("ml", f.tienda), "pedido", "pedidos")}</small></button>
       <button type="button" data-canal="tn" class="${f.canal === "tn" ? "on" : ""}">Tiendanube<small>${pl(cuenta("tn", f.tienda), "pedido", "pedidos")}</small></button>
     </div></div>
     <div class="grupo"><span>Marca</span><div class="seg">
-      <button type="button" data-tienda="pret" class="${f.tienda === "pret" ? "on" : ""}">Pret a Home<small>${pl(cuenta(f.canal, "pret"), "pedido", "pedidos")}</small></button>
-      <button type="button" data-tienda="lavan" class="${f.tienda === "lavan" ? "on" : ""}">Casa Laván<small>${pl(cuenta(f.canal, "lavan"), "pedido", "pedidos")}</small></button>
+      <button type="button" data-tienda="pret" class="${f.tienda === "pret" ? "on" : ""}">Pret a Home<small>${pl(cuenta(f.canal, "pret", f.envio), "pedido", "pedidos")}</small></button>
+      <button type="button" data-tienda="lavan" class="${f.tienda === "lavan" ? "on" : ""}">Casa Laván<small>${pl(cuenta(f.canal, "lavan", f.envio), "pedido", "pedidos")}</small></button>
     </div></div>
+    ${f.canal === "ml" ? `<div class="grupo"><span>Envío</span><div class="seg" style="grid-template-columns:repeat(${envios.length},1fr)">
+      ${envios.map(([k, txt]) => `<button type="button" data-envio="${k}" class="${envioSel === k ? "on" : ""}" style="padding-left:2px;padding-right:2px">${txt}<small>${pl(cuenta("ml", f.tienda, k), "pedido", "pedidos")}</small></button>`).join("")}
+    </div></div>` : ""}
     <div class="caja"><span>${nombreCanal} · ${nombreTienda(f.tienda)}</span><b>${pl(sel.unidades, "unidad", "unidades")}</b>
       <span>${pl(sel.pedidos, "pedido", "pedidos")} · ${pl(productos().length, "producto distinto", "productos distintos")}</span></div>`;
   for (const b of $("bBody").querySelectorAll("[data-canal]")) b.onclick = () => { busq.filtro.canal = b.dataset.canal; pintarBusqueda(); };
   for (const b of $("bBody").querySelectorAll("[data-tienda]")) b.onclick = () => { busq.filtro.tienda = b.dataset.tienda; pintarBusqueda(); };
+  for (const b of $("bBody").querySelectorAll("[data-envio]")) b.onclick = () => { busq.filtro.envio = b.dataset.envio; pintarBusqueda(); };
   $("bPie").innerHTML = `<button class="cta ok" type="button" id="bEmpezar" ${sel.unidades ? "" : "disabled"}>${sel.unidades ? "Empezar a buscar" : "No hay nada pendiente"}</button>`;
   $("bEmpezar").onclick = () => ir("cats");
 }
@@ -1385,7 +1447,8 @@ function vistaCanal() {
 function nombreFiltro() {
   const f = busq.filtro;
   if (f.canal === "todo") return "Todo";
-  return `${f.canal === "ml" ? "ML" : "TN"} ${f.tienda === "lavan" ? "Laván" : "Pret"}`;
+  const envio = f.canal === "ml" ? ({ flex: " Flex", colecta: " Colecta", dropoff: " Drop off" }[f.envio] || "") : "";
+  return `${f.canal === "ml" ? "ML" : "TN"}${envio} ${f.tienda === "lavan" ? "Laván" : "Pret"}`;
 }
 
 function vistaCats() {
