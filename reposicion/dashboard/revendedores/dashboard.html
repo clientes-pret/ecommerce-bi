@@ -182,8 +182,9 @@ function graficar() {
     return `<path class="${cls}" d="${d}"/>` + pts.filter(Boolean).map((p) => `<circle class="${cls}-p" cx="${p[0]}" cy="${p[1]}" r="3.5"/>`).join('');
   };
   if (scorecard) svg += linea('cp', 'lcp') + linea('mg', 'lmg');
-  caja.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Facturación de Pret a Home por semana y márgenes">${svg}</svg><div class="tip" id="tip"></div>`;
-  const tip = $('#tip'), el = caja.querySelector('svg');
+  caja.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Facturación de Pret a Home por semana y márgenes">${svg}</svg><div class="tip" id="gtip"></div>`;
+  // No usar id «tip»: estilo.css tiene #tip { position: fixed } y el cartel salía arriba de todo (14/12/2026).
+  const tip = $('#gtip'), el = caja.querySelector('svg');
   const mostrar = (g) => {
     const x = serie[Number(g.dataset.i)], c = cx(Number(g.dataset.i));
     el.querySelectorAll('.barra.on').forEach((p) => p.classList.remove('on')); g.querySelector('.barra')?.classList.add('on');
