@@ -1,7 +1,7 @@
 // deno test --allow-read supabase/functions/cuotas-api/nucleo_test.ts
 // deno-lint-ignore-file no-explicit-any
 import { assert, assertEquals, assertRejects } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { type Deps, publicar, revisar } from "./nucleo.ts";
+import { type Deps, Pedido, publicar, revisar } from "./nucleo.ts";
 import { precioNuevo } from "./cuotas-calc.js";
 
 const CONFIG = { recargo_3: 13.6, recargo_6: 22.2, recargo_12: 41.5, base: "hoy" };
@@ -102,6 +102,21 @@ Deno.test("si ML la rechaza no queda nada trabado", async () => {
   const f = falso({ crear: () => ({ status: 400, body: { message: "falta algo" } }) });
   await assertRejects(() => publicar(f.d, pedido("3", 56800), quien), Error, "falta algo");
   assertEquals(f.filas.size, 0);
+});
+
+Deno.test("código de barras repetido: error de ese producto solo, la tanda sigue", async () => {
+  // Respuesta real de ML del 15/12/2026 (PAH-SPH1BLANCO), con los avisos de atributos no modificables delante.
+  const f = falso({ crear: () => ({ status: 400, body: { message: "Validation error", cause: [
+    { message: "Attribute [PACKAGE_HEIGHT] ignored because it is not modifiable." },
+    { message: "Ingresá un código universal que no hayas usado en la publicación de otra categoría." },
+  ] } }) });
+  const e = await assertRejects(() => publicar(f.d, pedido("3", 56800), quien), Pedido);
+  assertEquals(e.frenar, false);
+  assert(e.message.includes("código de barras de S1 está repetido"));
+  assertEquals(f.filas.size, 0);
+  // Cualquier otro rechazo sigue frenando la tanda.
+  const g = falso({ crear: () => ({ status: 400, body: { message: "falta algo" } }) });
+  assertEquals((await assertRejects(() => publicar(g.d, pedido("3", 56800), quien), Pedido)).frenar, true);
 });
 
 Deno.test("si no se sabe qué pasó, queda para revisar", async () => {

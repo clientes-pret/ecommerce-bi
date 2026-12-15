@@ -36,6 +36,16 @@ export function textoML(r: Respuesta): string {
   return `Mercado Libre respondió ${r.status}${texto ? `: ${texto}` : ""}`.slice(0, 900);
 }
 
+// Código de barras repetido (15/12/2026): el mismo GTIN cargado en productos distintos (ej. 8592127175102 en acolchados
+// de varios tamaños y colores). ML lo dice «…que no hayas usado en la publicación de otra categoría/marca» aunque la
+// categoría sea la misma. El código viene del producto y ML no deja mandar otro al crear, así que no se puede saltear
+// desde acá: es de ese producto solo, la tanda sigue con los demás.
+export const esGtinRepetido = (r: Respuesta) => /c[oó]digo universal que no hayas usado/i.test(textoML(r));
+export const GTIN_REPETIDO = (sku: string) =>
+  `Mercado Libre no la acepta porque el código de barras de ${sku || "este producto"} está repetido en otros productos tuyos ` +
+  "(otros tamaños o colores). Corregilo en sus publicaciones de Mercado Libre (el código real o «El producto no tiene " +
+  "código registrado») y volvé a intentar. Se siguió con los demás.";
+
 const variante = (item: any, up: string) => (item.variations ?? []).find((v: any) => v.user_product_id === up);
 const esDelProducto = (item: any, up: string) => item.user_product_id === up || !!variante(item, up);
 
@@ -152,6 +162,7 @@ export async function publicar(d: Deps, pedido: { up: unknown; opcion?: unknown;
   if (creado.status === 0 || creado.status >= 500) return await dudar(`${dudoso} ${textoML(creado)}`);
   if (creado.status >= 300) {
     await d.soltar(hoy.up, opcion);
+    if (esGtinRepetido(creado)) throw new Pedido(GTIN_REPETIDO(hoy.sku), false);
     throw new Pedido(textoML(creado), true);
   }
   const id = [creado.body?.id, creado.body?.item_id, creado.body?.items?.[0]?.id].find((x) => typeof x === "string" && /^MLA\d+$/.test(x));
