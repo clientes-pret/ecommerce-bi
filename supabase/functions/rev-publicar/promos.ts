@@ -5,7 +5,7 @@
 
 /** En prueba: solo estos revendedores (más el administrador). Vaciar para abrirla a todos (y REV_PROMOS_PRUEBA en
  *  revendedores/app.js). La revisión de fondo además solo corre para quien tiene fila en rev_promo_config. */
-export const REV_PROMOS_PRUEBA = [4, 7, 14]; // 4 Florinda, 7 Casapinar, 14 Pinarhome (14/12/2026)
+export const REV_PROMOS_PRUEBA = [4, 7, 14, 17]; // 4 Florinda, 7 Casapinar, 14 Pinarhome (14/12/2026), 17 Kabritienda (15/12/2026)
 export const puedeVerPromos = (admin: boolean, revId: unknown) => admin || REV_PROMOS_PRUEBA.length === 0 || REV_PROMOS_PRUEBA.includes(Number(revId));
 
 export const REVISAR_PROMOS_HORAS = 6;

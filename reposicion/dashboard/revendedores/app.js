@@ -106,11 +106,11 @@ async function cerrarLocal() {
 // `permitidos`: ['rev', 'admin']. Si no corresponde, redirige. Devuelve { tipo, nombre, cuenta? }.
 /** «Márgenes» (10/12/2026): en prueba, solo el administrador y estos revendedores (4 = Florinda). Para abrirlo a todos,
  *  vaciar la condición acá y REV_MARGENES_PRUEBA en rev-publicar/precios.ts. */
-export const MARGENES_PRUEBA = [4, 7, 14]; // 4 Florinda, 7 Casapinar, 14 Pinarhome (14/12/2026)
+export const MARGENES_PRUEBA = [4, 7, 14, 17]; // 4 Florinda, 7 Casapinar, 14 Pinarhome (14/12/2026), 17 Kabritienda (15/12/2026)
 export const veMargenes = (s) => s.tipo === 'admin' || MARGENES_PRUEBA.includes(Number(s.cuenta?.id));
 /** «Promociones» en prueba: solo estos revendedores (y el administrador). Para abrirla a todos, vaciar también
  *  REV_PROMOS_PRUEBA en rev-publicar/promos.ts. */
-export const PROMOS_PRUEBA = [4, 7, 14]; // 4 Florinda, 7 Casapinar, 14 Pinarhome (14/12/2026)
+export const PROMOS_PRUEBA = [4, 7, 14, 17]; // 4 Florinda, 7 Casapinar, 14 Pinarhome (14/12/2026), 17 Kabritienda (15/12/2026)
 export const vePromos = (s) => s.tipo === 'admin' || PROMOS_PRUEBA.includes(Number(s.cuenta?.id));
 
 export async function guardRev(permitidos = ['rev', 'admin']) {

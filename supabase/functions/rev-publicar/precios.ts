@@ -257,7 +257,7 @@ export function sinPrecioDePret<T extends Record<string, unknown>>(fila: T): T {
 
 /** «Márgenes» en prueba (10/12/2026): además del administrador, solo estos revendedores (4 = Florinda). Vacío = todos.
  *  Va junto con MARGENES_PRUEBA de revendedores/app.js. */
-export const REV_MARGENES_PRUEBA = [4, 7, 14]; // 4 Florinda, 7 Casapinar, 14 Pinarhome (14/12/2026)
+export const REV_MARGENES_PRUEBA = [4, 7, 14, 17]; // 4 Florinda, 7 Casapinar, 14 Pinarhome (14/12/2026), 17 Kabritienda (15/12/2026)
 export const puedeVerMargenes = (admin: boolean, revId: number | null | undefined) =>
   admin || REV_MARGENES_PRUEBA.length === 0 || REV_MARGENES_PRUEBA.includes(Number(revId));
 
