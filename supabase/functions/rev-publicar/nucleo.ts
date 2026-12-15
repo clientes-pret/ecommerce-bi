@@ -17,6 +17,7 @@ import {
 import { convieneBajar, type Datos, dimensiones, ENVIO_GRATIS_DESDE, envioSegunPrecio, precioParaGanancia } from "./precios.ts";
 import { cargosML, envioConEstimado, envioVendedor, impuestosPct } from "./precios_ml.ts";
 import { agregarEmpresa, combinarFotos, type ConfiguracionRev } from "./configuracion.ts";
+import { esGtinRepetido, sinGtin } from "./gtin.ts";
 
 /** Stock que se ofrece: stock de Ecomm-App − colchón, nunca negativo (misma cuenta que rev-sync y que rev_ofrecido_de). */
 const stockOfrecido = (stock: number, colchon: number) =>
@@ -269,7 +270,8 @@ export async function publicarProducto(rev: Revendedor, tokRev: string, tokPret:
     const calculado = await precioDe(sku, tv, armar);
     const base: Resultado = { sku, tipo, tipo_venta: tv, ok: false, precio: calculado.precio };
     if (calculado.precio == null) return anotar({ ...base, error: calculado.error, ...(calculado.faltan_medidas ? { faltan_medidas: true } : {}) });
-    const payload: Json = { ...armar, price: Math.round(calculado.precio * 100) / 100 };
+    let payload: Json = { ...armar, price: Math.round(calculado.precio * 100) / 100 };
+    let sinCodigo = false;
     if ((await condicionesDe(sku)).has(claveCondicion(tipo, tv))) {
       return anotar({ ...base, error: "Ya tenés una publicación igual de este producto (mismo tipo y mismas cuotas). Mercado Libre no permite publicaciones duplicadas: no se creó otra." });
     }
@@ -279,11 +281,26 @@ export async function publicarProducto(rev: Revendedor, tokRev: string, tokPret:
     }
     await dormirMs(conAzar(RITMO.pausaEntreCreacionesMs)); // espaciar las creaciones, como recomienda ML
     const v = await mlEnviar(tokRev, "POST", "/items/validate", payload);
-    const errV = erroresML(v.status, v.body);
+    let errV = erroresML(v.status, v.body);
+    // Código universal ya usado en otra categoría o marca de su cuenta: se reintenta sin GTIN (gtin.ts).
+    const alt = esGtinRepetido(errV) ? sinGtin(payload) : null;
+    if (alt) {
+      payload = alt;
+      sinCodigo = true;
+      const v2 = await mlEnviar(tokRev, "POST", "/items/validate", payload);
+      errV = erroresML(v2.status, v2.body);
+    }
     if (faltanMedidas(errV)) return anotar({ ...base, error: MSJ_MEDIDAS, faltan_medidas: true });
     if (errV.length) return anotar({ ...base, error: "Mercado Libre no lo acepta: " + errV.join(" · ") });
-    const c = await mlEnviar(tokRev, "POST", "/items", payload);
-    const errC = erroresML(c.status, c.body);
+    let c = await mlEnviar(tokRev, "POST", "/items", payload);
+    let errC = erroresML(c.status, c.body);
+    const alt2 = esGtinRepetido(errC) ? sinGtin(payload) : null;
+    if (alt2) {
+      payload = alt2;
+      sinCodigo = true;
+      c = await mlEnviar(tokRev, "POST", "/items", payload);
+      errC = erroresML(c.status, c.body);
+    }
     const it = c.body as { id?: string; permalink?: string; status?: string; title?: string } | null;
     if (faltanMedidas(errC)) return anotar({ ...base, error: MSJ_MEDIDAS, faltan_medidas: true });
     if (errC.length || !it?.id) return anotar({ ...base, error: "No se pudo crear: " + (errC.join(" · ") || `HTTP ${c.status}`) });
@@ -293,6 +310,7 @@ export async function publicarProducto(rev: Revendedor, tokRev: string, tokPret:
       const d = await mlEnviar(tokRev, "POST", `/items/${it.id}/description`, { plain_text: descripcion });
       if (d.status >= 300) r.aviso = "Se creó sin descripción (Mercado Libre no la aceptó); podés cargarla desde tu cuenta.";
     }
+    if (sinCodigo) r.aviso = (r.aviso ? r.aviso + " " : "") + "Se publicó sin código de barras: ese código ya lo usás en otra publicación tuya de otra categoría o marca.";
     if (p.pausada) {
       const z = await mlEnviar(tokRev, "PUT", `/items/${it.id}`, { status: "paused" });
       if (z.status < 300) r.estado = "paused";
