@@ -104,7 +104,10 @@ def medidas_de(*listas_de_atributos):
 def filas_de_item(it, ahora):
     """Una fila por variante con SKU (o una por la publicación si no tiene variantes)."""
     tipo = "catalogo" if it.get("catalog_listing") else "tradicional"
-    marca = next((a.get("value_name") for a in it.get("attributes") or [] if a.get("id") == "BRAND"), None)
+    # BRAND o, si la categoría no lo tiene, MANUFACTURER (los caminos de mesa de Pret solo tienen "Fabricante: Pret.").
+    attrs = it.get("attributes") or []
+    marca = next((a.get("value_name") for a in attrs if a.get("id") == "BRAND" and a.get("value_name")), None) \
+        or next((a.get("value_name") for a in attrs if a.get("id") == "MANUFACTURER" and a.get("value_name")), None)
     base = {"ml_item_id": it["id"], "tipo": tipo, "catalog_product_id": it.get("catalog_product_id") if tipo == "catalogo" else None,
             "marca": marca, "titulo": it.get("title"), "vendidas": it.get("sold_quantity"), "permalink": it.get("permalink"),
             "visto_at": ahora, "creada_at": it.get("date_created"), "medidas_leidas": True}

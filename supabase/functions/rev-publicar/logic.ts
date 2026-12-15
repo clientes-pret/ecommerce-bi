@@ -67,8 +67,12 @@ export function garantia(deLaPublicacionPret?: Atributo[]): Atributo[] {
 
 const norm = (s: string | null | undefined) => String(s ?? "").trim().toLowerCase();
 
-/** Marca de la publicación (atributo BRAND). */
-export const marcaDe = (it: ItemML) => it.attributes?.find((a) => a.id === "BRAND")?.value_name ?? null;
+/** Marca de la publicación: atributo BRAND o, si la categoría no lo tiene, MANUFACTURER ("Fabricante"). Los caminos de
+ *  mesa de Pret no llevan BRAND, solo "Fabricante: Pret." (14/12/2026): sin esto quedaban como de proveedor. */
+export const marcaDe = (it: ItemML) => {
+  const a = (id: string) => it.attributes?.find((x) => x.id === id && x.value_name)?.value_name ?? null;
+  return a("BRAND") ?? a("MANUFACTURER");
+};
 
 /** ¿Se puede publicar con la marca del revendedor? Solo si la marca está en la lista de marcas propias. */
 export const esMarcaPropia = (marca: string | null, propias: string[]) => propias.map(norm).includes(norm(marca));
@@ -170,7 +174,11 @@ export function payloadTradicional(it: ItemML, o: OpcionesTradicional): Record<s
     // Marca propia: BRAND nuevo, sin GTIN, y "Pret" fuera de los textos (sin value_id: el código era de la marca vieja).
     attrs = attrs.map((a) => a.id === "BRAND" ? { id: "BRAND", value_name: o.marca }
       : /pret/i.test(String(a.value_name)) ? { id: a.id, value_name: reemplazarMarca(String(a.value_name), o.marca!) } : a);
-    if (!attrs.some((a) => a.id === "BRAND")) attrs.push({ id: "BRAND", value_name: o.marca });
+    // Sin BRAND la marca está en MANUFACTURER ("Fabricante"): se cambia esa y no se agrega un BRAND que la categoría no tiene.
+    if (!attrs.some((a) => a.id === "BRAND")) {
+      if (attrs.some((a) => a.id === "MANUFACTURER")) attrs = attrs.map((a) => a.id === "MANUFACTURER" ? { id: "MANUFACTURER", value_name: o.marca } : a);
+      else attrs.push({ id: "BRAND", value_name: o.marca });
+    }
     attrs.push({ id: "EMPTY_GTIN_REASON", value_name: SIN_GTIN });
     familia = o.titulo || reemplazarMarca(familia, o.marca);
     if (o.modelo) attrs = [...attrs.filter((a) => a.id !== "MODEL"), { id: "MODEL", value_name: o.modelo }];
