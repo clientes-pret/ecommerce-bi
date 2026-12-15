@@ -190,7 +190,7 @@ function pintar() {
     <td data-label="Estado"><span class="chip ${x.e.chip}">${esc(x.e.txt)}</span>${x.e.extra ? `<div class="small warn-t">${esc(x.e.extra)}</div>` : ''}${fechasHTML(x)}
       ${stockHTML(x)}
       ${x.envio?.tracking ? `<div class="muted small">seguimiento ${esc(x.envio.tracking)}</div>` : ''}</td>
-    <td data-label="Etiqueta">${x.etiqueta ? `<button class="btn sm primary" data-imp="${x.ml_order_id}">Imprimir</button>` : x.sistema_mixto ? '<span class="muted small">La imprime el revendedor</span>' : '<span class="muted small">—</span>'}</td></tr>`).join('')
+    <td data-label="Etiqueta">${x.etiqueta ? (yaImpresa(x) ? `<span class="chip ok" title="Ya se imprimió esta etiqueta">✓ Ya impreso</span><div style="margin-top:4px"><button class="btn sm" data-imp="${x.ml_order_id}">Volver a imprimir</button></div>` : `<button class="btn sm primary" data-imp="${x.ml_order_id}">Imprimir</button>`) : x.sistema_mixto ? '<span class="muted small">La imprime el revendedor</span>' : '<span class="muted small">—</span>'}</td></tr>`).join('')
     || `<tr><td colspan="${admin ? 6 : 5}" class="muted">${ventas.length ? 'No hay ventas con ese filtro.' : 'No hay ventas en este período.'}</td></tr>`;
   const imprimibles = v.filter((x) => x.etiqueta).map((x) => String(x.ml_order_id));
   $('#todas').checked = imprimibles.length > 0 && imprimibles.every((k) => sel.has(k));
@@ -202,6 +202,18 @@ function pintar() {
 // La etiqueta llega en PDF. Antes se abría en una pestaña en blanco abierta de antemano, pero el navegador a veces no
 // la deja cargar (quedaba en about:blank y ML ya la daba por impresa). Ahora se descarga el archivo y queda un link
 // para abrirlo, sin depender de ninguna pestaña.
+// «Ya impreso» (15/12/2026, pedido del usuario para no confundirse): cuando Mercado Libre ya la da por impresa
+// (substatus printed) o cuando se descargó desde este navegador (por si ML tarda en marcarla). Se puede volver a imprimir.
+const IMPRESAS_KEY = 'rev_etiquetas_impresas';
+const impresasLocal = () => { try { return JSON.parse(localStorage.getItem(IMPRESAS_KEY) || '{}'); } catch { return {}; } };
+function marcarImpresas(ordenes) {
+  const m = impresasLocal(), ahora = Date.now(), limite = ahora - 60 * 864e5; // se guardan 60 días
+  for (const k of Object.keys(m)) if (m[k] < limite) delete m[k];
+  for (const o of ordenes) m[String(o)] = ahora;
+  try { localStorage.setItem(IMPRESAS_KEY, JSON.stringify(m)); } catch { /* sin espacio: queda lo de ML */ }
+}
+const yaImpresa = (x) => x.envio?.substatus === 'printed' || !!impresasLocal()[String(x.ml_order_id)];
+
 async function imprimir(ordenes) {
   $('#aviso').className = 'muted small'; $('#aviso').textContent = 'Pidiendo la etiqueta a Mercado Libre…';
   try {
@@ -210,6 +222,7 @@ async function imprimir(ordenes) {
     const url = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
     const nombre = `etiquetas-${new Date().toISOString().slice(0, 10)}.pdf`;
     const a = document.createElement('a'); a.href = url; a.download = nombre; document.body.appendChild(a); a.click(); a.remove();
+    marcarImpresas(ordenes); pintar();
     const cant = ordenes.length === 1 ? 'etiqueta' : ordenes.length + ' etiquetas';
     $('#aviso').innerHTML = `Listo: ${cant} descargada${ordenes.length === 1 ? '' : 's'} (${esc(nombre)}). <a href="${url}" target="_blank" rel="noopener">Abrir para imprimir</a>`;
     setTimeout(cargar, 3000); // ML la marca como impresa
