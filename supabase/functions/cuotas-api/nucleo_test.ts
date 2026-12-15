@@ -1,7 +1,7 @@
 // deno test --allow-read supabase/functions/cuotas-api/nucleo_test.ts
 // deno-lint-ignore-file no-explicit-any
 import { assert, assertEquals, assertRejects } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { type Deps, Pedido, publicar, revisar } from "./nucleo.ts";
+import { cuerpoNuevo, type Deps, Pedido, publicar, revisar } from "./nucleo.ts";
 import { precioNuevo } from "./cuotas-calc.js";
 
 const CONFIG = { recargo_3: 13.6, recargo_6: 22.2, recargo_12: 41.5, base: "hoy" };
@@ -74,6 +74,16 @@ Deno.test("publica 3 cuotas sobre el mismo producto", async () => {
   assert(!("local_pick_up" in cuerpo.shipping));
   // La creada no trajo SKU: se le pone.
   assert(f.llamadas.some(([m, p, c]) => m === "PUT" && p === "/items/MLA9" && c.attributes[0].value_name === "S1"));
+});
+
+Deno.test("no manda la campaña de cuotas del origen (ML la rechaza)", () => {
+  const origen = { ...ORIGEN, sale_terms: [
+    { id: "WARRANTY_TYPE", value_name: "Garantía del vendedor" },
+    { id: "INSTALLMENTS_CAMPAIGN", value_name: "3x campaign" },
+  ] };
+  const c = cuerpoNuevo(origen, "MLAU1", 60000, "12");
+  assertEquals(c.sale_terms, [{ id: "WARRANTY_TYPE", value_name: "Garantía del vendedor" }]);
+  assertEquals(c.tags, ["12x_campaign"]);
 });
 
 Deno.test("no repite una opción que ya existe en Mercado Libre", async () => {

@@ -111,7 +111,10 @@ export function cuerpoNuevo(origen: any, up: string, precio: number, opcion: str
     listing_type_id,
     buying_mode: "buy_it_now",
     channels: ["marketplace"],
-    sale_terms: (origen.sale_terms ?? []).filter((s: any) => s.value_name).map((s: any) => ({ id: s.id, value_name: s.value_name })),
+    // Sin INSTALLMENTS_CAMPAIGN: si el origen es de 3 o 12 cuotas lo trae, y ML rechaza mandarlo ("Not allowed to modify
+    // sale term", 15/12/2026). La campaña de la publicación nueva la pone la etiqueta.
+    sale_terms: (origen.sale_terms ?? []).filter((s: any) => s.value_name && s.id !== "INSTALLMENTS_CAMPAIGN")
+      .map((s: any) => ({ id: s.id, value_name: s.value_name })),
     shipping: { mode: envio.mode ?? "me2", free_shipping: !!envio.free_shipping },
     // El stock es del producto y lo comparten sus publicaciones: se manda el mismo. El de Full lo maneja ML.
     ...(envio.logistic_type === "fulfillment" ? {} : { available_quantity: Number((variante(origen, up) ?? origen).available_quantity) }),
