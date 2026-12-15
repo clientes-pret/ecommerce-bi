@@ -184,6 +184,10 @@ export function payloadTradicional(it: ItemML, o: OpcionesTradicional): Record<s
     if (o.modelo) attrs = [...attrs.filter((a) => a.id !== "MODEL"), { id: "MODEL", value_name: o.modelo }];
   } else if (va.get("GTIN")?.value_name) {
     attrs.push({ id: "GTIN", value_name: va.get("GTIN")!.value_name });
+  } else {
+    // La de Pret no tiene código de barras: se declara que no tiene, porque hay categorías (ej. MLA30059, sábanas) que
+    // rechazan la publicación sin GTIN ni EMPTY_GTIN_REASON (15/12/2026).
+    attrs.push({ id: "EMPTY_GTIN_REASON", value_name: SIN_GTIN });
   }
   const colores = [
     ...(o.variacion.attribute_combinations ?? []).filter((a) => a.id === "COLOR").map((a) => a.value_name),

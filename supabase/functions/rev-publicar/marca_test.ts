@@ -40,3 +40,16 @@ Deno.test("con marca propia el título tampoco dice Pret", () => {
   assert(!/pret/i.test(titulo), titulo);
   assert(titulo.includes("Florinda"), titulo);
 });
+
+Deno.test("si la de Pret no tiene código de barras se declara que no tiene (ML lo exige en sábanas)", () => {
+  const v = { ...CAMINO.variations![0], attributes: [{ id: "SELLER_SKU", value_name: "0056-1IMUNDOSILVESTRE" }] };
+  const a = attrs(payloadTradicional({ ...CAMINO, variations: [v] }, { variacion: v, fotos: ["u"], precio: 100, cantidad: 1, tipoVenta: "gold_pro", marca: null }));
+  assert(!a.some((x) => x.id === "GTIN"));
+  assertEquals(a.find((x) => x.id === "EMPTY_GTIN_REASON")?.value_name, "El producto no tiene código registrado");
+});
+
+Deno.test("con código de barras en la de Pret se copia y no se declara que no tiene", () => {
+  const a = attrs(payloadTradicional(CAMINO, { variacion: CAMINO.variations![0], fotos: ["u"], precio: 100, cantidad: 1, tipoVenta: "gold_pro", marca: null }));
+  assertEquals(a.find((x) => x.id === "GTIN")?.value_name, "779");
+  assert(!a.some((x) => x.id === "EMPTY_GTIN_REASON"));
+});
