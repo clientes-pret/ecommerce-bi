@@ -18,6 +18,7 @@ import { convieneBajar, type Datos, dimensiones, ENVIO_GRATIS_DESDE, envioSegunP
 import { cargosML, envioConEstimado, envioVendedor, impuestosPct } from "./precios_ml.ts";
 import { agregarEmpresa, combinarFotos, type ConfiguracionRev } from "./configuracion.ts";
 import { esGtinRepetido, sinGtin } from "./gtin.ts";
+import { atributosInvalidos, sinValorViejo } from "./atributos.ts";
 
 /** Stock que se ofrece: stock de Ecomm-App − colchón, nunca negativo (misma cuenta que rev-sync y que rev_ofrecido_de). */
 const stockOfrecido = (stock: number, colchon: number) =>
@@ -289,6 +290,13 @@ export async function publicarProducto(rev: Revendedor, tokRev: string, tokPret:
       sinCodigo = true;
       const v2 = await mlEnviar(tokRev, "POST", "/items/validate", payload);
       errV = erroresML(v2.status, v2.body);
+    }
+    // Valor de atributo con un id que ML ya no usa (la lista de la categoría cambió): se reintenta solo con el nombre (atributos.ts).
+    const alt3 = sinValorViejo(payload, atributosInvalidos(errV));
+    if (alt3) {
+      payload = alt3;
+      const v3 = await mlEnviar(tokRev, "POST", "/items/validate", payload);
+      errV = erroresML(v3.status, v3.body);
     }
     if (faltanMedidas(errV)) return anotar({ ...base, error: MSJ_MEDIDAS, faltan_medidas: true });
     if (errV.length) return anotar({ ...base, error: "Mercado Libre no lo acepta: " + errV.join(" · ") });
