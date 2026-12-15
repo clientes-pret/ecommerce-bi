@@ -1,13 +1,13 @@
 // deno test --allow-read supabase/functions/cuotas-api/nucleo_test.ts
 // deno-lint-ignore-file no-explicit-any
 import { assert, assertEquals, assertRejects } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { cuerpoNuevo, type Deps, Pedido, publicar, revisar } from "./nucleo.ts";
+import { cuerpoNuevo, type Deps, nombreFamilia, Pedido, publicar, revisar } from "./nucleo.ts";
 import { precioNuevo } from "./cuotas-calc.js";
 
 const CONFIG = { recargo_3: 13.6, recargo_6: 22.2, recargo_12: 41.5, base: "hoy" };
 const PRODUCTO = { up: "MLAU1", sku: "S1", titulo: "Sábana", tienen: ["C"], origen_item: "MLA1", origen_opcion: "C", origen_lista: 60000, origen_hoy: 50000 };
 const ORIGEN = {
-  id: "MLA1", status: "active", user_product_id: "MLAU1", listing_type_id: "gold_special", tags: [], price: 60000,
+  id: "MLA1", title: "Sábana", status: "active", user_product_id: "MLAU1", listing_type_id: "gold_special", tags: [], price: 60000,
   available_quantity: 4, category_id: "MLA30", pictures: [{ id: "F1" }], shipping: { mode: "me2", logistic_type: "cross_docking" },
 };
 
@@ -84,6 +84,29 @@ Deno.test("no manda la campaña de cuotas del origen (ML la rechaza)", () => {
   const c = cuerpoNuevo(origen, "MLAU1", 60000, "12");
   assertEquals(c.sale_terms, [{ id: "WARRANTY_TYPE", value_name: "Garantía del vendedor" }]);
   assertEquals(c.tags, ["12x_campaign"]);
+});
+
+Deno.test("producto de publicación con variantes: reintenta con nombre de familia", async () => {
+  let intentos = 0;
+  const f = falso({ crear: () => {
+    intentos++;
+    if (intentos === 1) return { status: 400, body: { message: "Error getting resource /decorations/build-title ... message:family_name must not be blank, error:bad_request" } };
+    return { status: 400, body: { message: "otro" } };
+  } });
+  await assertRejects(() => publicar(f.d, pedido("3", 56800), quien), Pedido, "otro");
+  const posts = f.llamadas.filter(([m]) => m === "POST");
+  assertEquals(posts.length, 2);
+  assert(!("family_name" in posts[0][2]));
+  assertEquals(posts[1][2].family_name, "Sábana");
+});
+
+Deno.test("nombre de familia: sin la variante al final y hasta 60 letras", () => {
+  const item = { title: "Sabanas Danubio Colors 200 Hilos King Size 200 X 200 Verde", variations: [
+    { user_product_id: "U1", attribute_combinations: [{ value_name: "Verde" }, { value_name: "Colores" }] },
+  ] };
+  assertEquals(nombreFamilia(item, "U1"), "Sabanas Danubio Colors 200 Hilos King Size 200 X 200");
+  const largo = nombreFamilia({ title: "Acolchado Simil Plumón Hotelero Premium Queen Con Fundas Pret Blanco Liso Extra" }, "U9");
+  assert(largo.length <= 60 && !largo.endsWith(" "));
 });
 
 Deno.test("no repite una opción que ya existe en Mercado Libre", async () => {
