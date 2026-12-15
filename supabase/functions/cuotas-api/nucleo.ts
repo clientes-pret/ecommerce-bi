@@ -48,19 +48,11 @@ export const GTIN_REPETIDO = (sku: string) =>
 
 export const faltaFamilia = (r: Respuesta) => /family_name must not be blank/i.test(JSON.stringify(r.body ?? ""));
 
-// Nombre del producto para ML (máx. 60): el de la publicación de origen sin el color/talle de la variante al final
-// (ML se lo agrega), cortado en una palabra entera.
-export function nombreFamilia(origen: any, up: string): string {
-  let t = String(origen.family_name || origen.title || "").replace(/\s+/g, " ").trim();
-  const sinAc = (x: string) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-  const valores = ((variante(origen, up)?.attribute_combinations ?? []) as any[]).map((a) => String(a.value_name ?? "").trim()).filter(Boolean);
-  for (const v of valores.sort((a, b) => b.length - a.length)) {
-    if (sinAc(t).endsWith(" " + sinAc(v))) t = t.slice(0, t.length - v.length).replace(/[\s\-–,·]+$/, "").trim();
-  }
-  if (t.length <= 60) return t;
-  const corte = t.slice(0, 61), sp = corte.lastIndexOf(" ");
-  return (sp > 30 ? corte.slice(0, sp) : t.slice(0, 60)).replace(/[\s\-–,·]+$/, "");
-}
+// Productos que solo están en publicaciones viejas con variantes: su producto de ML no tiene nombre de familia y ML no
+// crea la publicación («family_name must not be blank»). Mandarlo no sirve: ML responde «invalid fields [family_name]»
+// (probado el 15/12/2026). Por ahora no se pueden hacer desde acá; es de ese producto solo, la tanda sigue.
+export const SIN_FAMILIA = "Este producto hoy solo está en una publicación vieja con variantes y Mercado Libre no deja " +
+  "crearle otra opción de cuotas desde acá todavía. No se publicó nada. Se siguió con los demás.";
 
 const variante = (item: any, up: string) => (item.variations ?? []).find((v: any) => v.user_product_id === up);
 const esDelProducto = (item: any, up: string) => item.user_product_id === up || !!variante(item, up);
@@ -176,11 +168,6 @@ export async function publicar(d: Deps, pedido: { up: unknown; opcion?: unknown;
   const cuerpo = cuerpoNuevo(hoy.item, hoy.up, precio, opcion);
   try {
     creado = await d.ml("POST", `/user-products/${hoy.up}/items`, cuerpo);
-    // Productos que solo estaban en publicaciones viejas con variantes: su producto de ML no tiene nombre de familia y
-    // ML lo pide (15/12/2026, «family_name must not be blank»). Se reintenta una vez con el nombre de la publicación.
-    if (creado.status === 400 && faltaFamilia(creado)) {
-      creado = await d.ml("POST", `/user-products/${hoy.up}/items`, { ...cuerpo, family_name: nombreFamilia(hoy.item, hoy.up) });
-    }
   } catch {
     return await dudar(dudoso);
   }
@@ -188,6 +175,7 @@ export async function publicar(d: Deps, pedido: { up: unknown; opcion?: unknown;
   if (creado.status >= 300) {
     await d.soltar(hoy.up, opcion);
     if (esGtinRepetido(creado)) throw new Pedido(GTIN_REPETIDO(hoy.sku), false);
+    if (faltaFamilia(creado)) throw new Pedido(SIN_FAMILIA, false);
     throw new Pedido(textoML(creado), true);
   }
   const id = [creado.body?.id, creado.body?.item_id, creado.body?.items?.[0]?.id].find((x) => typeof x === "string" && /^MLA\d+$/.test(x));
