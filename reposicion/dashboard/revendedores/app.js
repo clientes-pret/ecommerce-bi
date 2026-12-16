@@ -131,9 +131,9 @@ export async function guardRev(permitidos = ['rev', 'admin']) {
   else {
     const { data: p } = await sb.from('cc_perfiles').select('nombre,rol,sistemas').eq('id', data.session.user.id).maybeSingle();
     if (puede(p, 'revendedores')) s = { tipo: 'admin', nombre: p.nombre, gestion: puede(p, 'gestion') };
-    // «Revendedores: solo ventas» (16/12/2026): solo «Todas las ventas»; cualquier otra pantalla lo lleva ahí.
+    // «Revendedores: solo ventas» (16/12/2026): solo «Todas las ventas» y «Entregas del día»; cualquier otra pantalla lo lleva a Ventas.
     else if (p?.sistemas?.includes('revendedores_ventas')) {
-      if (!/\/ventas\.html$/.test(location.pathname)) { location.replace('ventas.html'); throw new Error('solo ventas'); }
+      if (!/\/(ventas|entregas)\.html$/.test(location.pathname)) { location.replace('ventas.html'); throw new Error('solo ventas'); }
       s = { tipo: 'admin', nombre: p.nombre, soloVentas: true };
     }
     // Equipo con permiso de solo ver ventas: va a esa pantalla (sin cerrarle la sesión).
@@ -183,7 +183,7 @@ export function navRev(sesion, activa) {
   };
   el.innerHTML = `<div class="marca"><img src="../assets/logo-white.png" alt="Pret a Home" onerror="this.remove()"><div class="titulo">${admin ? 'Admin. revendedores' : 'Revendedores'}</div></div>` +
     '<div class="links">' + (sesion.soloVentas
-      ? it('../inicio.html', '← Inicio', 'portada') + it('ventas.html', 'Todas las ventas', 'ventas')
+      ? it('../inicio.html', '← Inicio', 'portada') + it('ventas.html', 'Todas las ventas', 'ventas') + it('entregas.html', 'Entregas del día', 'entregas')
       : admin
       ? it('../inicio.html', '← Inicio', 'portada') + it('dashboard.html', 'Dashboard', 'dashboard') + GRUPOS_ADMIN.map(grupo).join('')
       : GRUPOS_REV.map(grupo).join('') + it('ventas.html', 'Ventas', 'ventas') + it('cuenta.html', 'Mi cuenta', 'cuenta')) +

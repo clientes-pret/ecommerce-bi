@@ -69,7 +69,7 @@ async function quienLlama(req: Request, permitirSoloVentas = false): Promise<Qui
   }
   const { data: perfil } = await supabase.from("cc_perfiles").select("rol,sistemas").eq("id", u.user.id).maybeSingle();
   if (tieneSistema(perfil, "revendedores")) return { rev: null, admin: true };
-  // «Revendedores: solo ventas» (16/12/2026): como el admin, pero solo donde se pide permitirSoloVentas (/ventas y /etiquetas).
+  // «Revendedores: solo ventas» (16/12/2026): como el admin, pero solo donde se pide permitirSoloVentas (/ventas, /etiquetas y Entregas del día).
   if (tieneSistema(perfil, "revendedores_ventas")) {
     return permitirSoloVentas ? { rev: null, admin: true, soloVentas: true } : fallo("Tu usuario solo puede ver las ventas.", 403);
   }
@@ -306,7 +306,8 @@ Deno.serve(async (req) => {
     let body: Json = {};
     // Portal de administrador: solo admin/dueño del panel.
     if (ruta.includes("/admin/")) {
-      const q = await quienLlama(req);
+      // «Entregas del día» también es de Ventas: la ve (y marca) el acceso «solo ventas».
+      const q = await quienLlama(req, ruta.endsWith("/admin/entregas") || ruta.endsWith("/admin/entregas/marcar"));
       if (q instanceof Response) return q;
       if (!q.admin) return fallo("Solo para el administrador.", 403);
       if (ruta.endsWith("/admin/resumen")) return json(await resumenAdmin());
