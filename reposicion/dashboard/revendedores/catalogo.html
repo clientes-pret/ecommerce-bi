@@ -572,7 +572,7 @@ const dm = $('#dm');
 let om = null;
 
 $('#pubSel').onclick = () => {
-  om = { tra: true, cat: false, todosColores: true, marcaPropia: false, marca: '', regla: 'margen', pctMargen: GANANCIA_DEF, pctPret: 0, pctCosto: 60, tipos: new Set(['gold_special']), pausada: false, enviando: false, recargo: RECARGO_DEF, bajar33: true };
+  om = { tra: true, cat: false, todosColores: true, marcaPropia: false, marca: '', regla: 'margen', pctMargen: GANANCIA_DEF, pctCosto: 60, tipos: new Set(['gold_special']), pausada: false, enviando: false, recargo: RECARGO_DEF, bajar33: true };
   pintarMasivo(); dm.showModal();
 };
 
@@ -581,8 +581,8 @@ function pintarMasivo() {
   const conTra = elegidos.filter((p) => p.tra).length, conCat = elegidos.filter((p) => p.cat).length;
   const pret = elegidos.filter((p) => p.tra?.marca_propia).length;
   const aplica = elegidos.filter((p) => (om.tra && p.tra) || (om.cat && p.cat)).length;
-  // Con "costo mayorista + %" se puede anticipar cuántos quedan bajo el mínimo; con el precio de Pret se ve al publicar.
-  // Con las reglas que parten del costo se puede anticipar cuántos quedan bajo el mínimo o sin costo; con el precio de Pret se ve al publicar.
+  // Con las reglas que parten del costo se puede anticipar cuántos quedan bajo el mínimo o sin costo.
+  // «Igual que Pret» y «Pret ± %» se sacaron el 15/12/2026 (pedido del usuario); el servidor todavía las acepta.
   const precioCosto = (p) => Math.round(p.precio_mayorista * (1 + om.pctCosto / 100));
   const usaCosto = om.regla === 'costo' || om.regla === 'margen';
   const bajoMin = om.regla === 'costo' ? elegidos.filter((p) => p.precio_mayorista != null && p.precio_minimo != null && precioCosto(p) < p.precio_minimo).length : 0;
@@ -610,8 +610,6 @@ function pintarMasivo() {
         <label class="op"><input type="radio" name="rg" data-r="margen" ${om.regla === 'margen' ? 'checked' : ''}><span>Ganancia neta estimada para todos: <input type="number" id="pctMargen" value="${om.pctMargen}" step="1" min="0" max="50" aria-label="Ganancia neta estimada"> %
           <span class="row" style="gap:4px;margin:6px 0">${[10, 20, 30].map((g) => `<button type="button" class="btn sm ${om.regla === 'margen' && Number(om.pctMargen) === g ? 'primary' : ''}" data-mg="${g}">${g} %</button>`).join('')}</span>
           <span class="muted">Recomendado. Calcula cada precio con la comisión, el cargo fijo y el envío que cobra Mercado Libre y tu costo mayorista, para que te quede ese porcentaje (antes de tus impuestos). Si se puede ganar eso por debajo de $ 33.000, no pagás envío. Premium se calcula con su propia comisión.</span></span></label>
-        <label class="op"><input type="radio" name="rg" data-r="pret" ${om.regla === 'pret' ? 'checked' : ''}><span>Igual que Pret a Home</span></label>
-        <label class="op"><input type="radio" name="rg" data-r="pretPct" ${om.regla === 'pretPct' ? 'checked' : ''}><span>Pret a Home <input type="number" id="pctPret" value="${om.pctPret}" step="1" min="-89" max="500" aria-label="Porcentaje sobre Pret"> % <span class="muted">(ej. -5 = 5 % más barato que Pret)</span></span></label>
         <label class="op"><input type="radio" name="rg" data-r="costo" ${om.regla === 'costo' ? 'checked' : ''}><span>Costo mayorista + <input type="number" id="pctCosto" value="${om.pctCosto}" step="1" min="0" max="1000" aria-label="Porcentaje sobre el costo"> %</span></label>
       </div>${om.regla !== 'margen' ? `<label class="op" style="margin-top:8px"><input type="checkbox" data-m="bajar33" ${om.bajar33 ? 'checked' : ''}><span>Bajar a $ 32.999 cuando así me queda más plata<span class="muted">Desde $ 33.000 el envío lo pagás vos: si quedándose justo debajo ganás más, se publica a $ 32.999 (nunca por debajo del precio mínimo).</span></span></label>` : ''}<p class="muted small" style="margin:6px 0 0">${bajoMin ? `<b class="warn-t">${bajoMin} quedarían debajo de su precio mínimo y se van a saltear.</b> ` : ''}${sinCosto ? `${sinCosto} no tienen costo mayorista y se van a saltear. ` : ''}Si alguno queda debajo de su precio mínimo, se saltea y te avisamos.</p></div>
       <div class="paso"><h3>5 · Cuotas</h3><div class="opciones">
@@ -642,14 +640,13 @@ dm.addEventListener('change', (e) => {
   else if (t.dataset.m) om[t.dataset.m] = t.checked;
   else if (t.dataset.t) t.checked ? om.tipos.add(t.dataset.t) : om.tipos.delete(t.dataset.t);
   else if (t.dataset.r) om.regla = t.dataset.r;
-  else if (t.id === 'pctPret' || t.id === 'pctCosto' || t.id === 'pctMargen' || t.id === 'pctRec') return;
+  else if (t.id === 'pctCosto' || t.id === 'pctMargen' || t.id === 'pctRec') return;
   else return;
   const y = $('.dp-cuerpo', dm)?.scrollTop; pintarMasivo(); if ($('.dp-cuerpo', dm)) $('.dp-cuerpo', dm).scrollTop = y;
 });
 dm.addEventListener('input', (e) => {
   const t = e.target;
   if (t.id === 'dmMarca') om.marca = t.value;
-  else if (t.id === 'pctPret') { om.pctPret = Number(t.value) || 0; om.regla = 'pretPct'; }
   else if (t.id === 'pctCosto') { om.pctCosto = Number(t.value) || 0; om.regla = 'costo'; }
   else if (t.id === 'pctMargen') { om.pctMargen = Number(t.value) || 0; om.regla = 'margen'; }
   else if (t.id === 'pctRec') om.recargo = Number(String(t.value).replace(',', '.')) || 0;
@@ -661,7 +658,7 @@ dm.addEventListener('input', (e) => {
 
 async function encolarYa() {
   om.enviando = true; pintarMasivo();
-  const regla = om.regla === 'margen' ? { tipo: 'margen', valor: om.pctMargen } : om.regla === 'pret' ? { tipo: 'pret' } : om.regla === 'pretPct' ? { tipo: 'pret_pct', valor: om.pctPret } : { tipo: 'costo_pct', valor: om.pctCosto };
+  const regla = om.regla === 'margen' ? { tipo: 'margen', valor: om.pctMargen } : { tipo: 'costo_pct', valor: om.pctCosto };
   try {
     const r = await apiPublicar('encolar', {
       skus: [...sel], tradicional: om.tra, catalogo: om.cat, todos_colores: om.todosColores, marca: om.marcaPropia ? om.marca.trim() : null,
