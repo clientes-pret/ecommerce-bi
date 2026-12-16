@@ -58,7 +58,7 @@ $('#app').innerHTML = `<div class="cabecera"><div><h1>Ventas</h1><p>${admin ? 'V
     <span id="fechas" class="row" style="gap:6px;display:none"><input type="date" id="desde" aria-label="Desde"><span class="muted">a</span><input type="date" id="hasta" aria-label="Hasta"></span>
     <input id="q" class="busca" placeholder="Buscar por venta, SKU, MLA, comprador…" aria-label="Buscar">
     ${admin ? '<select id="rev" aria-label="Revendedor"><option value="">Todos los revendedores</option></select>' : ''}
-    <div class="seg gris full" role="group" aria-label="Estado">${[['todas', 'Todas'], ['despachar', 'Por despachar'], ['camino', 'En camino'], ['entregadas', 'Entregadas'], ['canceladas', 'Canceladas']].map(([k, t]) => `<button type="button" data-f="${k}" aria-pressed="${k === 'todas'}">${t}</button>`).join('')}</div>
+    <div class="seg gris full" role="group" aria-label="Estado">${[['todas', 'Todas'], ['despachar', 'Por despachar'], ['imprimir', 'Por imprimir'], ['camino', 'En camino'], ['entregadas', 'Entregadas'], ['canceladas', 'Canceladas']].map(([k, t]) => `<button type="button" data-f="${k}" aria-pressed="${k === 'todas'}">${t}</button>`).join('')}</div>
   </div></div>
   <div class="scroll"><table class="apilar" style="min-width:${admin ? 1020 : 900}px"><thead><tr><th scope="col" class="col-et" style="width:36px"><input type="checkbox" class="sel" id="todas" aria-label="Elegir todas las que tienen la etiqueta lista" title="Elegir todas las que tienen la etiqueta lista"></th><th scope="col">Venta</th>${admin ? '<th scope="col">Revendedor</th>' : ''}<th scope="col">Productos</th><th scope="col">Estado del pedido</th><th scope="col" class="col-et">Etiqueta</th></tr></thead><tbody id="tb"></tbody></table></div>
   <div class="row between pager" style="padding:12px 24px;flex-wrap:wrap"><span class="muted small" id="pagInfo"></span><div class="row"><button class="btn sm" id="ant">← Anterior</button><button class="btn sm" id="sig">Siguiente →</button></div></div>
@@ -172,7 +172,13 @@ const fecha = (iso) => new Date(iso).toLocaleString('es-AR', { timeZone: 'Americ
 
 function pintar() {
   const tk = $('#q').value.toLowerCase().split(/\s+/).filter(Boolean);
-  const todasFiltradas = ventas.filter((x) => (filtro === 'todas' || x.e.grupo === filtro) && tk.every((t) => x.hay.includes(t)));
+  // «Por imprimir» (16/12/2026, pedido del usuario): por despachar, con etiqueta lista y que todavía no se imprimió.
+  const porImprimir = (x) => x.e.grupo === 'despachar' && x.etiqueta && !yaImpresa(x);
+  const pasa = (x) => filtro === 'todas' || (filtro === 'imprimir' ? porImprimir(x) : x.e.grupo === filtro);
+  const nImp = ventas.filter(porImprimir).length;
+  const bImp = document.querySelector('[data-f="imprimir"]');
+  if (bImp) bImp.textContent = nImp ? `Por imprimir (${nImp})` : 'Por imprimir';
+  const todasFiltradas = ventas.filter((x) => pasa(x) && tk.every((t) => x.hay.includes(t)));
   const pags = Math.max(1, Math.ceil(todasFiltradas.length / POR_PAG));
   if (pag >= pags) pag = pags - 1;
   const ini = pag * POR_PAG, v = todasFiltradas.slice(ini, ini + POR_PAG);
