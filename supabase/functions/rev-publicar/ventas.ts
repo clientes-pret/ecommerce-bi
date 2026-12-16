@@ -12,7 +12,8 @@ import { supabase } from "./nucleo.ts";
 import { etiquetaDisponible, periodo } from "./logic.ts";
 import { leerPaginado } from "../_shared/paginar.ts";
 
-export interface Quien { rev: Revendedor | null; admin: boolean }
+/** soloVentas: equipo con el sistema «Revendedores: solo ventas» — ve todas las ventas y etiquetas, nada más. */
+export interface Quien { rev: Revendedor | null; admin: boolean; soloVentas?: boolean }
 
 const MAX_ORDENES_EN_VIVO = 150; // las más recientes del período se consultan en ML; las más viejas se muestran con lo guardado
 const MAX_ETIQUETAS = 50;

@@ -51,6 +51,7 @@ const AREAS = [
     atajos: [['Generador de kits', 'kits/index.html'], ['Generador de cuotas', 'kits/cuotas.html']] },
   { sis: 'revendedores', nombre: 'Revendedores', texto: 'Sus ventas, publicaciones vinculadas y cuentas.', ir: 'revendedores/dashboard.html',
     atajos: [['Publicaciones vinculadas', 'revendedores/vinculadas.html'], ['Ventas', 'revendedores/ventas.html'], ['Administración', 'revendedores/admin.html']] },
+  { sis: 'revendedores_ventas', nombre: 'Ventas de revendedores', texto: 'Todas las ventas de los revendedores: estado del pedido y etiqueta.', ir: 'revendedores/ventas.html', atajos: [] },
   { sis: 'fabricacion', nombre: 'Fabricación', texto: 'Ventas, días con stock y cuánto fabricar de los productos que elijas.', ir: 'fabricacion/index.html', atajos: [] },
   { sis: null, nombre: 'Usuarios y accesos', texto: 'Quién puede entrar a la plataforma y a qué: autorizar y quitar emails.', ir: 'usuarios/index.html',
     atajos: [['Usuarios', 'usuarios/index.html']] },
@@ -64,7 +65,8 @@ else {
   if (error) $('#app').innerHTML = `<p class="err">No pude revisar tu usuario: ${esc(error.message)}. Probá recargar.</p>`;
   else if (!p) { await sb.auth.signOut({ scope: 'local' }); alIngreso(); }
   else {
-      const mias = AREAS.filter((a) => puede(p, a.sis));
+      // «solo ventas» no se muestra a quien ya tiene Revendedores completo (dueño y admin incluidos).
+      const mias = AREAS.filter((a) => puede(p, a.sis) && !(a.sis === 'revendedores_ventas' && puede(p, 'revendedores')));
       // Permiso aparte de solo lectura, para quien no administra Revendedores.
       if (!esTotal(p) && !puede(p, 'revendedores') && await veVentasRevendedores(sb))
         mias.push({ nombre: 'Ventas de revendedores', texto: 'Cuánto vendió cada uno. Solo para mirar.', ir: 'revendedores/consolidado.html', atajos: [] });

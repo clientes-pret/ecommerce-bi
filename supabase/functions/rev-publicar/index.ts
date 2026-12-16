@@ -56,7 +56,7 @@ async function revendedorDe(req: Request): Promise<{ rev: Revendedor; jwt: strin
 }
 
 /** Para Ventas: un revendedor (aunque su cuenta esté desconectada, para que vea lo registrado) o el admin/dueño del panel. */
-async function quienLlama(req: Request): Promise<Quien | Response> {
+async function quienLlama(req: Request, permitirSoloVentas = false): Promise<Quien | Response> {
   const jwt = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
   if (!jwt) return fallo("Tenés que entrar al portal.", 401);
   const { data: u, error } = await supabase.auth.getUser(jwt);
@@ -69,6 +69,10 @@ async function quienLlama(req: Request): Promise<Quien | Response> {
   }
   const { data: perfil } = await supabase.from("cc_perfiles").select("rol,sistemas").eq("id", u.user.id).maybeSingle();
   if (tieneSistema(perfil, "revendedores")) return { rev: null, admin: true };
+  // «Revendedores: solo ventas» (16/12/2026): como el admin, pero solo donde se pide permitirSoloVentas (/ventas y /etiquetas).
+  if (tieneSistema(perfil, "revendedores_ventas")) {
+    return permitirSoloVentas ? { rev: null, admin: true, soloVentas: true } : fallo("Tu usuario solo puede ver las ventas.", 403);
+  }
   return fallo("Tu usuario no tiene acceso.", 403);
 }
 
@@ -412,7 +416,7 @@ Deno.serve(async (req) => {
     }
     // Ventas y etiquetas: las ve el revendedor (las suyas) y el admin/dueño del panel (las de todos).
     if (ruta.endsWith("/ventas") || ruta.endsWith("/etiquetas")) {
-      const q = await quienLlama(req);
+      const q = await quienLlama(req, true);
       if (q instanceof Response) return q;
       try { body = await req.json(); } catch { /* vacío */ }
       if (ruta.endsWith("/ventas")) return json(await listarVentas(q, body));

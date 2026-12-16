@@ -36,6 +36,7 @@ import { $, $$, esc, peso0, num, guardRev, navRev, apiPublicar, apiPublicarArchi
 const sesion = await guardRev(['rev', 'admin']);
 navRev(sesion, 'ventas');
 const admin = sesion.tipo === 'admin';
+const stockAMano = admin && !sesion.soloVentas; // «solo ventas» no descuenta ni devuelve stock
 
 const ENVIO = {
   pending: 'Pendiente', under_review: 'En revisión de Mercado Libre (todavía sin etiqueta)', handling: 'En preparación', ready_to_print: 'Lista para imprimir la etiqueta', printed: 'Etiqueta impresa',
@@ -94,8 +95,8 @@ function stockHTML(x) {
   if (x.estado === 'sin_stock') out.push('<span class="chip bad">Sin stock para descontar</span>');
   if (x.estado === 'error') out.push('<span class="chip bad">Revisar en Ecomm-App</span>');
   // Descontar a mano: ventas de revendedores con descuento manual, o en modo real alguna que quedó sin descontar.
-  if (admin && x.estado === 'sombra' && !x.descontado_at && (x.descuento_manual || info?.modo_real)) out.push(`<button class="btn sm" data-desc="${x.ml_order_id}" title="Descuenta en Ecomm-App las unidades de esta venta">Descontar stock</button>`);
-  if (admin && x.estado === 'cancelada' && x.descontado_at && !x.repuesto_at) out.push(`<button class="btn sm" data-desc="${x.ml_order_id}" title="Devuelve el stock si se canceló antes de salir del depósito o si la devolución llegó bien">Devolver stock</button>`);
+  if (stockAMano && x.estado === 'sombra' && !x.descontado_at && (x.descuento_manual || info?.modo_real)) out.push(`<button class="btn sm" data-desc="${x.ml_order_id}" title="Descuenta en Ecomm-App las unidades de esta venta">Descontar stock</button>`);
+  if (stockAMano && x.estado === 'cancelada' && x.descontado_at && !x.repuesto_at) out.push(`<button class="btn sm" data-desc="${x.ml_order_id}" title="Devuelve el stock si se canceló antes de salir del depósito o si la devolución llegó bien">Devolver stock</button>`);
   const det = x.detalle && (x.estado === 'error' || x.estado === 'sin_stock' || x.descontado_at) ? `<div class="small muted">${esc(x.detalle)}</div>` : '';
   return out.length || det ? `<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px">${out.join('')}</div>${det}` : '';
 }

@@ -12,6 +12,9 @@ export const SISTEMAS = [
   ['recepcion', 'Recepción de mercadería'],
   ['kits', 'Generador de Publicaciones ML'],
   ['revendedores', 'Revendedores'],
+  // Solo «Todas las ventas» de Admin. revendedores (16/12/2026, pedido del usuario para clientes@): sin Dashboard,
+  // publicaciones ni configuración, y sin los botones de stock. Lo controla rev-publicar (quienLlama).
+  ['revendedores_ventas', 'Revendedores: solo ventas'],
   ['fabricacion', 'Fabricación'],
 ];
 
