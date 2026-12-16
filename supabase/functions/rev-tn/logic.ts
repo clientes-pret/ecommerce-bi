@@ -133,9 +133,10 @@ export interface FilaPublicar {
 /** Cuerpo de POST /products: un producto con todas sus variantes, como está en la tienda de Pret. Precio = sugerido
  *  (el revendedor lo cambia libre después y el sistema nunca lo vuelve a tocar), costo = precio mayorista (lo que le
  *  cuesta a él), stock = ofrecido. Fotos: las de todas las variantes, sin repetir, hasta 12. */
-export function productoParaPublicar(filas: FilaPublicar[]): Record<string, unknown> {
+export function productoParaPublicar(filas: FilaPublicar[], marca: string | null = null): Record<string, unknown> {
   if (!filas.length) throw new Error("No hay variantes para publicar.");
   const f0 = filas[0];
+  const con = conMarca(f0.nombre || f0.titulo, f0.descripcion_html || (f0.descripcion ?? "").replace(/\n/g, "<br>"), marca);
   const atributos = f0.atributos ?? [];
   // Los valores tienen que coincidir con los atributos en todas las variantes; si no, se arma un atributo "Variante".
   const valoresOk = filas.every((f) => (f.valores ?? []).length === atributos.length);
@@ -146,8 +147,9 @@ export function productoParaPublicar(filas: FilaPublicar[]): Record<string, unkn
   for (const f of filas) for (const u of f.fotos ?? []) if (u && !fotos.includes(u) && fotos.length < 12) fotos.push(u);
   const num = (n: number | null) => (n != null && n > 0 ? n : undefined);
   return {
-    name: { es: f0.nombre || f0.titulo },
-    description: { es: f0.descripcion_html || (f0.descripcion ?? "").replace(/\n/g, "<br>") },
+    name: { es: con.nombre },
+    description: { es: con.descripcion },
+    ...(con.brand ? { brand: con.brand } : {}),
     attributes: attrs.map((a) => ({ es: a })),
     images: fotos.map((src) => ({ src })),
     published: true,
@@ -208,4 +210,59 @@ export function aplicarPrecios(
     out.push({ ...f, precio_sugerido: precio });
   }
   return { filas: out };
+}
+
+// ── Marca propia del revendedor (16/12/2026, pedido para Majane Home) ─────────────────────────────────────────────
+// Como en Mercado Libre: los productos de Pret a Home se publican con la marca del revendedor. Se cambian las menciones a
+// Pret del nombre y la descripción; los de proveedores no nombran a Pret, así que quedan igual.
+
+/** Marca que escribe el revendedor: 2 a 60 letras y que no sea Pret. Vacío = sin marca propia (null). */
+export function marcaTienda(m: unknown): { ok: true; marca: string | null } | { ok: false; error: string } {
+  const s = String(m ?? "").replace(/\s+/g, " ").trim();
+  if (!s) return { ok: true, marca: null };
+  if (s.length < 2 || s.length > 60) return { ok: false, error: "La marca tiene que tener entre 2 y 60 letras." };
+  if (/pret/i.test(s)) return { ok: false, error: "Tu marca no puede ser Pret a Home." };
+  return { ok: true, marca: s };
+}
+
+/** Reemplaza "Pret a Home", "Pretahome", "Pret." y "Pret" por la marca (misma regla que en Mercado Libre). El punto
+ *  de "Pret." se conserva solo si es fin de oración (sigue mayúscula o termina el texto). */
+export function reemplazarMarca(texto: string, marca: string): string {
+  return texto
+    .replace(/pret\s*[aà]\s*home/gi, marca)
+    .replace(/pretahome/gi, marca)
+    .replace(/\bpret\b\.?/gi, (m, pos: number, todo: string) => {
+      const resto = todo.slice(pos + m.length);
+      return marca + (m.endsWith(".") && (/^\s+[A-ZÁÉÍÓÚÑ¡¿]/.test(resto) || /^\s*$/.test(resto)) ? "." : "");
+    });
+}
+
+const nombraPret = (t: string) => /pret/i.test(t);
+
+/** Nombre, descripción y marca (campo `brand` de Tienda Nube) para un producto. Sin marca propia, o si el producto no
+ *  nombra a Pret (es de un proveedor), queda todo igual y sin `brand`. Las direcciones web ("pretahome.com") se cambian
+ *  igual que el resto: no tiene sentido mandar a los clientes del revendedor a la tienda de Pret. */
+export function conMarca(nombre: string, descripcion: string, marca: string | null): { nombre: string; descripcion: string; brand: string | null; cambio: boolean } {
+  if (!marca || !(nombraPret(nombre) || nombraPret(descripcion))) return { nombre, descripcion, brand: null, cambio: false };
+  return { nombre: reemplazarMarca(nombre, marca), descripcion: reemplazarMarca(descripcion, marca), brand: marca, cambio: true };
+}
+
+/** Lo que hay que cambiar en un producto que YA está en la tienda del revendedor, leyendo lo que tiene hoy (puede
+ *  haberlo editado): solo los idiomas donde aparece Pret, y la marca si estaba vacía o decía Pret. null = nada. */
+export function cambiosDeMarca(
+  p: { name?: Record<string, string> | null; description?: Record<string, string> | null; brand?: string | null },
+  marca: string,
+): Record<string, unknown> | null {
+  const cuerpo: Record<string, unknown> = {};
+  const cambiar = (campo: "name" | "description") => {
+    const v = p[campo] ?? {};
+    if (Object.values(v).some((x) => nombraPret(String(x ?? "")))) {
+      cuerpo[campo] = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, reemplazarMarca(String(x ?? ""), marca)]));
+    }
+  };
+  cambiar("name");
+  cambiar("description");
+  const nombra = !!(cuerpo.name || cuerpo.description);
+  if ((nombra && !p.brand) || (p.brand && nombraPret(p.brand))) cuerpo.brand = marca;
+  return Object.keys(cuerpo).length ? cuerpo : null;
 }

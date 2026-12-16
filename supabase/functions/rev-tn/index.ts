@@ -12,6 +12,8 @@
 //   POST /panel/coincidencias | /panel/vincular | /panel/desvincular → desde el portal: el revendedor busca productos de
 //                           su tienda con SKU del catálogo y elige cuáles vincular (nunca por defecto, regla del usuario).
 //   POST /panel/publicar → crea un producto del catálogo en la tienda del revendedor y lo deja vinculado.
+//   POST /panel/marca {marca} → guarda "Tu marca" (reemplaza a Pret en lo que publica). /panel/aplicar-marca {desde}
+//                        → la aplica a lo ya publicado desde acá.
 //   POST /sync?t=…       → manda el stock que cambió (rev_tn_stock_pendiente): solo stock, nunca precio, 50 variantes
 //                           por llamada. La dispara pg_cron SOLO si hay algo pendiente (rev-tn-stock-5min).
 //
@@ -26,7 +28,7 @@ import { tieneSistema } from "../_shared/acceso.ts";
 import { esCodigo, huella } from "../_shared/rev_invitacion.ts";
 import { clasificarCancelada, nuevoEstadoParaExistente } from "../rev-ordenes/logic.ts";
 import { despachadaTN, esAvisoDeVenta, estadoOrdenTN, lineasVentaTN, type OrdenTN } from "./ventas_logic.ts";
-import { coincidencias, confirmadas, crearState, datosTienda, firmaValida, invitacionDelState, llamadasDeStock, norm, type FilaPublicar, aplicarPrecios, fotosDeVariantes, productoParaPublicar, type Pendiente, type ProductoTN, type Vinculo, variantesQueYaNoEstan } from "./logic.ts";
+import { coincidencias, confirmadas, crearState, datosTienda, firmaValida, invitacionDelState, llamadasDeStock, norm, type FilaPublicar, aplicarPrecios, cambiosDeMarca, marcaTienda, fotosDeVariantes, productoParaPublicar, type Pendiente, type ProductoTN, type Vinculo, variantesQueYaNoEstan } from "./logic.ts";
 
 const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const APP_ID = Deno.env.get("TN_REV_APP_ID") ?? "";
@@ -46,7 +48,7 @@ const esperarFondo = (p: Promise<unknown>) => {
 };
 
 // ── Cliente de la API de Tienda Nube ─────────────────────────────────────────────────────────────────────────────
-interface Tienda { store_id: number; token: string; revendedor_id: number; location_id: string | null }
+interface Tienda { store_id: number; token: string; revendedor_id: number; location_id: string | null; marca?: string | null }
 
 /** Llamada a la tienda del revendedor. Ante 429 espera lo que pide Tienda Nube y reintenta (hasta 3 veces). */
 async function tn(t: Tienda, metodo: string, ruta: string, cuerpo?: unknown): Promise<{ status: number; data: unknown }> {
@@ -357,7 +359,7 @@ async function tiendaDelPanel(req: Request, b: Json): Promise<Tienda | Response>
     const { data: r } = await supabase.from("rev_revendedores").select("tiendanube").eq("id", revId).maybeSingle();
     if (!r?.tiendanube) return json({ error: "Tienda Nube todavía no está habilitada para tu cuenta." }, 403);
   }
-  const { data: t } = await supabase.from("rev_tn_tiendas").select("store_id,token,revendedor_id,location_id")
+  const { data: t } = await supabase.from("rev_tn_tiendas").select("store_id,token,revendedor_id,location_id,marca")
     .eq("revendedor_id", revId).eq("estado", "activa").order("id").limit(1).maybeSingle();
   if (!t) return json({ error: "No hay una Tienda Nube conectada a esta cuenta." }, 409);
   return t as Tienda;
@@ -445,7 +447,7 @@ async function publicar(t: Tienda, b: Json) {
   if (ya?.length) return json({ error: `Ya está en tu tienda (${(ya as { sku: string }[]).map((x) => x.sku).join(", ")}).` }, 409);
   const existe = await tn(t, "GET", `/products/sku/${encodeURIComponent(skus[0])}`);
   if (existe.status === 200) return json({ error: `Ya tenés en tu tienda un producto con el SKU ${skus[0]}: vinculalo con "Buscar productos con el mismo SKU".` }, 409);
-  const r = await tn(t, "POST", "/products", productoParaPublicar(filas));
+  const r = await tn(t, "POST", "/products", productoParaPublicar(filas, t.marca ?? null));
   if (r.status !== 201 && r.status !== 200) {
     console.error(`publicar ${grupo} tienda ${t.store_id} -> ${r.status}`, JSON.stringify(r.data).slice(0, 500));
     throw new Error(`Tienda Nube no aceptó el producto (${r.status}): ${JSON.stringify(r.data).slice(0, 200)}`);
@@ -470,6 +472,40 @@ async function publicar(t: Tienda, b: Json) {
   return json({ ok: true, product_id: prod.id, variantes: vinc.length });
 }
 
+/** "Tu marca": la guarda para la tienda conectada. Vacío = volver a publicar con la marca de Pret a Home. */
+async function guardarMarca(t: Tienda, b: Json) {
+  const m = marcaTienda(b.marca);
+  if (!m.ok) return json({ error: m.error }, 400);
+  const { error } = await supabase.from("rev_tn_tiendas").update({ marca: m.marca, actualizado_at: new Date().toISOString() }).eq("store_id", t.store_id);
+  if (error) throw new Error(error.message);
+  return json({ ok: true, marca: m.marca });
+}
+
+/** Cambia la marca en los productos que se publicaron DESDE ACÁ (vínculo 'creada'; nunca los que cargó él y vinculó
+ *  por SKU). Lee cada producto como está hoy y cambia solo las menciones a Pret. De a tandas por tiempo: devuelve
+ *  `siguiente` para seguir (Tienda Nube permite ~2 pedidos por segundo). */
+async function aplicarMarca(t: Tienda, b: Json) {
+  if (!t.marca) return json({ error: "Primero guardá tu marca." }, 400);
+  const { data, error } = await supabase.from("rev_tn_publicaciones").select("product_id").eq("store_id", t.store_id).eq("vinculo", "creada");
+  if (error) throw new Error(error.message);
+  const productos = [...new Set(((data ?? []) as { product_id: number }[]).map((x) => Number(x.product_id)))].sort((a, c) => a - c);
+  const fin = Date.now() + 90_000;
+  let i = Math.max(0, Math.floor(Number(b.desde) || 0)), cambiados = 0, iguales = 0;
+  const errores: string[] = [];
+  for (; i < productos.length && Date.now() < fin; i++) {
+    const id = productos[i];
+    const r = await tn(t, "GET", `/products/${id}?fields=id,name,description,brand`);
+    if (r.status === 404) { iguales++; continue; } // lo borró de su tienda
+    if (r.status !== 200) { errores.push(`producto ${id}: ${r.status}`); continue; }
+    const cuerpo = cambiosDeMarca(r.data as never, t.marca);
+    if (!cuerpo) { iguales++; continue; }
+    const u = await tn(t, "PUT", `/products/${id}`, cuerpo);
+    if (u.status === 200) cambiados++;
+    else { console.error(`marca producto ${id} tienda ${t.store_id} -> ${u.status}`, JSON.stringify(u.data).slice(0, 300)); errores.push(`producto ${id}: ${u.status}`); }
+  }
+  return json({ ok: true, total: productos.length, cambiados, iguales, errores, siguiente: i < productos.length ? i : null });
+}
+
 Deno.serve(async (req) => {
   const url = new URL(req.url);
   const ruta = url.pathname.replace(/\/+$/, "");
@@ -483,6 +519,8 @@ Deno.serve(async (req) => {
       if (ruta.endsWith("/panel/vincular")) return json(await vincularElegidas(t, b));
       if (ruta.endsWith("/panel/desvincular")) return json(await desvincular(t, b));
       if (ruta.endsWith("/panel/publicar")) return await publicar(t, b);
+      if (ruta.endsWith("/panel/marca")) return await guardarMarca(t, b);
+      if (ruta.endsWith("/panel/aplicar-marca")) return await aplicarMarca(t, b);
       return json({ error: "No encontrado" }, 404);
     } catch (e) {
       return json({ error: e instanceof Error ? e.message : String(e) }, 500);

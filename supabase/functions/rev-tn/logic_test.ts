@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { confirmadas, crearState, datosTienda, firmaValida, invitacionDelState, aplicarPrecios, coincidencias, fotosDeVariantes, llamadasDeStock, productoParaPublicar, STATE_VIDA_MS, variantesQueYaNoEstan } from "./logic.ts";
+import { cambiosDeMarca, confirmadas, crearState, datosTienda, firmaValida, invitacionDelState, aplicarPrecios, coincidencias, marcaTienda, fotosDeVariantes, llamadasDeStock, productoParaPublicar, STATE_VIDA_MS, variantesQueYaNoEstan } from "./logic.ts";
 
 Deno.test("firma: válida solo con el mismo cuerpo y secreto", async () => {
   const cuerpo = '{"store_id":123,"event":"product/updated","id":9}';
@@ -127,4 +127,33 @@ Deno.test("precios elegidos: reemplazan al sugerido, respetan el mínimo y no ac
   assertEquals("error" in aplicarPrecios([f("A", 1500)], {}, new Map([["a", 2000]])), true); // el sugerido también respeta el mínimo
   assertEquals("error" in aplicarPrecios([f("A", 3000)], { A: "abc" }, new Map()), true);
   assertEquals("error" in aplicarPrecios([f("A", null)], {}, new Map()), true);
+});
+
+Deno.test("marca propia: valida lo que escribe el revendedor", () => {
+  assertEquals(marcaTienda("  Majane   Home "), { ok: true, marca: "Majane Home" });
+  assertEquals(marcaTienda(""), { ok: true, marca: null });
+  assertEquals(marcaTienda("Pret a Home").ok, false);
+  assertEquals(marcaTienda("M").ok, false);
+});
+
+Deno.test("marca propia: al publicar cambia nombre y descripción de Pret, no toca los de proveedores", () => {
+  const fila = (nombre: string, desc: string) => ({ sku: "A", nombre, titulo: nombre, atributos: [], valores: [], descripcion_html: desc, descripcion: null, fotos: [], precio_sugerido: 100, mayorista: 50, stock: 1, peso: null, alto: null, ancho: null, profundidad: null });
+  const p = productoParaPublicar([fila("Sábanas Hoteleras 600 H King Size - Pret", "<p>Sábanas Pret A Home. Suaves.</p><p>Juego de Cortinas - Pret&nbsp;</p>")], "Majane Home");
+  assertEquals((p.name as Record<string, string>).es, "Sábanas Hoteleras 600 H King Size - Majane Home");
+  assertEquals((p.description as Record<string, string>).es, "<p>Sábanas Majane Home. Suaves.</p><p>Juego de Cortinas - Majane Home&nbsp;</p>");
+  assertEquals(p.brand, "Majane Home");
+  const prov = productoParaPublicar([fila("Toalla Sakura 500 g", "<p>Toalla de algodón.</p>")], "Majane Home");
+  assertEquals((prov.name as Record<string, string>).es, "Toalla Sakura 500 g");
+  assertEquals(prov.brand, undefined);
+  const sin = productoParaPublicar([fila("Mantel - Pret", "x")]);
+  assertEquals((sin.name as Record<string, string>).es, "Mantel - Pret");
+  assertEquals(sin.brand, undefined);
+});
+
+Deno.test("marca propia: en lo ya publicado cambia solo lo que nombra a Pret", () => {
+  assertEquals(cambiosDeMarca({ name: { es: "Mantel - Pret" }, description: { es: "Lo edité yo" }, brand: null }, "Majane Home"),
+    { name: { es: "Mantel - Majane Home" }, brand: "Majane Home" });
+  assertEquals(cambiosDeMarca({ name: { es: "Mantel Majane" }, description: { es: "ok" }, brand: "Pret a Home" }, "Majane Home"), { brand: "Majane Home" });
+  assertEquals(cambiosDeMarca({ name: { es: "Mantel - Majane Home" }, description: { es: "ok" }, brand: "Majane Home" }, "Majane Home"), null);
+  assertEquals(cambiosDeMarca({ name: { es: "Toalla Sakura" }, description: { es: "x" }, brand: "Sakura" }, "Majane Home"), null);
 });

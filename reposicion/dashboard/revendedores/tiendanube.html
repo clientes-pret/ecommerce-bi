@@ -39,6 +39,7 @@ const tienda = (tiendas || []).find((t) => t.estado === 'activa');
 
 $('#app').innerHTML = `<div class="cabecera"><div><h1>Mi Tienda Nube</h1><p>Publicá productos del catálogo de Pret a Home en tu Tienda Nube. A lo que publiques desde acá se le mantiene el stock solo.</p></div></div>
 <section class="card"><div class="conexion" id="conexion"></div></section>
+<section class="card" id="marcaCard" hidden></section>
 <div id="cuerpo"></div>`;
 
 async function conectar(b) {
@@ -192,6 +193,51 @@ function tabSku() {
     finally { b.disabled = false; }
   };
 }
+// ── Tu marca (16/12/2026) ──────────────────────────────────────────────────────────────────────────────────────
+// Como en Mercado Libre: los productos de Pret a Home se publican con la marca del revendedor (nombre, descripción y
+// marca del producto). Los de proveedores quedan con su marca. "Cambiar en lo ya publicado" corrige lo publicado
+// desde acá (nunca lo que cargó él y vinculó por SKU).
+function pintarMarca() {
+  const card = $('#marcaCard'); card.hidden = false;
+  const m = tienda.marca || '';
+  card.innerHTML = `<div style="padding:18px 24px">
+    <h2 style="margin:0 0 4px">Tu marca</h2>
+    <p class="muted small" style="margin:0 0 10px">Los productos de Pret a Home se publican con tu marca: donde dice «Pret» o «Pret a Home» en el nombre y la descripción va tu marca, y también en la marca del producto. Los de otras marcas quedan con la suya. Vacío = se publican como Pret a Home.</p>
+    <div class="row wrapRow" style="gap:8px;align-items:center">
+      <input id="marcaIn" maxlength="60" placeholder="Ej.: ${esc(tienda.nombre || 'Mi Marca')}" value="${esc(m)}" aria-label="Tu marca" style="min-width:240px">
+      <button class="btn primary sm" id="marcaGuardar">Guardar</button>
+      ${m && tienda.vinculadas ? '<button class="btn sm" id="marcaAplicar">Cambiar también en lo ya publicado</button>' : ''}
+      <span class="small" id="marcaMsg"></span></div></div>`;
+  $('#marcaGuardar').onclick = async (e) => {
+    const b = e.currentTarget; b.disabled = true; $('#marcaMsg').innerHTML = '<span class="spin"></span>';
+    try {
+      const r = await apiTN('marca', { marca: $('#marcaIn').value });
+      const antes = tienda.marca || null; tienda.marca = r.marca;
+      pintarMarca();
+      $('#marcaMsg').innerHTML = r.marca
+        ? `<span class="ok-t">Guardada: lo que publiques desde ahora sale como <b>${esc(r.marca)}</b>.</span>${antes !== r.marca && tienda.vinculadas ? ' Para lo que ya publicaste, tocá «Cambiar también en lo ya publicado».' : ''}`
+        : '<span class="ok-t">Listo: se publica como Pret a Home.</span>';
+    } catch (err) { b.disabled = false; $('#marcaMsg').innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+  };
+  const ap = $('#marcaAplicar');
+  if (ap) ap.onclick = async () => {
+    if (!confirm(`¿Cambiar «Pret» por «${tienda.marca}» en los productos que publicaste desde acá?\n\nSolo se cambian las menciones a Pret del nombre y la descripción (lo demás que hayas editado queda igual). Los que cargaste vos y vinculaste por SKU no se tocan.`)) return;
+    ap.disabled = true; $('#marcaGuardar').disabled = true;
+    let desde = 0, cambiados = 0, total = 0; const errores = [];
+    try {
+      do {
+        $('#marcaMsg').innerHTML = `<span class="spin"></span> Cambiando… ${total ? `${num.format(desde)} de ${num.format(total)}` : ''}`;
+        const r = await apiTN('aplicar-marca', { desde });
+        total = r.total; cambiados += r.cambiados; errores.push(...(r.errores || []));
+        desde = r.siguiente;
+      } while (desde != null);
+      $('#marcaMsg').innerHTML = `<span class="ok-t">Listo: ${num.format(cambiados)} ${cambiados === 1 ? 'producto cambiado' : 'productos cambiados'} de ${num.format(total)}.</span>${errores.length ? ` <span class="err">${num.format(errores.length)} con error (${esc(errores.slice(0, 3).join(', '))}): probá de nuevo.</span>` : ''}`;
+    } catch (err) { $('#marcaMsg').innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+    finally { ap.disabled = false; $('#marcaGuardar').disabled = false; }
+  };
+}
+if (tienda) pintarMarca();
+
 </script>
 </body>
 </html>
