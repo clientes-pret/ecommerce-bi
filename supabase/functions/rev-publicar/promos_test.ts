@@ -1,5 +1,5 @@
 import { assertEquals } from "jsr:@std/assert@1";
-import { aporteML, claveDe, type Config, cuerpoEntrar, decidir, deduplicar, leerConfig, POR_AUTO, precioDe, precioLealtad, puedeVerPromos, rangoDeError, stockRelampago } from "./promos.ts";
+import { aporteML, claveDe, type Config, consultaSalir, cuerpoEntrar, decidir, deduplicar, leerConfig, POR_AUTO, precioDe, precioLealtad, puedeVerPromos, rangoDeError, stockRelampago } from "./promos.ts";
 
 const cfg = (x: Partial<Config> = {}): Config => ({ margen_min: 10, auto: true, relampago: "manual", relampago_fijo: null, ...x });
 
@@ -75,4 +75,11 @@ Deno.test("leerConfig valida", () => {
   assertEquals(leerConfig({ margen_min: 95 }).ok, false);
   assertEquals(leerConfig({ margen_min: 10, relampago: "fijo" }).ok, false);
   assertEquals(leerConfig({ margen_min: 10, relampago: "raro" }).ok, false);
+});
+
+Deno.test("salir: en SMART va también el offer_id (ML: «Offer id is required»); en DEAL y relámpago, solo promotion_id", () => {
+  assertEquals(consultaSalir({ tipo: "SMART", promotion_id: "P-MLA1", offer_id: "OFFER-1" }).toString(), "promotion_type=SMART&app_version=v2&promotion_id=P-MLA1&offer_id=OFFER-1");
+  assertEquals(consultaSalir({ tipo: "DEAL", promotion_id: "P-MLA2", offer_id: null }).toString(), "promotion_type=DEAL&app_version=v2&promotion_id=P-MLA2");
+  assertEquals(consultaSalir({ tipo: "LIGHTNING", promotion_id: "P-MLA3", offer_id: "OFFER-3" }).toString(), "promotion_type=LIGHTNING&app_version=v2&promotion_id=P-MLA3");
+  assertEquals(consultaSalir({ tipo: "PRICE_DISCOUNT", promotion_id: null, offer_id: "OFFER-4" }).toString(), "promotion_type=PRICE_DISCOUNT&app_version=v2&offer_id=OFFER-4");
 });

@@ -142,6 +142,16 @@ export function cuerpoEntrar(p: { tipo: string; promotion_id: string | null; off
   return b;
 }
 
+/** Consulta para salir de una promoción (DELETE /seller-promotions/items/{id}). En las co-fondeadas (SMART, PRICE_MATCHING)
+ *  ML exige también el offer_id: sin él responde «Offer id is required» (56 intentos fallidos de Florinda, 14–16/12/2026). */
+export const SALIR_CON_OFERTA = new Set(["SMART", "PRICE_MATCHING", "PRICE_MATCHING_MELI_ALL"]);
+export function consultaSalir(p: { tipo: string; promotion_id: string | null; offer_id: string | null }): URLSearchParams {
+  const q = new URLSearchParams({ promotion_type: p.tipo, app_version: "v2" });
+  if (p.promotion_id) q.set("promotion_id", p.promotion_id);
+  if (p.offer_id && (!p.promotion_id || SALIR_CON_OFERTA.has(p.tipo))) q.set("offer_id", p.offer_id);
+  return q;
+}
+
 export const NOMBRE_TIPO: Record<string, string> = {
   DEAL: "Campaña de Mercado Libre", MARKETPLACE_CAMPAIGN: "Campaña co-fondeada", SMART: "Co-fondeada automática",
   PRICE_MATCHING: "Precio competitivo", LIGHTNING: "Oferta relámpago", DOD: "Oferta del día",

@@ -11,7 +11,7 @@ import { mlGet, type Revendedor, tokenValido, COLUMNAS_REVENDEDOR } from "../_sh
 import { erroresML } from "./logic.ts";
 import { LimiteML, mlEnviar, supabase, tokenPret } from "./nucleo.ts";
 import {
-  alcanzaConVerificar, type BuscarCargo, campanaCuotas, type Cambio, cargoPorCuotas, envioDePublicacion, cuenta, type Datos, dimensiones, ENVIO_GRATIS_DESDE, estimarEnvio, huellaAnalisis, IMPUESTOS_PCT_DEFECTO, LIMITE_BAJO_PRET, MARGENES_PANEL, medidasNumeros, motivoNoAplicar, type MuestraEnvio, opciones, pesoFacturableG, precioParaGanancia,
+  alcanzaConVerificar, type BuscarCargo, decidirEnvio, type EnvioDudoso, envioSospechoso, campanaCuotas, type Cambio, cargoPorCuotas, envioDePublicacion, cuenta, type Datos, dimensiones, ENVIO_GRATIS_DESDE, estimarEnvio, huellaAnalisis, IMPUESTOS_PCT_DEFECTO, LIMITE_BAJO_PRET, MARGENES_PANEL, medidasNumeros, motivoNoAplicar, type MuestraEnvio, opciones, pesoFacturableG, precioParaGanancia,
 } from "./precios.ts";
 
 /** Versión del cálculo guardado: 2 = compara con el precio FINAL de Pret (con promoción) y guarda el detalle del paquete. */
@@ -188,17 +188,39 @@ export async function analizar(rev: Revendedor, token: string, itemId: string, i
       return null;
     }
   }
-  let det = await envioDetalle(token, rev.ml_user_id, { itemId });
-  if (det == null && dims) det = await envioDetalle(token, rev.ml_user_id, { dims, precio, tipo: it.listing_type_id! });
-  const envio = det?.costo ?? null;
+  const pedirEnvio = async () => {
+    let x = await envioDetalle(token, rev.ml_user_id, { itemId });
+    if (x == null && dims) x = await envioDetalle(token, rev.ml_user_id, { dims, precio, tipo: it.listing_type_id! });
+    return x;
+  };
+  let det = await pedirEnvio();
   const med = medidasNumeros(it.attributes);
+  // Envío que se duplica de golpe para el mismo paquete: se repregunta y, si sigue, se usa el anterior hasta confirmarlo
+  // (ver decidirEnvio en precios.ts). Solo con medidas: la duda se guarda dentro de `paquete`.
+  let dudaEnvio: EnvioDudoso | null = null;
+  if (med && det) {
+    const { data: ant } = await supabase.from("rev_precios_analisis").select("envio_si_paga,paquete")
+      .eq("revendedor_id", rev.id).eq("ml_item_id", itemId).maybeSingle();
+    const pAnt = (ant?.paquete ?? null) as { facturable_g?: number | null; envio_dudoso?: EnvioDudoso | null } | null;
+    const anterior = ant?.envio_si_paga == null ? null : Number(ant.envio_si_paga);
+    if (envioSospechoso(det.costo, anterior, det.facturable_g, pAnt?.facturable_g)) {
+      await new Promise((r) => setTimeout(r, 1500));
+      det = (await pedirEnvio()) ?? det;
+    }
+    const dec = decidirEnvio({ nuevo: det.costo, anterior, gNuevo: det.facturable_g, gAnterior: pAnt?.facturable_g, dudaPrevia: pAnt?.envio_dudoso ?? null });
+    if (dec.duda) console.warn(`envío en duda ${rev.id}/${itemId}: ML dice ${dec.duda.valor}, se usa ${dec.envio}`);
+    det = { ...det, costo: dec.envio! };
+    dudaEnvio = dec.duda;
+  }
+  const envio = det?.costo ?? null;
   const referencia = pretFinal ?? pretLista;   // el cliente de Pret paga el final
   const base = {
     ...vacio, tipo: it.listing_type_id, catalogo: it.catalog_listing === true, permalink: it.permalink ?? null, categoria: it.category_id,
     precio, precio_lista: Number(it.price), envio_gratis: envioGratis, envio_si_paga: envio, pret: pretLista, pret_final: pretFinal,
     bajo_pret: referencia != null && precio < referencia * LIMITE_BAJO_PRET, impuestos_pct: impPct, version: VERSION_ANALISIS,
-    paquete: med ? { ...med, facturable_g: det?.facturable_g ?? null } : null,
-    campana_cuotas: campana, ml_tags: it.tags ?? null, huella, completo_at: ahora,
+    paquete: med ? { ...med, facturable_g: det?.facturable_g ?? null, ...(dudaEnvio ? { envio_dudoso: dudaEnvio } : {}) } : null,
+    // Con el envío en duda no se da por completo: la próxima revisión (4 h) vuelve a preguntarle a ML.
+    campana_cuotas: campana, ml_tags: it.tags ?? null, huella, completo_at: dudaEnvio ? null : ahora,
   };
   if (costo == null) return await guardar({ ...base, costo: null, cargo: null, cargo_cuotas: null, cargo_fijo: null, envio: null, impuestos: null, queda_pct: null, problema: "Sin costo cargado: no se puede saber si gana o pierde." });
   const d: Datos = { costo, impuestosPct: impPct, envio, ...(envio != null && dims ? { envioA: otroPrecio(token, rev.ml_user_id, envio, precio, dims, it.listing_type_id!) } : {}) };

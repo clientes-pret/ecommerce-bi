@@ -61,6 +61,40 @@ export function envioDePublicacion(envioHoy: number, precioHoy: number, porPaque
   };
 }
 
+// ── Envío que se duplica de golpe (16/12/2026) ──
+// El 15/12, de 13:20 a 16:15 hs, Mercado Libre informó para Florinda el envío SIN el descuento por reputación (justo el
+// doble: $ 9.590 → $ 19.180, $ 13.090 → $ 26.180) y antes y después volvió a lo normal. Las 106 publicaciones que se
+// calcularon en esa ventana pasaron a «pierden plata» y el automático de promociones sacó 48 por margen bajo.
+// Regla: si para el mismo paquete el envío sube de golpe al menos ENVIO_SALTO_SOSPECHOSO veces, se vuelve a preguntar;
+// si sigue igual, el cálculo usa el envío anterior y el valor nuevo queda «en duda». Se acepta recién cuando se repite en
+// una revisión hecha al menos ENVIO_CONFIRMAR_HORAS después (un cambio real de tarifa o de reputación dura más que eso).
+export const ENVIO_SALTO_SOSPECHOSO = 1.6;
+export const ENVIO_CONFIRMAR_HORAS = 3;
+export interface EnvioDudoso { valor: number; desde: string }
+
+/** true si `nuevo` es un salto sospechoso respecto de `anterior` para el mismo paquete (peso facturable ±10 %). */
+export function envioSospechoso(nuevo: number | null, anterior: number | null | undefined, gNuevo: number | null | undefined, gAnterior: number | null | undefined): boolean {
+  if (nuevo == null || anterior == null || !(anterior > 0)) return false;
+  if (nuevo < anterior * ENVIO_SALTO_SOSPECHOSO) return false;
+  // Si cambió el paquete (otras medidas o peso), el envío puede cambiar de verdad.
+  if (gNuevo && gAnterior && Math.abs(gNuevo - gAnterior) > gAnterior * 0.1) return false;
+  return true;
+}
+
+/** Qué envío usar. `nuevo` es lo que informó ML (ya repreguntado). Devuelve el envío para la cuenta y la duda a guardar. */
+export function decidirEnvio(p: {
+  nuevo: number | null; anterior: number | null | undefined; gNuevo?: number | null; gAnterior?: number | null;
+  dudaPrevia?: EnvioDudoso | null; ahora?: number;
+}): { envio: number | null; duda: EnvioDudoso | null } {
+  const ahora = p.ahora ?? Date.now();
+  if (!envioSospechoso(p.nuevo, p.anterior, p.gNuevo, p.gAnterior)) return { envio: p.nuevo, duda: null };
+  const nuevo = p.nuevo!, previa = p.dudaPrevia;
+  const mismo = previa && Math.abs(previa.valor - nuevo) <= previa.valor * 0.05;
+  const desde = mismo ? previa!.desde : new Date(ahora).toISOString();
+  if (mismo && ahora - Date.parse(desde) >= ENVIO_CONFIRMAR_HORAS * 3600_000) return { envio: nuevo, duda: null };
+  return { envio: p.anterior!, duda: { valor: nuevo, desde } };
+}
+
 // ── Campañas de cuotas (2/12/2026) ──
 // Una publicación Premium puede estar en la campaña de 3 cuotas (cobra menos que la Premium común) y una Clásica en la de
 // cuotas con interés bajo (cobra más). ML lo marca con una etiqueta en la publicación y hay que pedir el cargo con ella.

@@ -219,3 +219,34 @@ Deno.test("«Márgenes» en prueba: el administrador, Florinda (4), Casapinar (7
   assert(!puedeVerMargenes(false, 15));
   assert(!puedeVerMargenes(false, null));
 });
+
+// ── Envío que se duplica de golpe (16/12/2026, caso real Florinda 15/12: $ 9.590 → $ 19.180 por 3 horas) ──
+import { decidirEnvio, envioSospechoso, ENVIO_CONFIRMAR_HORAS } from "./precios.ts";
+
+Deno.test("envío: el doble para el mismo paquete es sospechoso; subas chicas o paquete distinto, no", () => {
+  assert(envioSospechoso(19180, 9590, 2240, 2240));
+  assert(envioSospechoso(26180, 13090, null, 5655));
+  assert(!envioSospechoso(10290, 9590, 2240, 2240));          // suba normal de tarifa
+  assert(!envioSospechoso(9590, 19180, 2240, 2240));          // bajar nunca es sospechoso
+  assert(!envioSospechoso(19180, 9590, 4500, 2240));          // cambió el paquete
+  assert(!envioSospechoso(19180, null, 2240, 2240));          // primera vez
+});
+
+Deno.test("envío: se usa el anterior hasta que el valor nuevo se repite pasadas las horas de confirmación", () => {
+  const t0 = Date.parse("2026-12-15T16:30:00Z");
+  const a = decidirEnvio({ nuevo: 19180, anterior: 9590, gNuevo: 2240, gAnterior: 2240, ahora: t0 });
+  assertEquals(a.envio, 9590);
+  assertEquals(a.duda, { valor: 19180, desde: new Date(t0).toISOString() });
+  // Una hora después sigue igual: todavía en duda, conserva desde cuándo.
+  const b = decidirEnvio({ nuevo: 19180, anterior: 9590, gNuevo: 2240, gAnterior: 2240, dudaPrevia: a.duda, ahora: t0 + 3600_000 });
+  assertEquals(b, { envio: 9590, duda: a.duda });
+  // Pasadas las horas de confirmación, el cambio se toma como real.
+  const c = decidirEnvio({ nuevo: 19180, anterior: 9590, gNuevo: 2240, gAnterior: 2240, dudaPrevia: a.duda, ahora: t0 + ENVIO_CONFIRMAR_HORAS * 3600_000 });
+  assertEquals(c, { envio: 19180, duda: null });
+  // ML volvió a lo normal: la duda se borra.
+  assertEquals(decidirEnvio({ nuevo: 9590, anterior: 9590, dudaPrevia: a.duda, ahora: t0 + 3600_000 }), { envio: 9590, duda: null });
+  // Otro valor distinto al que estaba en duda: empieza a contar de nuevo.
+  const d = decidirEnvio({ nuevo: 25000, anterior: 9590, dudaPrevia: a.duda, ahora: t0 + 4 * 3600_000 });
+  assertEquals(d.envio, 9590);
+  assertEquals(d.duda!.valor, 25000);
+});

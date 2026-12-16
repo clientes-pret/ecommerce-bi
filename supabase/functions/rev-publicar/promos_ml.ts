@@ -6,7 +6,7 @@ import { LimiteML, mlEnviar, supabase } from "./nucleo.ts";
 import { cuenta } from "./precios.ts";
 import { datosGuardados } from "./precios_ml.ts";
 import {
-  aporteML, claveDe, type Config, conStock, cuerpoEntrar, decidir, deduplicar, estadoDe, participa, POR_AUTO, precioDe, precioLealtad, type PromoML,
+  aporteML, claveDe, type Config, conStock, consultaSalir, cuerpoEntrar, decidir, deduplicar, estadoDe, participa, POR_AUTO, precioDe, precioLealtad, type PromoML,
   rangoDeError, REVISAR_PROMOS_HORAS, SE_PUEDE_ENTRAR, stockRelampago, type UltimaAccion,
 } from "./promos.ts";
 
@@ -123,10 +123,7 @@ async function actuar(revId: number, token: string, f: FilaGuardada, accion: "en
       if (otro !== stockUsado && otro > 0) { stockUsado = otro; res = await mlEnviar(token, "POST", ruta, cuerpoEntrar(f, f.precio_promo, stockUsado)); }
     }
   } else {
-    const q = new URLSearchParams({ promotion_type: f.tipo, app_version: "v2" });
-    if (f.promotion_id) q.set("promotion_id", f.promotion_id);
-    else if (f.offer_id) q.set("offer_id", f.offer_id);
-    res = await borrarML(token, `/seller-promotions/items/${f.ml_item_id}?${q}`);
+    res = await borrarML(token, `/seller-promotions/items/${f.ml_item_id}?${consultaSalir(f)}`);
   }
   const ok = res.status >= 200 && res.status < 300, error = ok ? undefined : mensajeML(res.body);
   // Entró o salió: «Márgenes» y «Precios bajos» se recalculan en la próxima corrida con el precio nuevo, sin esperar 4 h.
