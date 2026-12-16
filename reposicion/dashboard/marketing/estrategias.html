@@ -17,7 +17,7 @@
 // Estrategias de precio: se define entre qué ganancia y qué ganancia sobre el costo se quiere vender, y de ahí salen el precio
 // promocional y el de lista (las cuentas están en precios-calc.js). Acá se crean y se prueban; en precios.html se eligen los productos.
 import { sb, $, $$, esc, guard, navMarketing, fechaHora } from '../proveedores/app.js';
-import { abrirDeshacer } from './aplicar.js';
+import { abrirDeshacer, confirmarDosVeces } from './aplicar.js';
 import { n0, pct, peso, sinDatos, SEM, hace } from './mkt-lib.js';
 import { CONFIG_BASE, calcularVariante, claveMedio, nombreMedio, detalle, problema, PUNTO_SEMAFORO } from './precios-calc.js';
 import { DECIDE, cargarBase, cargarAsignaciones, resumenConfig, fraseP } from './estrategias-lib.js';
@@ -30,6 +30,7 @@ try { [base, asignadas] = await Promise.all([cargarBase(), cargarAsignaciones()]
 catch (e) { $('#app').innerHTML = `<div class="cabecera"><div><h1>Estrategias de precio</h1></div></div>` + sinDatos(e); throw e; }
 
 let ed = null;                       // estrategia en edición: {id|null, nombre, config}
+let reajustes = new Map(), espera = null; // último «Reajustar ahora» de cada estrategia (mkt_reajustes_ahora)
 const prueba = { costo: 20000, lista: 60000, semaforo: 'killer' };
 const cuantos = (id) => [...asignadas.values()].filter((x) => x === id).length;
 const totalMonto = () => base.medios.reduce((a, m) => a + m.monto, 0);
@@ -48,20 +49,72 @@ async function pintarHistorial() {
   $$('[data-lote]', caja).forEach((b) => { b.onclick = () => abrirDeshacer({ lote: b.dataset.lote, titulo: titulo(data.find((l) => l.lote === b.dataset.lote)), alTerminar: pintarHistorial }); });
 }
 
+// «Reajustar ahora»: la misma vuelta que el automático de cada 5 días, hoy y solo para esa estrategia. La base deja el pedido
+// y dispara el job de GitHub (mkt_precio_auto.yml), que tarda 1 o 2 minutos en arrancar.
+const pendiente = (r) => r && ['pedido', 'corriendo'].includes(r.estado) && Date.now() - new Date(r.pedido_at) < 30 * 60e3;
+
+function textoReajuste(r) {
+  if (!r) return '';
+  const quien = r.pedido_nombre ? ` por ${esc(r.pedido_nombre)}` : '';
+  if (r.estado === 'pedido') return Date.now() - new Date(r.pedido_at) > 10 * 60e3
+    ? `<span class="chip warn">Todavía no arrancó</span> Reajuste pedido${quien} ${esc(hace(r.pedido_at))}. Si sigue así, puede que haya vencido el permiso de GitHub.`
+    : `<span class="chip info">Pedido</span> Reajuste pedido${quien} ${esc(hace(r.pedido_at))}: arranca en 1 o 2 minutos.`;
+  if (r.estado === 'corriendo') return `<span class="chip info">En curso</span> Reajustando precios en la tienda (pedido${quien} ${esc(hace(r.pedido_at))})…`;
+  if (r.estado !== 'listo') return `<span class="chip ${r.estado === 'frenado' ? 'warn' : 'bad'}">${r.estado === 'frenado' ? 'Frenado' : 'Con error'}</span> Reajuste del ${esc(fechaHora(r.pedido_at))}: ${esc(r.detalle || '')}`;
+  const x = r.resumen || {}, partes = [];
+  if (x.sin_productos) partes.push('ningún producto asignado está publicado con datos del semáforo');
+  else {
+    partes.push(`${n0(x.cambiados || 0)} ${x.cambiados === 1 ? 'precio cambiado' : 'precios cambiados'}${x.escalonados ? ` (${n0(x.escalonados)} a mitad de camino por el tope de 10 %)` : ''}`);
+    if (x.iguales) partes.push(`${n0(x.iguales)} ya estaban bien`);
+    if (x.a_mano) partes.push(`${n0(x.a_mano)} cambiados a mano o deshechos no se tocaron`);
+    if (x.sin_calcular) partes.push(`${n0(x.sin_calcular)} sin costo o sin precio`);
+    if (x.errores) partes.push(`<span class="err">${n0(x.errores)} con error</span>`);
+  }
+  return `<span class="chip ${x.errores ? 'warn' : 'ok'}">Reajustado</span> ${esc(fechaHora(r.terminado_at || r.pedido_at))}${quien}: ${partes.join(' · ')}.`;
+}
+
+async function pintarReajustes() {
+  clearTimeout(espera);
+  const { data, error } = await sb.rpc('mkt_reajustes_ahora');
+  if (error) return;
+  const antes = reajustes;
+  reajustes = new Map((data || []).map((r) => [Number(r.estrategia_id), r]));
+  $$('[data-estado]').forEach((el) => { el.innerHTML = textoReajuste(reajustes.get(+el.dataset.estado)); });
+  $$('[data-ya]').forEach((b) => { if (pendiente(reajustes.get(+b.dataset.ya))) { b.disabled = true; b.textContent = 'Reajustando…'; } });
+  // Algo terminó: se refresca el historial (ahí está el «Deshacer»).
+  if ([...reajustes].some(([id, r]) => pendiente(antes.get(id)) && !pendiente(r))) pintarHistorial();
+  if ([...reajustes.values()].some(pendiente) && $('[data-estado]')) espera = setTimeout(pintarReajustes, 15000);
+}
+
+async function reajustarAhora(id, boton) {
+  boton.disabled = true; boton.textContent = 'Pidiendo…';
+  const { error } = await sb.rpc('mkt_reajustar_ahora', { p_estrategia: id });
+  if (error) {
+    const el = $(`[data-estado="${id}"]`);
+    if (el) el.innerHTML = `<span class="err">No se pudo pedir: ${esc(error.message)}</span>`;
+    boton.disabled = false; boton.textContent = 'Reajustar ahora'; delete boton.dataset.seguro;
+    return;
+  }
+  await pintarReajustes();
+}
+
 function pintarLista() {
   ed = null;
   $('#app').innerHTML = `
   <div class="cabecera"><div><h1>Estrategias de precio</h1><p>Cuánto querés ganar sobre el costo, y de ahí el precio de lista y el promocional</p></div>
     <button class="btn primary" id="nueva">Nueva estrategia</button></div>
-  <p class="muted small">Crear o asignar una estrategia no cambia nada en la tienda. Los precios cambian solo cuando elegís productos, tocás <b>Revisar y aplicar en la tienda</b> y confirmás.</p>
+  <p class="muted small">Crear o asignar una estrategia no cambia nada en la tienda. Los precios cambian solo cuando elegís productos, tocás <b>Revisar y aplicar en la tienda</b> y confirmás, con el reajuste automático o con <b>Reajustar ahora</b> (hace hoy esa misma vuelta: mueve el precio como máximo 10 %, no toca precios cambiados a mano ni variantes sin stock, y no hace nada si faltan datos de visitas).</p>
   ${base.estrategias.length ? base.estrategias.map((e) => `<div class="card"><div class="row between wrapRow" style="gap:12px">
       <div class="grow" style="min-width:240px"><h2 style="margin:0 0 4px">${esc(e.nombre)}</h2><p class="muted small" style="margin:0">${esc(resumenConfig(e.config))}</p>
-        <p class="muted small" style="margin:4px 0 0">${n0(cuantos(e.id))} productos asignados · actualizada ${esc(hace(e.actualizada_at))}</p></div>
-      <div class="row wrapRow" style="gap:8px"><button class="btn" data-ed="${e.id}">Editar</button><button class="btn" data-dup="${e.id}">Duplicar</button>
+        <p class="muted small" style="margin:4px 0 0">${n0(cuantos(e.id))} productos asignados · actualizada ${esc(hace(e.actualizada_at))}</p>
+        <div class="small" data-estado="${e.id}" role="status" style="margin-top:6px"></div></div>
+      <div class="row wrapRow" style="gap:8px">${cuantos(e.id) ? `<button class="btn" data-ya="${e.id}" title="Hace hoy la vuelta automática de precios (máx. 10 %) para los productos de esta estrategia">Reajustar ahora</button>` : ''}<button class="btn" data-ed="${e.id}">Editar</button><button class="btn" data-dup="${e.id}">Duplicar</button>
         <a class="btn primary" href="precios.html?e=${e.id}">Elegir productos</a></div></div></div>`).join('')
     : '<div class="card"><h2 style="margin:0 0 4px">Todavía no hay estrategias</h2><p class="muted">Creá la primera: por ejemplo «Sábanas», con una ganancia de 15 a 40 % sobre el costo.</p></div>'}
   <div id="historial"></div>`;
   pintarHistorial();
+  pintarReajustes();
+  $$('[data-ya]').forEach((b) => confirmarDosVeces(b, '¿Seguro? Cambia precios en la tienda ya', () => reajustarAhora(+b.dataset.ya, b)));
   $('#nueva').onclick = () => { ed = nueva(); pintarEditor(); };
   $$('[data-ed]').forEach((b) => { b.onclick = () => { const e = base.estrategias.find((x) => x.id === +b.dataset.ed); ed = { id: e.id, nombre: e.nombre, config: { ...e.config } }; pintarEditor(); }; });
   $$('[data-dup]').forEach((b) => { b.onclick = () => { const e = base.estrategias.find((x) => x.id === +b.dataset.dup); ed = { id: null, nombre: e.nombre + ' (copia)', config: { ...e.config, auto: false } }; pintarEditor(); }; });
@@ -78,6 +131,7 @@ function proximaVuelta() {
 const campo = (k, et, { suf = '%', paso = '0.1', ayuda = '' } = {}) => `<label class="mk-campo"><span>${et}</span><span class="mk-in"><input type="number" step="${paso}" inputmode="decimal" data-k="${k}" value="${ed.config[k]}"><i>${suf}</i></span>${ayuda ? `<small>${ayuda}</small>` : ''}</label>`;
 
 function pintarEditor() {
+  clearTimeout(espera);
   const c = ed.config, total = totalMonto();
   const elegido = (m) => !c.medios || c.medios.includes(claveMedio(m));
   $('#app').innerHTML = `

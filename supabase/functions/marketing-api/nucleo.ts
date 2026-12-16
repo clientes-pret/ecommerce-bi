@@ -221,7 +221,10 @@ export function tocadoAMano(v: Variante, ultimo: Ultimo | undefined): boolean {
 // productos: los asignados a esa estrategia, con su color. `ultimos`: último registro de cada variante.
 export async function automatico(
   deps: Deps,
-  pedido: { estrategia_id: number; lote: string; productos: { product_id: number; color: string }[]; ultimos: Map<number, Ultimo>; escribir: boolean },
+  pedido: {
+    estrategia_id: number; lote: string; productos: { product_id: number; color: string }[]; ultimos: Map<number, Ultimo>; escribir: boolean;
+    quien?: string; // nombre en el historial (por defecto «Automático»)
+  },
 ) {
   const { estrategia, config, medios } = await preparar(deps, pedido.estrategia_id);
   const r = { cambiados: 0, escalonados: 0, iguales: 0, a_mano: 0, sin_calcular: 0, errores: 0 };
@@ -236,7 +239,7 @@ export async function automatico(
       if (n.motivo) { r.sin_calcular++; continue; }
       if (!n.cambia) { r.iguales++; continue; }
       if (pedido.escribir) {
-        const mal = await escribirUno(deps, { estrategia, lote: pedido.lote, quien: { id: null, nombre: "Automático" } }, p, v, n);
+        const mal = await escribirUno(deps, { estrategia, lote: pedido.lote, quien: { id: null, nombre: pedido.quien || "Automático" } }, p, v, n);
         if (mal) { r.errores++; continue; }
         hechos.set(v.id, { precio: n.lista, promo: n.promo });
       }

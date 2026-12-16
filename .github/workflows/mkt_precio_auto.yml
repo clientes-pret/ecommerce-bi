@@ -11,6 +11,10 @@ on:
         description: "Reajustar hoy aunque no toque"
         type: boolean
         default: false
+      pedidos:
+        description: "Atender los «Reajustar ahora» pedidos desde Estrategias (lo dispara la base)"
+        type: boolean
+        default: false
 
 concurrency:
   group: mkt-precio-auto
@@ -28,8 +32,9 @@ jobs:
       - run: |
           [ -n "$TN_PRET_TOKEN" ] && CONFIG_JSON=$(jq -c '.channels.tn_pret.access_token = env.TN_PRET_TOKEN' <<<"$CONFIG_JSON")
           export CONFIG_JSON
-          deno run -A reposicion/mkt_precio_auto.ts --aplicar ${FORZAR:+--forzar}
+          deno run -A reposicion/mkt_precio_auto.ts --aplicar ${FORZAR:+--forzar} ${PEDIDOS:+--pedidos}
         env:
           CONFIG_JSON: ${{ secrets.CONFIG_JSON }}
           TN_PRET_TOKEN: ${{ secrets.TN_PRET_TOKEN }}
           FORZAR: ${{ github.event.inputs.forzar == 'true' && '1' || '' }}
+          PEDIDOS: ${{ github.event.inputs.pedidos == 'true' && '1' || '' }}
