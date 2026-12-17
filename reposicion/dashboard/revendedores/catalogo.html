@@ -86,7 +86,7 @@ $('#app').innerHTML = `<div class="cabecera"><div><h1>Catálogo</h1><p>Productos
   <div class="row wrapRow filtros">
     <input id="q" class="busca" placeholder="Buscar por nombre, SKU, color, medida…" aria-label="Buscar">
     <select id="cat" aria-label="Categoría"><option value="">Todas las categorías</option></select>
-    <select id="tipo" aria-label="Tipo de publicación"><option value="">Tradicional y catálogo</option><option value="tra">Con publicación tradicional</option><option value="cat">Con catálogo para sumarse</option><option value="marca">Se puede con mi marca</option><option value="sin">Pret no lo tiene publicado en Mercado Libre</option><option value="sinmed">Sin medidas del paquete (no se calcula el envío)</option></select>
+    <select id="tipo" aria-label="Tipo de publicación"><option value="">Tradicional y catálogo</option><option value="tra">Con publicación tradicional</option><option value="cat">Con catálogo para sumarse</option><option value="marca">Se puede con mi marca</option><option value="sinmed">Sin medidas del paquete (no se calcula el envío)</option></select>
     <select id="pub" aria-label="Publicación"><option value="">Publicados y no</option><option value="si">Ya los publiqué</option><option value="no">Todavía no los publiqué</option></select>
     <select id="nuevas" aria-label="Publicadas por Pret"><option value="">Todas las publicaciones de Pret</option><option value="7">Nuevas de Pret: últimos 7 días</option><option value="30">Nuevas de Pret: últimos 30 días</option></select>
     <select id="ord" aria-label="Ordenar"><option value="stock">Más stock primero</option><option value="nuevas">Las más nuevas de Pret primero</option><option value="nombre">Nombre A→Z</option><option value="mayorista">Costo mayorista de menor a mayor</option><option value="sugerido">Sugerido de mayor a menor</option></select>
@@ -106,11 +106,13 @@ catch (e) { $('#app').insertAdjacentHTML('beforeend', `<p class="err">No pude ca
 // del revendedor) y catálogo (sumarse a la ficha de ML, siempre con la marca original). Dato opcional: si falla, el
 // catálogo se muestra igual, sin esa columna.
 const pubsPret = new Map();
+let pubsOk = false;
 try {
   for (const r of await leerRpc('rev_catalogo_publicaciones_pret')) {
     if (!pubsPret.has(r.sku)) pubsPret.set(r.sku, {});
     pubsPret.get(r.sku)[r.tipo] = r;
   }
+  pubsOk = true;
 } catch (e) { console.warn('publicaciones de Pret:', e.message); }
 
 const primerNivel = (c) => (c ? String(c).split(' / ')[0].trim() : 'Sin categoría');
@@ -123,6 +125,9 @@ for (const p of todos) {
   const f = [p.tra?.creada_at, p.cat?.creada_at].filter(Boolean).map((x) => Date.parse(x)).filter((x) => !isNaN(x));
   p.creada = f.length ? Math.max(...f) : null;
 }
+// Lo que Pret no tiene publicado en Mercado Libre (o solo en una ficha de catálogo de marca Pret) no se muestra: el
+// revendedor no lo puede publicar (pedido del usuario, 17/12/2026). Si no se pudo leer ese dato, se muestra todo.
+if (pubsOk) todos = todos.filter((p) => p.tra || p.cat);
 const cats = [...new Set(todos.map((p) => p.cat1))].sort((a, b) => a.localeCompare(b, 'es'));
 $('#cat').insertAdjacentHTML('beforeend', cats.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join(''));
 
