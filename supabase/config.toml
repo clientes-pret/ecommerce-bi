@@ -95,3 +95,8 @@ verify_jwt = false
 # Borrado diario de fotos vencidas: solo la llama la base, con el token de Vault (ver index.ts).
 [functions.logistica-limpiar-fotos]
 verify_jwt = false
+
+# Ingreso de mercadería (reposicion/dashboard/ingreso/): la llama el celular del depósito con la contraseña del
+# depósito o la del tablero (header X-App-Password), sin JWT de Supabase.
+[functions.ingreso-api]
+verify_jwt = false

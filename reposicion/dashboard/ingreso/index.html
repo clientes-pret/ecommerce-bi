@@ -1,0 +1,716 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#17201b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Ingreso">
+<link rel="manifest" href="ingreso.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Ingreso de mercadería</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800&family=Barlow:wght@400;500;600;700&display=swap">
+<style>
+  /* App aparte del depósito para contar la mercadería que llega y sumarla a Ecomm-App (17/12/2026).
+     Mismo estilo que armado.html: siempre clara, texto grande, botones para tocar sin mirar. */
+  :root {
+    --bg: #f6f7f4; --card: #fff; --ink: #17201b; --soft: #6b766f; --line: #e1e5df;
+    --ok: #1d9a5b; --ok-soft: #dcf3e6; --ok-ink: #13693d; --no: #d8443b; --no-soft: #fbe3e1;
+    --warn-soft: #fff3d2; --warn-ink: #7a5a00; --wa: #25d366;
+    --display: "Barlow Condensed", "Arial Narrow", sans-serif;
+    --body: "Barlow", "Helvetica Neue", Arial, sans-serif;
+    color-scheme: light;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 16px;
+    -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  [hidden] { display: none !important; }
+  .vista { min-height: 100%; display: flex; flex-direction: column; max-width: 560px; margin: 0 auto;
+    padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px); }
+  .bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 16px 8px; }
+  .bar b, .dp { font-family: var(--display); font-weight: 800; }
+  .bar b { font-size: 24px; }
+  .bar small { color: var(--soft); font-size: 13px; text-align: right; line-height: 1.2; }
+  .volver { background: none; border: none; color: var(--soft); font-size: 15px; padding: 6px 0; min-width: 64px; text-align: left; }
+  .cuerpo { flex: 1; padding: 4px 14px 12px; display: flex; flex-direction: column; gap: 10px; }
+  .pie { position: sticky; bottom: 0; padding: 10px 14px calc(14px + env(safe-area-inset-bottom, 0px)); background: var(--bg);
+    display: flex; flex-direction: column; gap: 8px; }
+  .cta { border: none; border-radius: 14px; padding: 15px; font-weight: 700; font-size: 17px; background: var(--ink); color: #fff; width: 100%; }
+  .cta.ok { background: var(--ok); }
+  .cta.wa { background: var(--wa); color: #fff; display: flex; gap: 8px; justify-content: center; align-items: center; }
+  .cta.ghost { background: transparent; color: var(--ink); border: 2px solid var(--line); }
+  .cta.amar { background: var(--warn-soft); color: var(--warn-ink); }
+  .cta:disabled { opacity: .5; }
+  .sub { color: var(--soft); font-size: 13px; font-weight: 600; }
+  .muted { color: var(--soft); }
+  .campo { width: 100%; background: #fff; border: 2px solid var(--line); border-radius: 12px; padding: 12px 14px; font-size: 17px; }
+  .campo:focus { outline: none; border-color: var(--ink); }
+  .buscador { display: flex; align-items: center; gap: 8px; background: #fff; border: 2px solid var(--ink); border-radius: 12px; padding: 0 12px; }
+  .buscador input { flex: 1; min-width: 0; border: none; outline: none; background: none; padding: 13px 0; font-size: 18px; }
+  .card { background: var(--card); border-radius: 16px; padding: 10px; display: flex; gap: 10px; align-items: center; }
+  .foto { width: 48px; height: 48px; border-radius: 10px; background: #e9ece6 center/cover no-repeat; flex: none; display: grid; place-items: center; color: #9aa39d; font-size: 20px; }
+  .foto.g { width: 60px; height: 60px; border-radius: 12px; }
+  .tag { display: inline-block; background: var(--ok-soft); color: var(--ok-ink); border-radius: 7px; padding: 1px 7px; font-size: 13px; font-weight: 700; }
+  .tag.nv { background: var(--warn-soft); color: var(--warn-ink); }
+  .tag.no { background: var(--no-soft); color: var(--no); }
+  .sku { font-size: 12px; color: var(--soft); }
+  .nom { font-weight: 700; line-height: 1.2; }
+  .num { font-family: var(--display); font-weight: 800; font-size: 28px; min-width: 44px; text-align: right; }
+  .grupo { background: var(--card); border-radius: 16px; overflow: hidden; }
+  .grupo .cab { display: flex; gap: 10px; align-items: center; padding: 10px; }
+  .var { display: flex; align-items: center; gap: 10px; padding: 11px 12px; border-top: 1px solid var(--line); width: 100%;
+    background: none; border-left: none; border-right: none; border-bottom: none; text-align: left; }
+  .var.coincide { background: #fbfdfb; }
+  .var.combo { opacity: .55; }
+  .var .q { margin-left: auto; text-align: right; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip { border: 2px solid var(--line); background: #fff; border-radius: 999px; min-width: 46px; height: 42px; padding: 0 12px; font-weight: 600; font-size: 16px; }
+  .chip.on { background: var(--ink); border-color: var(--ink); color: #fff; }
+  .chip.s { height: 34px; font-size: 13px; }
+  .grande { font-family: var(--display); font-weight: 800; font-size: 108px; line-height: .9; letter-spacing: -1px; background: none; border: none; padding: 0; }
+  .botones { display: grid; grid-template-columns: 1fr 1.4fr; gap: 10px; }
+  .bb { height: 100px; border-radius: 22px; font-family: var(--display); font-weight: 800; font-size: 46px; display: grid; place-items: center; }
+  .bb.menos { background: #fff; border: 3px solid var(--ink); }
+  .bb.mas { background: var(--ok); border: none; color: #fff; }
+  .link { background: none; border: none; color: var(--soft); font-weight: 600; font-size: 14px; text-decoration: underline; padding: 6px 0; }
+  .aviso { border-radius: 14px; padding: 11px 12px; font-size: 14px; display: flex; gap: 8px; align-items: flex-start; }
+  .aviso.amar { background: var(--warn-soft); color: var(--warn-ink); }
+  .aviso.rojo { background: var(--no-soft); color: #9b2620; }
+  .aviso.verde { background: var(--ok-soft); color: var(--ok-ink); }
+  .kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .kpi { background: #fff; border-radius: 14px; padding: 10px 12px; }
+  .kpi .dp { font-size: 34px; line-height: 1; }
+  .opcion { background: #fff; border: 2px solid var(--line); border-radius: 14px; padding: 12px; text-align: left; width: 100%; font-weight: 600; }
+  .opcion.on { border-color: var(--ink); }
+  .fotos { display: flex; gap: 8px; flex-wrap: wrap; }
+  .miniatura { width: 86px; height: 110px; border-radius: 12px; background: #fff center/cover no-repeat; border: 1px solid var(--line); position: relative; }
+  .miniatura button { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; border-radius: 50%; border: none; background: rgba(0,0,0,.6); color: #fff; font-size: 15px; line-height: 1; }
+  .agregar-foto { width: 86px; height: 110px; border-radius: 12px; border: 2px dashed #b9c2bb; background: none; color: var(--soft); font-size: 13px; font-weight: 600; }
+  .barra { height: 10px; background: var(--line); border-radius: 99px; overflow: hidden; }
+  .barra div { height: 100%; background: var(--ok); width: 0; transition: width .3s; }
+  .badge { background: var(--no); color: #fff; border-radius: 99px; font-size: 12px; font-weight: 700; padding: 1px 7px; margin-left: 4px; }
+  .menu { display: flex; gap: 6px; }
+  .menu button { background: #fff; border: 2px solid var(--line); border-radius: 999px; padding: 6px 11px; font-size: 13px; font-weight: 600; }
+  .toast { position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 12px; font-weight: 600; z-index: 9; max-width: 90%; text-align: center; }
+  .resumen { background: #fff; border-radius: 14px; padding: 12px; font-size: 14px; line-height: 1.45; white-space: pre-wrap; max-height: 260px; overflow: auto; }
+</style>
+</head>
+<body>
+
+<!-- Entrar -->
+<section class="vista" id="vLogin" hidden style="background:var(--ink);color:#fff;max-width:none;justify-content:center">
+  <div style="max-width:420px;width:100%;margin:0 auto;padding:28px;display:flex;flex-direction:column;align-items:center;gap:14px">
+    <img src="icon-192.png" alt="" width="84" height="84" style="border-radius:22px">
+    <div class="dp" style="font-size:34px;text-align:center;line-height:1">Ingreso de<br>mercadería</div>
+    <div style="color:#c8d0cb;text-align:center">Contá lo que llegó y se carga solo en Ecomm-App</div>
+    <form id="fLogin" style="width:100%;display:flex;flex-direction:column;gap:10px;margin-top:8px">
+      <input id="lNombre" class="campo" placeholder="Tu nombre" autocomplete="name" style="background:#1b231f;border-color:#3a443e;color:#fff">
+      <input id="lClave" class="campo" type="password" placeholder="Contraseña del depósito" autocomplete="current-password" style="background:#1b231f;border-color:#3a443e;color:#fff">
+      <div class="aviso rojo" id="lError" hidden></div>
+      <button class="cta ok" type="submit">Empezar a contar</button>
+    </form>
+  </div>
+</section>
+
+<!-- Buscar -->
+<section class="vista" id="vBuscar" hidden>
+  <div class="bar"><b>Ingreso</b>
+    <div class="menu"><button id="bPend">Pendientes de alta<span class="badge" id="nPend" hidden></span></button><button id="bHist">Ingresos</button></div>
+  </div>
+  <div class="cuerpo">
+    <div class="buscador"><span aria-hidden="true">🔍</span><input id="q" type="search" placeholder="Nombre o SKU del producto" autocomplete="off" enterkeyhint="search"></div>
+    <div class="sub" id="qInfo"></div>
+    <div id="resultados" style="display:flex;flex-direction:column;gap:8px"></div>
+    <button class="cta amar" id="bNuevo1" hidden>+ Es un producto nuevo</button>
+    <div id="recientesBox" hidden><div class="sub" style="margin-bottom:6px">Últimos que contaste</div><div class="chips" id="recientes"></div></div>
+    <button class="link" id="bNuevo2" style="align-self:center">¿No está? Cargar un producto nuevo</button>
+  </div>
+  <div class="pie">
+    <button class="cta" id="bVerLista">Ver lo contado (0)</button>
+    <button class="link" id="bSalir" style="align-self:center">Salir</button>
+  </div>
+</section>
+
+<!-- Contar -->
+<section class="vista" id="vContar" hidden>
+  <div class="bar"><button class="volver" id="cVolver">‹ Volver</button><b>Contar</b><span style="min-width:64px"></span></div>
+  <div class="cuerpo" style="gap:12px">
+    <div class="card"><div class="foto g" id="cFoto"></div><div style="min-width:0"><div class="nom" id="cNombre"></div><div id="cVariante" style="margin-top:3px"></div><div class="sku" id="cSku"></div></div></div>
+    <div style="text-align:center">
+      <button class="grande" id="cTotal" aria-label="Escribir la cantidad">0</button>
+      <div class="sub" id="cCajas" style="font-size:15px;margin-top:4px">unidades</div>
+    </div>
+    <div><div class="sub" style="margin-bottom:8px">Cada toque suma</div>
+      <div class="chips" id="cPasos"></div>
+      <div id="cOtroBox" hidden style="margin-top:8px;display:flex;align-items:center;gap:8px">
+        <input id="cOtro" type="number" min="2" step="1" inputmode="numeric" placeholder="24" aria-label="Unidades por caja" class="campo" style="width:96px;text-align:center;font-weight:700;font-size:20px;border-color:var(--ink)">
+        <span class="muted">unidades por caja</span>
+      </div>
+    </div>
+    <div class="botones"><button class="bb menos" id="cMenos" aria-label="Restar">−1</button><button class="bb mas" id="cMas" aria-label="Sumar">+1</button></div>
+    <div style="display:flex;justify-content:space-between;align-items:center"><span class="sub" id="cUlt"></span><button class="link" id="cDeshacer">Deshacer</button></div>
+  </div>
+  <div class="pie"><button class="cta" id="cListo">Listo · siguiente producto</button></div>
+</section>
+
+<!-- Producto nuevo -->
+<section class="vista" id="vNuevo" hidden>
+  <div class="bar"><button class="volver" id="nVolver">‹ Volver</button><b>Producto nuevo</b><span style="min-width:64px"></span></div>
+  <div class="cuerpo">
+    <div class="sub">¿Qué es?</div>
+    <button class="opcion" data-tipo="variante_nueva">◉ Otro color o medida de uno que ya existe</button>
+    <button class="opcion" data-tipo="producto_nuevo">◉ Producto totalmente nuevo</button>
+    <div id="nVar" hidden style="display:flex;flex-direction:column;gap:8px">
+      <div class="sub" style="margin-top:6px">Producto que ya existe</div>
+      <div id="nElegido"></div>
+      <div class="buscador" id="nBuscaBox"><span aria-hidden="true">🔍</span><input id="nQ" type="search" placeholder="Buscalo por nombre" autocomplete="off"></div>
+      <div id="nRes" style="display:flex;flex-direction:column;gap:6px"></div>
+      <div class="sub" style="margin-top:6px">¿Qué tiene de nuevo? (color, medida…)</div>
+      <input id="nNovedad" class="campo" placeholder="Terracota">
+    </div>
+    <div id="nProd" hidden style="display:flex;flex-direction:column;gap:8px">
+      <div class="sub" style="margin-top:6px">¿Qué producto es?</div>
+      <input id="nDesc" class="campo" placeholder="Mantel antimanchas 180 beige">
+      <input id="nSku" class="campo" placeholder="SKU de la etiqueta (si tiene)" autocapitalize="characters">
+    </div>
+    <div id="nFotoBox" hidden>
+      <div class="sub" style="margin:6px 0">Foto del producto y la etiqueta</div>
+      <div class="fotos" id="nFotos"></div>
+    </div>
+    <div class="aviso rojo" id="nError" hidden></div>
+  </div>
+  <div class="pie"><button class="cta" id="nSeguir">Contar este producto</button></div>
+</section>
+
+<!-- Lo contado -->
+<section class="vista" id="vLista" hidden>
+  <div class="bar"><button class="volver" id="liVolver">‹ Seguir</button><b>Lo contado</b><span style="min-width:64px"></span></div>
+  <div class="cuerpo">
+    <div class="kpis"><div class="kpi"><div class="sub">Productos</div><div class="dp" id="liProd">0</div></div><div class="kpi"><div class="sub">Unidades</div><div class="dp" id="liUni">0</div></div></div>
+    <div id="liItems" style="display:flex;flex-direction:column;gap:8px"></div>
+    <div class="sub" id="liVacio" style="text-align:center;padding:20px 0">Todavía no contaste nada.</div>
+    <div class="sub" style="text-align:center">Tocá un producto para corregirlo · 💾 guardado en el celular</div>
+  </div>
+  <div class="pie"><button class="cta ok" id="liSeguir">Revisar y cargar</button></div>
+</section>
+
+<!-- Confirmar -->
+<section class="vista" id="vConfirmar" hidden>
+  <div class="bar"><button class="volver" id="coVolver">‹ Volver</button><b>Confirmar</b><span style="min-width:64px"></span></div>
+  <div class="cuerpo">
+    <div style="text-align:center;padding:6px 0"><div class="sub">Vas a sumar en Ecomm-App</div><div class="dp" id="coUni" style="font-size:72px;line-height:1">0</div><div class="sub" id="coProd"></div></div>
+    <div class="card" id="coNuevos" style="justify-content:space-between;background:var(--warn-soft);color:var(--warn-ink)" hidden></div>
+    <div class="card" style="justify-content:space-between"><span class="muted">Depósito</span><b>Depósito Principal</b></div>
+    <div id="coAvisos" style="display:flex;flex-direction:column;gap:8px"></div>
+    <div class="sub" style="margin-top:4px">Foto del remito</div>
+    <div class="fotos" id="coFotos"></div>
+    <div class="sub" style="margin-top:4px">Proveedor (opcional)</div>
+    <input id="coProv" class="campo" placeholder="Palette">
+    <div class="aviso rojo" id="coError" hidden></div>
+  </div>
+  <div class="pie"><button class="cta ok" id="coCargar">Cargar en Ecomm-App</button></div>
+</section>
+
+<!-- Cargando -->
+<section class="vista" id="vCargando" hidden style="justify-content:center">
+  <div class="cuerpo" style="justify-content:center;text-align:center;gap:16px">
+    <div class="dp" style="font-size:30px">Cargando en Ecomm-App…</div>
+    <div class="barra"><div id="caBarra"></div></div>
+    <div class="sub" id="caTexto">Guardando el ingreso</div>
+    <div class="aviso amar" id="caAviso" hidden></div>
+    <button class="cta ghost" id="caReintentar" hidden>Seguir intentando</button>
+  </div>
+</section>
+
+<!-- Listo -->
+<section class="vista" id="vListo" hidden>
+  <div class="cuerpo" style="padding-top:22px">
+    <div style="text-align:center"><div id="loIcono" style="width:72px;height:72px;border-radius:50%;background:var(--ok);display:grid;place-items:center;margin:0 auto;color:#fff;font-size:40px">✓</div>
+      <div class="dp" id="loTitulo" style="font-size:30px;margin-top:8px">Cargado en Ecomm-App</div>
+      <div class="sub" id="loSub"></div></div>
+    <div id="loAvisos" style="display:flex;flex-direction:column;gap:8px"></div>
+    <div class="sub">Resumen para Jackie</div>
+    <div class="resumen" id="loResumen"></div>
+  </div>
+  <div class="pie">
+    <button class="cta wa" id="loEnviar">Enviar a Jackie por WhatsApp</button>
+    <button class="cta ghost" id="loCopiar">Copiar resumen</button>
+    <button class="cta" id="loOtro">Contar otro ingreso</button>
+  </div>
+</section>
+
+<!-- Pendientes de alta -->
+<section class="vista" id="vPend" hidden>
+  <div class="bar"><button class="volver" id="peVolver">‹ Volver</button><b>Pendientes de alta</b><span style="min-width:64px"></span></div>
+  <div class="cuerpo">
+    <div class="muted" style="font-size:14px">Llegaron pero todavía no existen en Ecomm-App. Cuando alguien los crea, aparecen acá para cargarlos con un toque.</div>
+    <div id="peLista" style="display:flex;flex-direction:column;gap:10px"></div>
+  </div>
+</section>
+
+<!-- Ingresos -->
+<section class="vista" id="vHist" hidden>
+  <div class="bar"><button class="volver" id="hiVolver">‹ Volver</button><b>Ingresos</b><span style="min-width:64px"></span></div>
+  <div class="cuerpo"><div class="sub">Últimos 7 días</div><div id="hiLista" style="display:flex;flex-direction:column;gap:8px"></div></div>
+</section>
+
+<input type="file" id="archivo" accept="image/*" capture="environment" hidden>
+<div class="toast" id="toast" hidden></div>
+
+<script src="../config.js"></script>
+<script type="module">
+import { agregar, cajasTexto, mover, resumenWhatsApp, sospechosa, totales } from "./ingreso-calc.js";
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const params = new URLSearchParams(location.search);
+const API = params.get("api") || String(window.REPOSICION_API_URL || "").replace(/reposicion-api$/, "ingreso-api");
+const K = { quien: "ingreso_quien", clave: "ingreso_clave", borrador: "ingreso_borrador", cajas: "ingreso_cajas", recientes: "ingreso_recientes" };
+const PASOS = [1, 6, 10, 12];
+const leer = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } };
+const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
+const nuevoId = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+
+let quien = leer(K.quien, ""), clave = leer(K.clave, "");
+let borrador = leer(K.borrador, null) || { client_id: nuevoId(), items: [], proveedor: "", fotos: [] };
+let ultimo = null; // resultado del último ingreso cargado (para compartir)
+
+function toast(t, ms = 2200) { const e = $("toast"); e.textContent = t; e.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (e.hidden = true), ms); }
+function ver(id) { document.querySelectorAll(".vista").forEach((v) => (v.hidden = v.id !== id)); window.scrollTo(0, 0); }
+function guardarBorrador() {
+  if (!guardar(K.borrador, borrador)) { // sin lugar: se guarda sin fotos (las fotos siguen en memoria)
+    guardar(K.borrador, { ...borrador, fotos: [], items: borrador.items.map((i) => ({ ...i, foto: null })) });
+    toast("El celular no tiene lugar para guardar las fotos: no cierres la app hasta cargar.", 4000);
+  }
+}
+
+async function api(path, opciones = {}) {
+  let r;
+  try {
+    r = await fetch(API + path, { ...opciones, signal: AbortSignal.timeout ? AbortSignal.timeout(90_000) : undefined,
+      headers: { "Content-Type": "application/json", "X-App-Password": clave, "X-Quien": encodeURIComponent(quien), ...(opciones.headers || {}) } });
+  } catch { throw new Error("Se cortó la conexión."); }
+  const b = await r.json().catch(() => ({}));
+  if (r.status === 401) { salir("La contraseña cambió. Volvé a entrar."); throw new Error("clave"); }
+  if (r.status >= 500) { console.error(b.error); throw new Error("El sistema no respondió bien."); }
+  if (!r.ok) throw new Error(b.error || `Error ${r.status}`);
+  return b;
+}
+
+// ─── Entrar ─────────────────────────────────────────────────────
+$("fLogin").onsubmit = async (e) => {
+  e.preventDefault();
+  const n = $("lNombre").value.trim(), c = $("lClave").value;
+  if (!n || !c) { $("lError").hidden = false; $("lError").textContent = !n ? "Escribí tu nombre." : "Escribí la contraseña."; return; }
+  quien = n; clave = c;
+  try { await api("/ingresar"); guardar(K.quien, quien); guardar(K.clave, clave); $("lError").hidden = true; irBuscar(); }
+  catch (err) { $("lError").hidden = false; $("lError").textContent = err.message === "clave" ? "Contraseña incorrecta." : "No se pudo conectar. Revisá la conexión."; }
+};
+function salir(motivo) {
+  try { localStorage.removeItem(K.clave); } catch {}
+  clave = ""; $("lNombre").value = quien; $("lClave").value = "";
+  $("lError").hidden = !motivo; $("lError").textContent = motivo || "";
+  ver("vLogin");
+}
+$("bSalir").onclick = () => salir();
+
+// ─── Buscar ─────────────────────────────────────────────────────
+let busca = { ctrl: null, t: null, ultimos: [] };
+function irBuscar() { ver("vBuscar"); pintarPie(); pintarRecientes(); contarPendientes(); setTimeout(() => $("q").focus(), 50); }
+function pintarPie() { const t = totales(borrador.items); $("bVerLista").textContent = `Ver lo contado (${t.productos + t.nuevos})`; }
+$("q").oninput = () => { clearTimeout(busca.t); busca.t = setTimeout(buscar, 350); };
+$("q").onkeydown = (e) => { if (e.key === "Enter") { clearTimeout(busca.t); buscar(); e.target.blur(); } };
+async function buscar() {
+  const q = $("q").value.trim();
+  if (busca.ctrl) busca.ctrl.abort();
+  if (q.length < 2) { $("resultados").innerHTML = ""; $("qInfo").textContent = ""; $("bNuevo1").hidden = true; pintarRecientes(); return; }
+  busca.ctrl = new AbortController();
+  $("qInfo").textContent = "Buscando…";
+  try {
+    const r = await fetch(`${API}/buscar?q=${encodeURIComponent(q)}`, { signal: busca.ctrl.signal, headers: { "X-App-Password": clave } }).then((x) => x.json());
+    if (r.error) throw new Error(r.error);
+    busca.ultimos = r.productos;
+    pintarResultados(r.productos, $("resultados"), elegirVariante);
+    const n = r.productos.reduce((s, p) => s + (p.variantes.some((v) => v.coincide) ? p.variantes.filter((v) => v.coincide).length : p.variantes.length), 0);
+    $("qInfo").textContent = n ? `${n} ${n === 1 ? "resultado" : "resultados"} · tocá para contar` : "";
+    $("bNuevo1").hidden = n > 0;
+    $("recientesBox").hidden = true;
+    if (!n) $("resultados").innerHTML = `<div style="text-align:center;padding:10px 0"><div class="nom">No está en Ecomm-App</div><div class="muted" style="font-size:14px">Probá con otra palabra o con el SKU</div></div>`;
+  } catch (err) { if (err.name !== "AbortError") $("qInfo").textContent = "No se pudo buscar. Revisá la conexión."; }
+}
+const fondo = (url) => url ? `style="background-image:url('${esc(url)}')"` : "";
+function cantidadContada(sku) { return borrador.items.filter((i) => i.tipo === "existente" && i.sku === sku).reduce((s, i) => s + i.cantidad, 0); }
+function pintarResultados(productos, cont, alElegir) {
+  cont.innerHTML = productos.map((p, pi) => `<div class="grupo">
+    <div class="cab"><div class="foto" ${fondo(p.imagen)}>${p.imagen ? "" : "📦"}</div><div style="min-width:0"><div class="nom">${esc(p.nombre)}</div><div class="sku">${esc(p.codigo)}</div></div></div>
+    ${p.variantes.map((v, vi) => {
+      const ya = cantidadContada(v.sku);
+      // Si lo buscado nombra un color/medida, se muestran solo esos y el resto detrás de «Ver los otros».
+      const oculta = p.variantes.some((x) => x.coincide) && !p.variantes.every((x) => x.coincide) && !v.coincide && !ya;
+      return `<button class="var ${v.coincide ? "coincide" : ""} ${v.combo ? "combo" : ""}" data-p="${pi}" data-v="${vi}" ${oculta ? "data-oculta hidden" : ""}>
+        <span><span class="tag">${esc(v.variante || "Única")}</span> <span class="sku">${esc(v.sku)}</span>
+        ${v.combo ? `<div class="sku">Combo: contá cada producto por separado</div>` : ""}</span>
+        <span class="q">${ya ? `<span class="num" style="color:var(--ok)">${ya}</span>` : `<span class="sku">hay ${v.stock ?? "—"}</span>`}</span></button>`;
+    }).join("")}${(() => { const n = p.variantes.filter((x) => x.coincide).length; const resto = p.variantes.length - n;
+      return n && resto && !p.variantes.every((x) => x.coincide) ? `<button class="var otros" style="justify-content:center;color:var(--soft);font-weight:600">Ver los otros ${resto} ${resto === 1 ? "color/medida" : "colores/medidas"}</button>` : ""; })()}</div>`).join("");
+  cont.querySelectorAll(".otros").forEach((b) => b.onclick = () => { b.parentElement.querySelectorAll("[data-oculta]").forEach((x) => (x.hidden = false)); b.remove(); });
+  cont.querySelectorAll(".var:not(.otros)").forEach((b) => b.onclick = () => {
+    const p = productos[+b.dataset.p], v = p.variantes[+b.dataset.v];
+    if (v.combo) { toast("Es un combo: contá cada producto que lo forma por separado.", 3000); return; }
+    alElegir(p, v);
+  });
+}
+function elegirVariante(p, v) {
+  abrirContar({ tipo: "existente", sku: v.sku, variant_id: v.variant_id, nombre: p.nombre, variante: v.variante, codigo_madre: p.codigo, imagen: v.imagen || p.imagen, cantidad: 0 });
+}
+function pintarRecientes() {
+  const r = leer(K.recientes, []);
+  $("recientesBox").hidden = !r.length || $("q").value.trim().length >= 2;
+  $("recientes").innerHTML = r.map((x, i) => `<button class="chip s" data-i="${i}">${esc(x.nombre.slice(0, 22))} ${esc(x.variante || "")}</button>`).join("");
+  $("recientes").querySelectorAll("button").forEach((b) => b.onclick = () => abrirContar({ ...r[+b.dataset.i], cantidad: 0 }));
+}
+function sumarReciente(it) {
+  if (it.tipo !== "existente") return;
+  const r = leer(K.recientes, []).filter((x) => x.sku !== it.sku);
+  r.unshift({ tipo: "existente", sku: it.sku, variant_id: it.variant_id, nombre: it.nombre, variante: it.variante, codigo_madre: it.codigo_madre, imagen: it.imagen });
+  guardar(K.recientes, r.slice(0, 6));
+}
+$("bVerLista").onclick = () => irLista();
+$("bNuevo1").onclick = () => irNuevo($("q").value.trim());
+$("bNuevo2").onclick = () => irNuevo($("q").value.trim());
+
+// ─── Contar ─────────────────────────────────────────────────────
+let cont = null; // { item, total, paso, otro, hist, editando }
+function pasoActual() { if (!cont.otro) return cont.paso; const n = Math.round(Number($("cOtro").value)); return n >= 2 ? n : 0; }
+function abrirContar(item, editando = -1) {
+  const cajas = leer(K.cajas, {});
+  const recordado = item.sku ? cajas[item.sku] : null;
+  const paso = item.por_caja || recordado || 1;
+  cont = { item, total: editando >= 0 ? item.cantidad : 0, paso: PASOS.includes(paso) ? paso : 1, otro: !PASOS.includes(paso), hist: [], editando, caja: item.por_caja || null };
+  $("cOtro").value = cont.otro ? paso : "";
+  $("cFoto").style.backgroundImage = item.imagen || item.foto ? `url('${item.imagen || item.foto}')` : "";
+  $("cFoto").textContent = item.imagen || item.foto ? "" : "📦";
+  $("cNombre").textContent = item.nombre;
+  $("cVariante").innerHTML = item.tipo === "existente" ? `<span class="tag">${esc(item.variante || "Única")}</span>` : `<span class="tag nv">${item.tipo === "variante_nueva" ? "Color/medida nueva: " + esc(item.variante) : "Producto nuevo"}</span>`;
+  $("cSku").textContent = item.sku || item.codigo_madre || "";
+  $("cListo").textContent = editando >= 0 ? "Guardar" : "Listo · siguiente producto";
+  ver("vContar"); pintarContar();
+}
+function pintarContar() {
+  const p = pasoActual();
+  $("cTotal").textContent = cont.total;
+  $("cMenos").textContent = p ? `−${p}` : "−"; $("cMas").textContent = p ? `+${p}` : "+";
+  $("cPasos").innerHTML = PASOS.map((n) => `<button class="chip ${!cont.otro && cont.paso === n ? "on" : ""}" data-n="${n}">${n}</button>`).join("") + `<button class="chip ${cont.otro ? "on" : ""}" data-n="x">Otro</button>`;
+  $("cPasos").querySelectorAll("button").forEach((b) => b.onclick = () => {
+    if (b.dataset.n === "x") { cont.otro = true; pintarContar(); setTimeout(() => $("cOtro").focus(), 0); }
+    else { cont.otro = false; cont.paso = +b.dataset.n; pintarContar(); }
+  });
+  $("cOtroBox").hidden = !cont.otro;
+  $("cCajas").textContent = cajasTexto(cont.total, cont.caja || (p > 1 ? p : null)); // la caja con que se contó, aunque después pase a 1
+  const u = cont.hist[cont.hist.length - 1];
+  $("cUlt").textContent = u ? `Último toque: ${u > 0 ? "+" : ""}${u}` : "";
+}
+$("cOtro").oninput = pintarContar;
+function tocar(signo) {
+  const p = pasoActual();
+  if (!p) { toast("Escribí cuántas unidades trae la caja"); $("cOtro").focus(); return; }
+  const antes = cont.total; cont.total = mover(cont.total, p, signo);
+  if (p > 1) cont.caja = p;
+  if (cont.total !== antes) { cont.hist.push(cont.total - antes); if (navigator.vibrate) navigator.vibrate(25); }
+  pintarContar();
+}
+$("cMas").onclick = () => tocar(1);
+$("cMenos").onclick = () => tocar(-1);
+$("cDeshacer").onclick = () => { if (!cont.hist.length) return; cont.total -= cont.hist.pop(); pintarContar(); };
+$("cTotal").onclick = () => {
+  const v = prompt("¿Cuántas unidades en total?", String(cont.total));
+  if (v == null) return;
+  const n = Math.round(Number(v));
+  if (!Number.isFinite(n) || n < 0) { toast("Escribí un número"); return; }
+  cont.hist.push(n - cont.total); cont.total = n; pintarContar();
+};
+$("cVolver").onclick = () => {
+  if (cont.total && cont.editando < 0 && !confirm(`¿Salir sin guardar las ${cont.total} unidades contadas?`)) return;
+  cont.editando >= 0 ? irLista() : irBuscar();
+};
+$("cListo").onclick = () => {
+  if (borrador.ingreso_id) { toast("Este ingreso ya se guardó: terminá de cargarlo antes de sumar más.", 4000); irLista(); return; }
+  const p = pasoActual();
+  const caja = cont.caja || (p > 1 ? p : null);
+  const it = { ...cont.item, cantidad: cont.total, por_caja: caja };
+  if (it.sku && caja) { const c = leer(K.cajas, {}); c[it.sku] = caja; guardar(K.cajas, c); }
+  if (cont.editando >= 0) {
+    if (cont.total) borrador.items[cont.editando] = it; else borrador.items.splice(cont.editando, 1);
+    guardarBorrador(); irLista(); return;
+  }
+  if (cont.total) { borrador.items = agregar(borrador.items, it); guardarBorrador(); sumarReciente(it); toast(`✓ ${it.nombre.slice(0, 30)}: ${cont.total}`); }
+  $("q").value = ""; $("resultados").innerHTML = ""; $("qInfo").textContent = ""; $("bNuevo1").hidden = true;
+  irBuscar();
+};
+
+// ─── Producto nuevo ─────────────────────────────────────────────
+let nuevo = null; // { tipo, prod, foto }
+function irNuevo(texto) {
+  nuevo = { tipo: null, prod: null, foto: null };
+  $("nQ").value = texto || ""; $("nDesc").value = texto || ""; $("nSku").value = ""; $("nNovedad").value = ""; $("nRes").innerHTML = ""; $("nError").hidden = true;
+  pintarNuevo(); ver("vNuevo");
+}
+function pintarNuevo() {
+  document.querySelectorAll(".opcion").forEach((b) => b.classList.toggle("on", b.dataset.tipo === nuevo.tipo));
+  $("nVar").hidden = nuevo.tipo !== "variante_nueva"; $("nProd").hidden = nuevo.tipo !== "producto_nuevo"; $("nFotoBox").hidden = !nuevo.tipo;
+  $("nBuscaBox").hidden = !!nuevo.prod;
+  $("nElegido").innerHTML = nuevo.prod ? `<div class="card" style="border:2px solid var(--ok)"><div class="foto" ${fondo(nuevo.prod.imagen)}></div><div style="flex:1;min-width:0"><div class="nom">${esc(nuevo.prod.nombre)}</div>
+    <div class="chips" style="margin-top:4px">${nuevo.prod.variantes.slice(0, 10).map((v) => `<span class="tag">${esc(v.variante || "Única")}</span>`).join("")}</div></div><button class="link" id="nCambiar">Cambiar</button></div>` : "";
+  if (nuevo.prod) $("nCambiar").onclick = () => { nuevo.prod = null; pintarNuevo(); };
+  pintarFotos($("nFotos"), nuevo.foto ? [nuevo.foto] : [], 1, (f) => { nuevo.foto = f; pintarNuevo(); }, () => { nuevo.foto = null; pintarNuevo(); });
+}
+document.querySelectorAll(".opcion").forEach((b) => b.onclick = () => { nuevo.tipo = b.dataset.tipo; pintarNuevo(); if (nuevo.tipo === "variante_nueva" && $("nQ").value.trim().length >= 2 && !nuevo.prod) buscarNuevo(); });
+let tNuevo = null;
+$("nQ").oninput = () => { clearTimeout(tNuevo); tNuevo = setTimeout(buscarNuevo, 350); };
+async function buscarNuevo() {
+  const q = $("nQ").value.trim(); if (q.length < 2) { $("nRes").innerHTML = ""; return; }
+  try {
+    const r = await api(`/buscar?q=${encodeURIComponent(q)}`);
+    $("nRes").innerHTML = r.productos.length ? r.productos.map((p, i) => `<button class="card" data-i="${i}" style="border:none;text-align:left;width:100%"><div class="foto" ${fondo(p.imagen)}></div><div style="min-width:0"><div class="nom">${esc(p.nombre)}</div><div class="sku">${esc(p.codigo)} · ${p.variantes.length} ${p.variantes.length === 1 ? "variante" : "variantes"}</div></div></button>`).join("")
+      : `<div class="muted" style="font-size:14px">No aparece. Si no existe ningún color de este producto, elegí «Producto totalmente nuevo».</div>`;
+    $("nRes").querySelectorAll("button").forEach((b) => b.onclick = () => { nuevo.prod = r.productos[+b.dataset.i]; $("nRes").innerHTML = ""; pintarNuevo(); $("nNovedad").focus(); });
+  } catch { $("nRes").innerHTML = `<div class="muted">No se pudo buscar.</div>`; }
+}
+$("nVolver").onclick = () => irBuscar();
+$("nSeguir").onclick = () => {
+  const err = (t) => { $("nError").hidden = false; $("nError").textContent = t; };
+  if (!nuevo.tipo) return err("Elegí si es un color/medida nueva o un producto totalmente nuevo.");
+  if (nuevo.tipo === "variante_nueva") {
+    if (!nuevo.prod) return err("Buscá y elegí el producto que ya existe.");
+    const nov = $("nNovedad").value.trim(); if (!nov) return err("Escribí qué tiene de nuevo (el color o la medida).");
+    abrirContar({ tipo: "variante_nueva", nombre: nuevo.prod.nombre, variante: nov, codigo_madre: nuevo.prod.codigo, skus_conocidos: nuevo.prod.variantes.map((v) => v.sku), imagen: nuevo.foto || nuevo.prod.imagen, foto: nuevo.foto, cantidad: 0 });
+  } else {
+    const d = $("nDesc").value.trim(); if (d.length < 3) return err("Escribí qué producto es.");
+    abrirContar({ tipo: "producto_nuevo", nombre: d, sku: $("nSku").value.trim().toUpperCase() || null, foto: nuevo.foto, imagen: nuevo.foto, cantidad: 0 });
+  }
+};
+
+// ─── Fotos ──────────────────────────────────────────────────────
+function comprimir(file) {
+  return new Promise((ok, mal) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const max = 1600, f = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement("canvas"); c.width = Math.round(img.width * f); c.height = Math.round(img.height * f);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+      ok(c.toDataURL("image/jpeg", 0.72));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); mal(new Error("foto")); };
+    img.src = url;
+  });
+}
+function pedirFoto(alListo) {
+  const inp = $("archivo"); inp.value = "";
+  inp.onchange = async () => { const f = inp.files?.[0]; if (!f) return; try { alListo(await comprimir(f)); } catch { toast("No se pudo leer la foto"); } };
+  inp.click();
+}
+function pintarFotos(cont, lista, max, alAgregar, alQuitar) {
+  cont.innerHTML = lista.map((f, i) => `<div class="miniatura" style="background-image:url('${f}')"><button data-i="${i}" aria-label="Quitar foto">×</button></div>`).join("")
+    + (lista.length < max ? `<button class="agregar-foto">📷<br>${lista.length ? "Otra hoja" : "Sacar foto"}</button>` : "");
+  cont.querySelectorAll(".miniatura button").forEach((b) => b.onclick = () => alQuitar(+b.dataset.i));
+  const a = cont.querySelector(".agregar-foto"); if (a) a.onclick = () => pedirFoto(alAgregar);
+}
+
+// ─── Lo contado ─────────────────────────────────────────────────
+function irLista() {
+  const t = totales(borrador.items);
+  $("liProd").textContent = t.productos + t.nuevos; $("liUni").textContent = t.unidades + t.unidadesNuevas;
+  $("liVacio").hidden = borrador.items.length > 0; $("liSeguir").disabled = !borrador.items.length;
+  $("liItems").innerHTML = borrador.items.map((i, n) => `<button class="card" data-n="${n}" style="border:none;text-align:left;width:100%">
+    <div class="foto" ${fondo(i.imagen || i.foto)}>${i.imagen || i.foto ? "" : "📦"}</div>
+    <div style="flex:1;min-width:0"><div class="nom">${esc(i.nombre)}</div>
+    <div>${i.tipo === "existente" ? `<span class="tag">${esc(i.variante || "Única")}</span> <span class="sku">${esc(i.sku)}</span>` : `<span class="tag nv">${i.tipo === "variante_nueva" ? "Nuevo color/medida: " + esc(i.variante) : "Producto nuevo"}</span>`}</div>
+    <div class="sku">${esc(cajasTexto(i.cantidad, i.por_caja))}${sospechosa(i.cantidad) ? " · ⚠️ revisá" : ""}</div></div>
+    <div class="num">${i.cantidad}</div></button>`).join("");
+  $("liItems").querySelectorAll("button").forEach((b) => b.onclick = () => {
+    if (borrador.ingreso_id) { toast("Ya se guardó: no se puede cambiar. Tocá «Revisar y cargar» para terminar.", 4000); return; }
+    abrirContar({ ...borrador.items[+b.dataset.n] }, +b.dataset.n);
+  });
+  $("liSeguir").textContent = borrador.ingreso_id ? "Terminar de cargar" : "Revisar y cargar";
+  ver("vLista");
+}
+$("liVolver").onclick = () => irBuscar();
+$("liSeguir").onclick = () => borrador.ingreso_id ? cargar() : irConfirmar();
+
+// ─── Confirmar y cargar ─────────────────────────────────────────
+function irConfirmar() {
+  const t = totales(borrador.items);
+  $("coUni").textContent = t.unidades;
+  $("coProd").textContent = `unidades en ${t.productos} ${t.productos === 1 ? "producto" : "productos"}`;
+  $("coNuevos").hidden = !t.nuevos;
+  $("coNuevos").innerHTML = `<span>Nuevos, quedan pendientes de alta</span><b>${t.nuevos} · ${t.unidadesNuevas} u.</b>`;
+  const raras = borrador.items.filter((i) => sospechosa(i.cantidad));
+  $("coAvisos").innerHTML = raras.map((i) => `<div class="aviso amar">⚠️ <span>${esc(i.nombre)} ${esc(i.variante || "")}: ${i.cantidad} u. es mucho para un solo producto. Revisá que no sobre un cero.</span></div>`).join("");
+  $("coProv").value = borrador.proveedor || "";
+  $("coError").hidden = true;
+  pintarRemito();
+  ver("vConfirmar");
+}
+function pintarRemito() {
+  pintarFotos($("coFotos"), borrador.fotos, 6, (f) => { borrador.fotos.push(f); guardarBorrador(); pintarRemito(); }, (i) => { borrador.fotos.splice(i, 1); guardarBorrador(); pintarRemito(); });
+}
+$("coProv").oninput = () => { borrador.proveedor = $("coProv").value; guardarBorrador(); };
+$("coVolver").onclick = () => irLista();
+$("coCargar").onclick = async () => {
+  if (!borrador.fotos.length && !confirm("No sacaste foto del remito. ¿Cargar igual?")) return;
+  await cargar();
+};
+async function cargar() {
+  ver("vCargando"); $("caAviso").hidden = true; $("caReintentar").hidden = true;
+  const totalEx = borrador.items.filter((i) => i.tipo === "existente").length;
+  const progreso = (hechos, texto) => { $("caBarra").style.width = `${totalEx ? Math.round(100 * hechos / totalEx) : 100}%`; $("caTexto").textContent = texto; };
+  try {
+    if (!borrador.ingreso_id) {
+      progreso(0, "Guardando el ingreso y las fotos…");
+      const r = await api("/ingresos", { method: "POST", body: JSON.stringify({
+        client_id: borrador.client_id, proveedor: borrador.proveedor,
+        fotos: borrador.fotos,
+        items: borrador.items.map((i) => ({ tipo: i.tipo, sku: i.sku, nombre: i.nombre, variante: i.variante, codigo_madre: i.codigo_madre, skus_conocidos: i.skus_conocidos, cantidad: i.cantidad, por_caja: i.por_caja, foto: i.foto })),
+      }) });
+      borrador.ingreso_id = r.id; borrador.fotos_fallidas = r.fotos_fallidas || 0; guardarBorrador();
+    }
+    let estado, sinAvance = 0, antes = -1;
+    for (;;) {
+      estado = await api(`/ingresos/${borrador.ingreso_id}/cargar`, { method: "POST" });
+      const hechos = totalEx - estado.restantes;
+      progreso(hechos, `${hechos} de ${totalEx} productos cargados`);
+      if (!estado.restantes) break;
+      sinAvance = estado.restantes === antes ? sinAvance + 1 : 0; antes = estado.restantes;
+      if (sinAvance >= 3) throw new Error("Ecomm-App está tardando en responder.");
+      await new Promise((ok) => setTimeout(ok, 1500));
+    }
+    terminar(estado);
+  } catch (err) {
+    if (err.message === "clave") return;
+    $("caAviso").hidden = false;
+    $("caAviso").textContent = `${err.message || "Se cortó la conexión."} No se perdió nada: tocá «Seguir intentando» (lo que ya se cargó no se vuelve a sumar).`;
+    $("caReintentar").hidden = false;
+  }
+}
+$("caReintentar").onclick = () => cargar();
+
+function terminar(estado) {
+  const fotosLocales = borrador.fotos.slice();
+  ultimo = { estado, fotosLocales };
+  const its = estado.items;
+  const ok = its.filter((i) => i.tipo === "existente" && i.estado === "cargado");
+  const mal = its.filter((i) => i.tipo === "existente" && i.estado !== "cargado");
+  const nuevos = its.filter((i) => i.tipo !== "existente");
+  $("loIcono").style.background = mal.length ? "var(--warn-ink)" : "var(--ok)"; $("loIcono").textContent = mal.length ? "!" : "✓";
+  $("loTitulo").textContent = mal.length ? "Cargado con problemas" : "Cargado en Ecomm-App";
+  $("loSub").textContent = `${ok.reduce((s, i) => s + i.cantidad, 0)} unidades · ${ok.length} ${ok.length === 1 ? "producto" : "productos"} · ingreso #${estado.ingreso.id}`;
+  $("loAvisos").innerHTML = [
+    mal.length ? `<div class="aviso rojo">⚠️ <span>${mal.length} no se cargaron: ${mal.map((i) => esc(`${i.nombre} ${i.variante || ""} — ${i.detalle || ""}`)).join("; ")}</span></div>` : "",
+    nuevos.length ? `<div class="aviso amar">🆕 <span>${nuevos.length} ${nuevos.length === 1 ? "producto queda" : "productos quedan"} en «Pendientes de alta» hasta que lo creen en Ecomm-App.</span></div>` : "",
+    borrador.fotos_fallidas ? `<div class="aviso amar">📷 <span>${borrador.fotos_fallidas} foto(s) no se pudieron guardar en el sistema (igual se mandan por WhatsApp).</span></div>` : "",
+    ok.length ? `<div class="aviso verde">✓ <span>Ya se actualiza en Tienda Nube y Mercado Libre.</span></div>` : "",
+  ].join("");
+  $("loResumen").textContent = textoResumen(estado, false);
+  // El borrador queda vacío: lo cargado no se vuelve a mandar.
+  borrador = { client_id: nuevoId(), items: [], proveedor: "", fotos: [] }; guardarBorrador();
+  ver("vListo");
+}
+function textoResumen(estado, conLinks) {
+  const i = estado.ingreso;
+  return resumenWhatsApp({ id: i.id, creado_at: i.creado_at, quien: i.quien, proveedor: i.proveedor, items: estado.items, fotos: i.fotos.length, links: conLinks ? i.fotos : [] });
+}
+async function compartir(estado, fotosLocales) {
+  const archivos = (fotosLocales || []).map((d, n) => {
+    const bin = atob(d.split(",")[1]); const u = new Uint8Array(bin.length); for (let k = 0; k < bin.length; k++) u[k] = bin.charCodeAt(k);
+    return new File([u], `remito-${estado.ingreso.id}-${n + 1}.jpg`, { type: "image/jpeg" });
+  });
+  const conFotos = { files: archivos, text: textoResumen(estado, false) };
+  if (archivos.length && navigator.canShare && navigator.canShare(conFotos)) {
+    try { await navigator.share(conFotos); return; } catch (e) { if (e.name === "AbortError") return; }
+  }
+  // Sin poder adjuntar: el texto con links a las fotos del remito.
+  window.open(`https://wa.me/?text=${encodeURIComponent(textoResumen(estado, true))}`, "_blank");
+}
+$("loEnviar").onclick = () => ultimo && compartir(ultimo.estado, ultimo.fotosLocales);
+$("loCopiar").onclick = async () => { if (!ultimo) return; try { await navigator.clipboard.writeText(textoResumen(ultimo.estado, true)); toast("Resumen copiado"); } catch { toast("No se pudo copiar"); } };
+$("loOtro").onclick = () => { $("q").value = ""; $("resultados").innerHTML = ""; irBuscar(); };
+
+// ─── Pendientes de alta ─────────────────────────────────────────
+async function contarPendientes() {
+  try { const r = await api("/pendientes"); $("nPend").hidden = !r.pendientes.length; $("nPend").textContent = r.pendientes.length; return r.pendientes; } catch { return null; }
+}
+$("bPend").onclick = async () => {
+  ver("vPend"); $("peLista").innerHTML = `<div class="sub">Buscando en Ecomm-App…</div>`;
+  const lista = await contarPendientes();
+  if (!lista) { $("peLista").innerHTML = `<div class="aviso rojo">No se pudo cargar. Revisá la conexión.</div>`; return; }
+  if (!lista.length) { $("peLista").innerHTML = `<div class="aviso verde">✓ No hay productos esperando alta.</div>`; return; }
+  $("peLista").innerHTML = lista.map((p, n) => {
+    const fecha = p.creado_at ? new Date(p.creado_at).toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit" }) : "";
+    const prob = p.candidatos.filter((c) => c.probable);
+    return `<div class="grupo"><div class="cab"><div class="foto g" ${fondo(p.foto)}>${p.foto ? "" : "📦"}</div><div style="flex:1;min-width:0">
+      <div class="nom">${esc(p.nombre)}</div>
+      <span class="tag nv">${p.tipo === "variante_nueva" ? "Color/medida nueva: " + esc(p.variante) : "Producto nuevo"}</span>
+      <div class="sku">${p.cantidad} u. · llegó ${fecha} · ${esc(p.quien || "")}${p.sku ? " · etiqueta " + esc(p.sku) : ""}</div></div></div>
+      <div style="padding:0 10px 10px;display:flex;flex-direction:column;gap:6px">
+      ${prob.length ? `<div class="sub" style="color:var(--ok-ink)">Ya está en Ecomm-App:</div>` : p.candidatos.length ? `<div class="sub">¿Es alguno de estos?</div>` : `<div class="sub">Todavía no está en Ecomm-App.</div>`}
+      ${p.candidatos.map((c, k) => `<button class="cta ${c.probable ? "ok" : "ghost"}" style="padding:10px;font-size:15px" data-n="${n}" data-k="${k}">Cargar ${p.cantidad} u. en ${esc(c.variante || c.sku)} <span style="font-weight:500;font-size:12px">(${esc(c.sku)})</span></button>`).join("")}
+      <button class="link" data-des="${n}">Se contó por error · sacarlo</button></div></div>`;
+  }).join("");
+  $("peLista").querySelectorAll("button[data-k]").forEach((b) => b.onclick = async () => {
+    const p = lista[+b.dataset.n], c = p.candidatos[+b.dataset.k];
+    if (!confirm(`¿Sumar ${p.cantidad} u. a ${c.nombre} ${c.variante} (${c.sku}) en Ecomm-App?`)) return;
+    b.disabled = true;
+    try { await api(`/pendientes/${p.id}/cargar`, { method: "POST", body: JSON.stringify({ sku: c.sku }) }); toast(`✓ Cargadas ${p.cantidad} u.`); $("bPend").onclick(); }
+    catch (e) { b.disabled = false; toast(e.message, 4000); }
+  });
+  $("peLista").querySelectorAll("button[data-des]").forEach((b) => b.onclick = async () => {
+    const p = lista[+b.dataset.des];
+    if (!confirm(`¿Sacar «${p.nombre}» de pendientes? No se carga nada en Ecomm-App.`)) return;
+    try { await api(`/pendientes/${p.id}/descartar`, { method: "POST", body: "{}" }); $("bPend").onclick(); } catch (e) { toast(e.message); }
+  });
+};
+$("peVolver").onclick = () => irBuscar();
+
+// ─── Ingresos (historial) ───────────────────────────────────────
+$("bHist").onclick = async () => {
+  ver("vHist"); $("hiLista").innerHTML = `<div class="sub">Cargando…</div>`;
+  try {
+    const r = await api("/ingresos?dias=7");
+    $("hiLista").innerHTML = r.ingresos.length ? r.ingresos.map((i) => `<button class="card" data-id="${i.id}" style="border:none;text-align:left;width:100%;display:block">
+      <div style="display:flex;justify-content:space-between"><span class="nom">#${i.id} · ${new Date(i.creado_at).toLocaleString("es-AR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</span>
+      <span class="tag ${i.estado === "cargado" ? "" : i.estado === "con_errores" ? "no" : "nv"}">${{ cargado: "Cargado", con_errores: "Con problemas", cargando: "Sin terminar" }[i.estado]}</span></div>
+      <div class="sku">${esc(i.quien)}${i.proveedor ? " · " + esc(i.proveedor) : ""} · ${i.productos} productos · ${i.unidades} u.${i.pendientes_alta ? ` · ${i.pendientes_alta} esperando alta` : ""} · ${i.fotos} 📷</div></button>`).join("")
+      : `<div class="muted">No hubo ingresos en los últimos 7 días.</div>`;
+    $("hiLista").querySelectorAll("button").forEach((b) => b.onclick = async () => {
+      try { const e = await api(`/ingresos/${b.dataset.id}`); terminarHistorial(e); } catch (err) { toast(err.message); }
+    });
+  } catch { $("hiLista").innerHTML = `<div class="aviso rojo">No se pudo cargar.</div>`; }
+};
+function terminarHistorial(estado) {
+  ultimo = { estado, fotosLocales: [] };
+  const ok = estado.items.filter((i) => i.tipo === "existente" && i.estado === "cargado");
+  $("loIcono").style.background = "var(--ink)"; $("loIcono").textContent = "#";
+  $("loTitulo").textContent = `Ingreso #${estado.ingreso.id}`;
+  $("loSub").textContent = `${ok.reduce((s, i) => s + i.cantidad, 0)} unidades cargadas · ${estado.ingreso.quien}`;
+  $("loAvisos").innerHTML = estado.ingreso.fotos.map((u, n) => `<a href="${esc(u)}" target="_blank" class="link">Ver remito ${n + 1}</a>`).join(" ")
+    + (estado.ingreso.estado === "cargando" ? `<div class="aviso amar">Este ingreso quedó sin terminar de cargar.</div>` : "");
+  $("loResumen").textContent = textoResumen(estado, true);
+  ver("vListo");
+}
+$("hiVolver").onclick = () => irBuscar();
+
+// ─── Arranque ───────────────────────────────────────────────────
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+if (!quien || !clave) { $("lNombre").value = quien || ""; ver("vLogin"); }
+else {
+  irBuscar();
+  if (borrador.ingreso_id) toast("Hay un ingreso que no terminó de cargarse: andá a «Ver lo contado» → Revisar y cargar.", 5000);
+}
+</script>
+</body>
+</html>
