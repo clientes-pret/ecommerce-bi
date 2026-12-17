@@ -118,6 +118,28 @@ function porOrden(a, b) {
   if (x == null || y == null) return (x == null) - (y == null);
   return (x - y) * dir;
 }
+// «Descargar CSV» de Márgenes: una fila por publicación con la cuenta de hoy (no las ventas). Separado por «;» y con
+// BOM para que Excel en castellano lo abra en columnas; montos en pesos sin decimales.
+function descargarCSV(lista) {
+  const linkML = (f) => f.permalink || `https://articulo.mercadolibre.com.ar/${String(f.ml_item_id).replace(/^MLA/, 'MLA-')}`;
+  const n = (v) => (v == null || v === '' || Number.isNaN(Number(v)) ? '' : String(Math.round(Number(v))));
+  const pct = (v) => (v == null ? '' : (Math.round(v * 10) / 10).toLocaleString('es-AR'));
+  const cab = [...(admin ? ['Revendedor'] : []), 'SKU', 'Publicación', 'Link', 'Nombre', 'Tipo', admin ? 'Mayorista' : 'Costo', 'PVP',
+    'Comisión ML', 'Cargo fijo ML', 'Cuotas sin interés', 'Envío', 'Impuestos', 'Ganancia', 'Margen %'];
+  const filasCsv = lista.map((f) => {
+    const cuotas = Number(f.cargo_cuotas || 0), fijo = Number(f.cargo_fijo || 0);
+    const comision = f.cargo == null ? null : Number(f.cargo) - cuotas - fijo;
+    return [...(admin ? [f.revendedor || ''] : []), f.sku || '', f.ml_item_id, linkML(f), f.nombre || '', TIPO[f.tipo] || f.tipo || '',
+      n(f.costo), n(f.precio), n(comision), n(f.cargo == null ? null : fijo), n(f.cargo == null ? null : cuotas), n(f.envio), n(f.impuestos), n(f.queda), pct(margenHoy(f))];
+  });
+  const celda = (v) => { const t = String(v ?? ''); return /[;"\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  const texto = '\ufeff' + [cab, ...filasCsv].map((r) => r.map(celda).join(';')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([texto], { type: 'text/csv;charset=utf-8' }));
+  a.download = `margenes_${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
 const enTramo = (f, t) => { if (!t) return true; const m = margenHoy(f); return t === 'sin' ? m == null : m != null && TRAMOS[t][1](m); };
 
 function filas(conTramo = true) {
@@ -175,7 +197,8 @@ function pintar() {
     <div class="filtros"><input type="search" id="busca" placeholder="Buscar por producto, SKU o publicación" value="${esc(busca)}">
       ${MARGEN ? `<select id="orden" aria-label="Ordenar">${Object.entries(ORDENES).map(([v, [t]]) => `<option value="${v}" ${orden === v ? 'selected' : ''}>Ordenar: ${t}</option>`).join('')}</select>` : ''}
       ${admin ? `<select id="rev" aria-label="Revendedor"><option value="">Todos los revendedores</option>${revs.map(([id, n]) => `<option value="${id}" ${id === filtroRev ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>` : ''}
-      <span class="muted small">${num.format(todas.length)} ${todas.length === 1 ? 'publicación' : 'publicaciones'}</span></div>
+      <span class="muted small">${num.format(todas.length)} ${todas.length === 1 ? 'publicación' : 'publicaciones'}</span>
+      ${MARGEN && todas.length ? `<button class="btn sm" id="csv" title="${sel.size ? 'Solo las publicaciones elegidas' : 'Todas las que se ven con el filtro y la búsqueda de ahora'}">Descargar CSV ${sel.size ? `(${num.format(sel.size)} ${sel.size === 1 ? 'elegida' : 'elegidas'})` : `(${num.format(todas.length)})`}</button>` : ''}</div>
     ${sel.size ? `<div class="barra"><b>${num.format(sel.size)} ${sel.size === 1 ? 'elegida' : 'elegidas'}</b><span>Corregir con</span>
       <select id="estrategia" aria-label="Con qué precio corregir"><option value="fila">el precio marcado en cada una</option>${Object.entries(NOMBRE_OP).filter(([v]) => CLAVES[vista].includes(v)).map(([v, t]) => `<option value="${v}" ${estrategia === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
       <button class="btn sm primary" id="aplicarSel">Revisar y aplicar</button><button class="btn sm" id="limpiar">Quitar selección</button>
@@ -189,6 +212,7 @@ function pintar() {
   <p class="muted small" style="line-height:1.6">Son cuentas estimadas por unidad vendida: el envío es el que informa Mercado Libre (por Flex puede costar distinto). Al bajar de $ 33.000 se saca el envío gratis de la publicación. Nada cambia en Mercado Libre hasta que confirmás.</p>`;
 
   $$('[data-vista]').forEach((b) => (b.onclick = () => { if (vista === b.dataset.vista) return; vista = b.dataset.vista; if (!CLAVES[vista].includes(estrategia)) estrategia = 'fila'; history.replaceState(null, '', `?vista=${vista}${location.search.includes('api=') ? '&api=' + encodeURIComponent(new URLSearchParams(location.search).get('api')) : ''}`); sel.clear(); elegida.clear(); pag = 0; datos = null; cargar(); }));
+  if ($('#csv')) $('#csv').onclick = () => descargarCSV(sel.size ? todas.filter((f) => sel.has(clave(f))).concat(datos.filas.filter((f) => sel.has(clave(f)) && !todas.includes(f))) : todas);
   if ($('#orden')) $('#orden').onchange = (e) => { orden = e.target.value; pag = 0; pintar(); };
   $$('[data-tramo]').forEach((b) => (b.onclick = () => { tramo = b.dataset.tramo; pag = 0; sel.clear(); pintar(); }));
   $$('[data-margen]').forEach((i) => (i.oninput = () => probarMargen(i.dataset.margen, i.value)));
