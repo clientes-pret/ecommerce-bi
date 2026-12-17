@@ -97,6 +97,27 @@
   .menu { display: flex; gap: 6px; }
   .menu button { background: #fff; border: 2px solid var(--line); border-radius: 999px; padding: 6px 11px; font-size: 13px; font-weight: 600; }
   .toast { position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 12px; font-weight: 600; z-index: 9; max-width: 90%; text-align: center; }
+  /* Inicio */
+  .accion { background: #fff; border: 2px solid var(--line); border-radius: 18px; padding: 18px 16px; display: flex; gap: 14px; align-items: center;
+    text-align: left; width: 100%; }
+  .accion.ok { background: var(--ok); border-color: var(--ok); color: #fff; }
+  .accion .ico { font-size: 30px; width: 44px; text-align: center; flex: none; }
+  .accion b { display: block; font-family: var(--display); font-weight: 800; font-size: 25px; line-height: 1.05; }
+  .accion small { display: block; font-size: 14px; color: var(--soft); margin-top: 3px; }
+  .accion.ok small { color: #d9f3e5; }
+  /* Contar en simultáneo */
+  .ck { width: 34px; height: 34px; border-radius: 9px; border: 2px solid #b9c2bb; background: #fff; flex: none; display: grid; place-items: center;
+    color: #fff; font-weight: 800; font-size: 19px; margin: -6px 0 -6px -4px; }
+  .ck.on { background: var(--ok); border-color: var(--ok); }
+  .var.sel { background: var(--ok-soft); }
+  .mfila { background: #fff; border-radius: 16px; padding: 10px 8px 10px 10px; display: flex; align-items: center; gap: 7px; border: 3px solid transparent; }
+  .mfila.ult { border-color: var(--ok); }
+  .mdot { width: 18px; height: 18px; border-radius: 50%; flex: none; border: 1px solid rgba(0,0,0,.15); }
+  .metq { font-family: var(--display); font-weight: 800; font-size: 23px; line-height: 1.05; overflow-wrap: normal; word-break: normal; hyphens: none; }
+  .mprod { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mnum { font-family: var(--display); font-weight: 800; font-size: 38px; min-width: 42px; text-align: right; background: none; border: none; padding: 0; }
+  .mmas { width: 70px; height: 70px; border-radius: 16px; border: none; background: var(--ok); color: #fff; font-family: var(--display); font-weight: 800; font-size: 30px; flex: none; }
+  .mmenos { width: 34px; height: 70px; border-radius: 12px; border: 2px solid var(--line); background: #fff; color: var(--soft); font-size: 22px; font-weight: 700; flex: none; }
   .resumen { background: #fff; border-radius: 14px; padding: 12px; font-size: 14px; line-height: 1.45; white-space: pre-wrap; max-height: 260px; overflow: auto; }
 </style>
 </head>
@@ -117,11 +138,21 @@
   </div>
 </section>
 
+<!-- Inicio: qué querés hacer -->
+<section class="vista" id="vInicio" hidden>
+  <div class="bar"><b>Ingreso</b><small id="iQuien"></small></div>
+  <div class="cuerpo" style="gap:12px">
+    <div class="dp" style="font-size:32px;margin:8px 0 2px">¿Qué querés hacer?</div>
+    <button class="accion ok" id="iNuevo"><span class="ico">📦</span><span><b id="iNuevoT">Cargar un nuevo ingreso</b><small id="iNuevoS">Contá lo que llegó y se suma a Ecomm-App</small></span></button>
+    <button class="accion" id="bPend"><span class="ico">🆕</span><span><b>Revisar pendientes de alta<span class="badge" id="nPend" hidden></span></b><small>Productos que llegaron y todavía no existen en Ecomm-App</small></span></button>
+    <button class="accion" id="bHist"><span class="ico">🗂️</span><span><b>Revisar ingresos pasados</b><small>Los últimos 7 días, con el remito y el resumen</small></span></button>
+  </div>
+  <div class="pie"><button class="link" id="bSalir" style="align-self:center">Salir</button></div>
+</section>
+
 <!-- Buscar -->
 <section class="vista" id="vBuscar" hidden>
-  <div class="bar"><b>Ingreso</b>
-    <div class="menu"><button id="bPend">Pendientes de alta<span class="badge" id="nPend" hidden></span></button><button id="bHist">Ingresos</button></div>
-  </div>
+  <div class="bar"><button class="volver" id="bInicio">‹ Inicio</button><b>Nuevo ingreso</b><span style="min-width:64px"></span></div>
   <div class="cuerpo">
     <div class="buscador"><span aria-hidden="true">🔍</span><input id="q" type="search" placeholder="Nombre o SKU del producto" autocomplete="off" enterkeyhint="search"></div>
     <div class="sub" id="qInfo"></div>
@@ -131,8 +162,11 @@
     <button class="link" id="bNuevo2" style="align-self:center">¿No está? Cargar un producto nuevo</button>
   </div>
   <div class="pie">
+    <div id="selBox" hidden style="display:flex;flex-direction:column;gap:6px">
+      <button class="cta ok" id="bMulti">Contar juntos</button>
+      <button class="link" id="bSelLimpiar" style="align-self:center;margin-top:-4px">Quitar los tildados</button>
+    </div>
     <button class="cta" id="bVerLista">Ver lo contado (0)</button>
-    <button class="link" id="bSalir" style="align-self:center">Salir</button>
   </div>
 </section>
 
@@ -156,6 +190,24 @@
     <div style="display:flex;justify-content:space-between;align-items:center"><span class="sub" id="cUlt"></span><button class="link" id="cDeshacer">Deshacer</button></div>
   </div>
   <div class="pie"><button class="cta" id="cListo">Listo · siguiente producto</button></div>
+</section>
+
+<!-- Contar en simultáneo: varias variantes de una caja con mix -->
+<section class="vista" id="vMulti" hidden>
+  <div class="bar"><button class="volver" id="mVolver">‹ Volver</button><b>Contando juntos</b><small id="mTotal">0 u.</small></div>
+  <div class="cuerpo" style="gap:10px">
+    <div><div class="sub" style="margin-bottom:8px">Cada toque suma</div>
+      <div class="chips" id="mPasos"></div>
+      <div id="mOtroBox" hidden style="margin-top:8px;display:flex;align-items:center;gap:8px">
+        <input id="mOtro" type="number" min="2" step="1" inputmode="numeric" placeholder="24" aria-label="Unidades por toque" class="campo" style="width:96px;text-align:center;font-weight:700;font-size:20px;border-color:var(--ink)">
+        <span class="muted">unidades por toque</span>
+      </div>
+    </div>
+    <div id="mFilas" style="display:flex;flex-direction:column;gap:8px"></div>
+    <div style="display:flex;justify-content:space-between;align-items:center"><span class="sub" id="mUlt"></span><button class="link" id="mDeshacer">Deshacer</button></div>
+    <div class="sub" style="text-align:center">Tocá un número para escribir la cantidad exacta</div>
+  </div>
+  <div class="pie"><button class="cta" id="mListo">Listo · guardar</button></div>
 </section>
 
 <!-- Producto nuevo -->
@@ -240,7 +292,7 @@
   <div class="pie">
     <button class="cta wa" id="loEnviar">Enviar a Jackie por WhatsApp</button>
     <button class="cta ghost" id="loCopiar">Copiar resumen</button>
-    <button class="cta" id="loOtro">Contar otro ingreso</button>
+    <button class="cta" id="loOtro">Volver al inicio</button>
   </div>
 </section>
 
@@ -263,7 +315,7 @@
 <div class="toast" id="toast" hidden></div>
 
 <script type="module">
-import { agregar, cajasTexto, mover, resumenWhatsApp, sospechosa, totales } from "./ingreso-calc.js";
+import { agregar, cajasTexto, colorDe, etiquetasMulti, mover, resumenWhatsApp, sospechosa, totales } from "./ingreso-calc.js";
 import { sb, SUPABASE_URL } from "../proveedores/app.js";
 
 const $ = (id) => document.getElementById(id);
@@ -327,8 +379,7 @@ async function entrar() {
   try {
     const r = await api("/ingresar");
     quien = r.quien;
-    irBuscar();
-    if (borrador.ingreso_id) toast("Hay un ingreso que no terminó de cargarse: andá a «Ver lo contado» → Revisar y cargar.", 5000);
+    irInicio();
   } catch (err) {
     if (err.message === "clave") return;
     $("lEstado").hidden = true; $("lError").hidden = false; $("lError").textContent = "No se pudo conectar. Revisá la conexión y volvé a abrir la app.";
@@ -337,7 +388,17 @@ async function entrar() {
 
 // ─── Buscar ─────────────────────────────────────────────────────
 let busca = { ctrl: null, t: null, ultimos: [] };
-function irBuscar() { ver("vBuscar"); pintarPie(); pintarRecientes(); contarPendientes(); setTimeout(() => $("q").focus(), 50); }
+function irBuscar() { ver("vBuscar"); pintarPie(); pintarRecientes(); pintarSel(); setTimeout(() => $("q").focus(), 50); }
+function irInicio() {
+  ver("vInicio");
+  $("iQuien").textContent = quien;
+  const t = totales(borrador.items), n = t.productos + t.nuevos, u = t.unidades + t.unidadesNuevas;
+  $("iNuevoT").textContent = borrador.ingreso_id ? "Terminar de cargar el ingreso" : n ? "Seguir con el ingreso" : "Cargar un nuevo ingreso";
+  $("iNuevoS").textContent = borrador.ingreso_id ? "Quedó a medio cargar en Ecomm-App" : n ? `Llevás ${n} ${n === 1 ? "producto" : "productos"} · ${u} u. contadas` : "Contá lo que llegó y se suma a Ecomm-App";
+  contarPendientes();
+}
+$("iNuevo").onclick = () => (borrador.ingreso_id ? irLista() : irBuscar());
+$("bInicio").onclick = () => irInicio();
 function pintarPie() { const t = totales(borrador.items); $("bVerLista").textContent = `Ver lo contado (${t.productos + t.nuevos})`; }
 $("q").oninput = () => { clearTimeout(busca.t); busca.t = setTimeout(buscar, 350); };
 $("q").onkeydown = (e) => { if (e.key === "Enter") { clearTimeout(busca.t); buscar(); e.target.blur(); } };
@@ -351,9 +412,10 @@ async function buscar() {
     const r = await fetch(`${API}/buscar?q=${encodeURIComponent(q)}`, { signal: busca.ctrl.signal, headers: await cabeceras() }).then((x) => x.json());
     if (r.error) throw new Error(r.error);
     busca.ultimos = r.productos;
-    pintarResultados(r.productos, $("resultados"), elegirVariante);
+    pintarResultados(r.productos, $("resultados"), elegirVariante, true);
     const n = r.productos.reduce((s, p) => s + (p.variantes.some((v) => v.coincide) ? p.variantes.filter((v) => v.coincide).length : p.variantes.length), 0);
-    $("qInfo").textContent = n ? `${n} ${n === 1 ? "resultado" : "resultados"} · tocá para contar` : "";
+    $("qInfo").textContent = n ? `${n} ${n === 1 ? "resultado" : "resultados"} · tocá para contar, o tildá ☐ varios para contarlos juntos` : "";
+    pintarSel();
     $("bNuevo1").hidden = n > 0;
     $("recientesBox").hidden = true;
     if (!n) $("resultados").innerHTML = `<div style="text-align:center;padding:10px 0"><div class="nom">No está en Ecomm-App</div><div class="muted" style="font-size:14px">Probá con otra palabra o con el SKU</div></div>`;
@@ -361,29 +423,51 @@ async function buscar() {
 }
 const fondo = (url) => url ? `style="background-image:url('${esc(url)}')"` : "";
 function cantidadContada(sku) { return borrador.items.filter((i) => i.tipo === "existente" && i.sku === sku).reduce((s, i) => s + i.cantidad, 0); }
-function pintarResultados(productos, cont, alElegir) {
+const sel = new Map(); // sku → ítem tildado para contar en simultáneo (sigue entre búsquedas)
+function pintarResultados(productos, cont, alElegir, conCasilla = false) {
   cont.innerHTML = productos.map((p, pi) => `<div class="grupo">
     <div class="cab"><div class="foto" ${fondo(p.imagen)}>${p.imagen ? "" : "📦"}</div><div style="min-width:0"><div class="nom">${esc(p.nombre)}</div><div class="sku">${esc(p.codigo)}</div></div></div>
     ${p.variantes.map((v, vi) => {
       const ya = cantidadContada(v.sku);
       // Si lo buscado nombra un color/medida, se muestran solo esos y el resto detrás de «Ver los otros».
       const oculta = p.variantes.some((x) => x.coincide) && !p.variantes.every((x) => x.coincide) && !v.coincide && !ya;
-      return `<button class="var ${v.coincide ? "coincide" : ""} ${v.combo ? "combo" : ""}" data-p="${pi}" data-v="${vi}" ${oculta ? "data-oculta hidden" : ""}>
+      const tild = conCasilla && sel.has(v.sku);
+      return `<button class="var ${v.coincide ? "coincide" : ""} ${v.combo ? "combo" : ""} ${tild ? "sel" : ""}" data-p="${pi}" data-v="${vi}" ${oculta && !tild ? "data-oculta hidden" : ""}>
+        ${conCasilla && !v.combo ? `<span class="ck ${tild ? "on" : ""}" data-ck aria-label="Tildar para contar junto con otros">${tild ? "✓" : ""}</span>` : ""}
         <span><span class="tag">${esc(v.variante || "Única")}</span> <span class="sku">${esc(v.sku)}</span>
         ${v.combo ? `<div class="sku">Combo: contá cada producto por separado</div>` : ""}</span>
         <span class="q">${ya ? `<span class="num" style="color:var(--ok)">${ya}</span>` : `<span class="sku">hay ${v.stock ?? "—"}</span>`}</span></button>`;
     }).join("")}${(() => { const n = p.variantes.filter((x) => x.coincide).length; const resto = p.variantes.length - n;
       return n && resto && !p.variantes.every((x) => x.coincide) ? `<button class="var otros" style="justify-content:center;color:var(--soft);font-weight:600">Ver los otros ${resto} ${resto === 1 ? "color/medida" : "colores/medidas"}</button>` : ""; })()}</div>`).join("");
   cont.querySelectorAll(".otros").forEach((b) => b.onclick = () => { b.parentElement.querySelectorAll("[data-oculta]").forEach((x) => (x.hidden = false)); b.remove(); });
-  cont.querySelectorAll(".var:not(.otros)").forEach((b) => b.onclick = () => {
+  cont.querySelectorAll(".var:not(.otros)").forEach((b) => b.onclick = (e) => {
     const p = productos[+b.dataset.p], v = p.variantes[+b.dataset.v];
     if (v.combo) { toast("Es un combo: contá cada producto que lo forma por separado.", 3000); return; }
+    if (conCasilla && (e.target.closest("[data-ck]") || sel.size)) { // con algo tildado, tocar la fila también tilda
+      if (sel.has(v.sku)) sel.delete(v.sku);
+      else if (sel.size >= 12) { toast("Hasta 12 a la vez"); return; }
+      else sel.set(v.sku, itemDe(p, v));
+      const ck = b.querySelector("[data-ck]"), on = sel.has(v.sku);
+      b.classList.toggle("sel", on); ck.classList.toggle("on", on); ck.textContent = on ? "✓" : "";
+      pintarSel(); return;
+    }
     alElegir(p, v);
   });
 }
-function elegirVariante(p, v) {
-  abrirContar({ tipo: "existente", sku: v.sku, variant_id: v.variant_id, nombre: p.nombre, variante: v.variante, codigo_madre: p.codigo, imagen: v.imagen || p.imagen, cantidad: 0 });
+const itemDe = (p, v) => ({ tipo: "existente", sku: v.sku, variant_id: v.variant_id, nombre: p.nombre, variante: v.variante, codigo_madre: p.codigo, imagen: v.imagen || p.imagen, cantidad: 0 });
+function elegirVariante(p, v) { abrirContar(itemDe(p, v)); }
+function pintarSel() {
+  $("selBox").hidden = !sel.size;
+  $("bMulti").textContent = sel.size === 1 ? "Contar el tildado" : `Contar los ${sel.size} juntos`;
+  $("qInfo").textContent = sel.size ? `${sel.size} tildado${sel.size === 1 ? "" : "s"} · podés buscar otro y seguir tildando` : $("qInfo").textContent;
 }
+$("bSelLimpiar").onclick = () => { sel.clear(); pintarSel(); buscar(); };
+$("bMulti").onclick = () => {
+  if (borrador.ingreso_id) { toast("Este ingreso ya se guardó: terminá de cargarlo antes de sumar más.", 4000); irLista(); return; }
+  const items = [...sel.values()];
+  if (items.length === 1) { sel.clear(); pintarSel(); abrirContar(items[0]); return; }
+  abrirMulti(items);
+};
 function pintarRecientes() {
   const r = leer(K.recientes, []);
   $("recientesBox").hidden = !r.length || $("q").value.trim().length >= 2;
@@ -466,6 +550,78 @@ $("cListo").onclick = () => {
   }
   if (cont.total) { borrador.items = agregar(borrador.items, it); guardarBorrador(); sumarReciente(it); toast(`✓ ${it.nombre.slice(0, 30)}: ${cont.total}`); }
   $("q").value = ""; $("resultados").innerHTML = ""; $("qInfo").textContent = ""; $("bNuevo1").hidden = true;
+  irBuscar();
+};
+
+// ─── Contar en simultáneo ───────────────────────────────────────
+// Una caja con mix: se abre y se toca el + de la variante que sale. Un solo «de a cuánto» para todas.
+let multi = null; // { filas: [{ item, etq, color, total, caja }], paso, otro, hist: [{ i, d }] }
+function abrirMulti(items) {
+  const etq = etiquetasMulti(items);
+  multi = { filas: items.map((item, i) => ({ item, etq: etq[i], color: colorDe(etq[i]) || colorDe(item.variante), total: 0 })), paso: 1, otro: false, hist: [] };
+  $("mOtro").value = "";
+  ver("vMulti"); pintarMulti();
+}
+function pasoMulti() { if (!multi.otro) return multi.paso; const n = Math.round(Number($("mOtro").value)); return n >= 2 ? n : 0; }
+function pintarMulti() {
+  const p = pasoMulti(), total = multi.filas.reduce((s, f) => s + f.total, 0), u = multi.hist[multi.hist.length - 1];
+  const varios = new Set(multi.filas.map((f) => f.item.codigo_madre || f.item.nombre)).size > 1; // productos distintos: se nombra cada uno
+  $("mTotal").textContent = `Total ${total} u.`;
+  $("mPasos").innerHTML = [1, 2, 6, 10, 12].map((n) => `<button class="chip ${!multi.otro && multi.paso === n ? "on" : ""}" data-n="${n}">${n}</button>`).join("") + `<button class="chip ${multi.otro ? "on" : ""}" data-n="x">Otro</button>`;
+  $("mPasos").querySelectorAll("button").forEach((b) => b.onclick = () => {
+    if (b.dataset.n === "x") { multi.otro = true; pintarMulti(); setTimeout(() => $("mOtro").focus(), 0); }
+    else { multi.otro = false; multi.paso = +b.dataset.n; pintarMulti(); }
+  });
+  $("mOtroBox").hidden = !multi.otro;
+  $("mFilas").innerHTML = multi.filas.map((f, i) => `<div class="mfila ${u && u.i === i ? "ult" : ""}">
+      ${f.color ? `<span class="mdot" style="background:${f.color}"></span>` : ""}
+      <div style="flex:1;min-width:0"><div class="metq">${esc(f.etq)}</div><div class="sku">${esc(f.item.sku)}</div>${varios ? `<div class="sku mprod">${esc(f.item.nombre)}</div>` : ""}</div>
+      <button class="mnum" data-n="${i}" aria-label="Escribir la cantidad de ${esc(f.etq)}">${f.total}</button>
+      <button class="mmenos" data-m="${i}" aria-label="Restar a ${esc(f.etq)}">−</button>
+      <button class="mmas" data-p="${i}" aria-label="Sumar a ${esc(f.etq)}">+${p || ""}</button></div>`).join("");
+  $("mFilas").querySelectorAll("[data-p]").forEach((b) => b.onclick = () => tocarMulti(+b.dataset.p, 1));
+  $("mFilas").querySelectorAll("[data-m]").forEach((b) => b.onclick = () => tocarMulti(+b.dataset.m, -1));
+  $("mFilas").querySelectorAll("[data-n]").forEach((b) => b.onclick = () => {
+    const f = multi.filas[+b.dataset.n], v = prompt(`¿Cuántas de ${f.etq} en total?`, String(f.total));
+    if (v == null) return;
+    const n = Math.round(Number(v));
+    if (!Number.isFinite(n) || n < 0) { toast("Escribí un número"); return; }
+    multi.hist.push({ i: +b.dataset.n, d: n - f.total }); f.total = n; pintarMulti();
+  });
+  $("mUlt").textContent = u ? `Último: ${u.d > 0 ? "+" : ""}${u.d} ${multi.filas[u.i].etq}` : "";
+  const con = multi.filas.filter((f) => f.total).length;
+  $("mListo").textContent = total ? `Listo · guardar ${con} ${con === 1 ? "producto" : "productos"} (${total} u.)` : "Listo · guardar";
+}
+$("mOtro").oninput = pintarMulti;
+function tocarMulti(i, signo) {
+  const p = pasoMulti();
+  if (!p) { toast("Escribí de a cuántas suma cada toque"); $("mOtro").focus(); return; }
+  const f = multi.filas[i], antes = f.total; f.total = mover(f.total, p, signo);
+  if (p > 1 && signo > 0) f.caja = p; // el tamaño de caja es de cada fila
+  if (f.total !== antes) { multi.hist.push({ i, d: f.total - antes }); if (navigator.vibrate) navigator.vibrate(25); }
+  pintarMulti();
+}
+$("mDeshacer").onclick = () => { const u = multi.hist.pop(); if (!u) return; multi.filas[u.i].total -= u.d; pintarMulti(); };
+$("mVolver").onclick = () => {
+  const total = multi.filas.reduce((s, f) => s + f.total, 0);
+  if (total && !confirm(`¿Salir sin guardar las ${total} unidades contadas?`)) return;
+  irBuscar();
+};
+$("mListo").onclick = () => {
+  if (borrador.ingreso_id) { toast("Este ingreso ya se guardó: terminá de cargarlo antes de sumar más.", 4000); irLista(); return; }
+  const contadas = multi.filas.filter((f) => f.total);
+  if (!contadas.length) { toast("No contaste nada todavía"); return; }
+  const cajas = leer(K.cajas, {});
+  for (const f of contadas) {
+    const caja = f.caja || null;
+    const it = { ...f.item, cantidad: f.total, por_caja: caja };
+    borrador.items = agregar(borrador.items, it);
+    sumarReciente(it);
+    if (caja) cajas[it.sku] = caja;
+  }
+  guardar(K.cajas, cajas); guardarBorrador();
+  toast(`✓ ${contadas.length} productos · ${contadas.reduce((s, f) => s + f.total, 0)} u.`);
+  sel.clear(); $("q").value = ""; $("resultados").innerHTML = ""; $("qInfo").textContent = ""; $("bNuevo1").hidden = true;
   irBuscar();
 };
 
@@ -654,7 +810,7 @@ async function compartir(estado, fotosLocales) {
 }
 $("loEnviar").onclick = () => ultimo && compartir(ultimo.estado, ultimo.fotosLocales);
 $("loCopiar").onclick = async () => { if (!ultimo) return; try { await navigator.clipboard.writeText(textoResumen(ultimo.estado, true)); toast("Resumen copiado"); } catch { toast("No se pudo copiar"); } };
-$("loOtro").onclick = () => { $("q").value = ""; $("resultados").innerHTML = ""; irBuscar(); };
+$("loOtro").onclick = () => { $("q").value = ""; $("resultados").innerHTML = ""; irInicio(); };
 
 // ─── Pendientes de alta ─────────────────────────────────────────
 async function contarPendientes() {
@@ -690,7 +846,7 @@ $("bPend").onclick = async () => {
     try { await api(`/pendientes/${p.id}/descartar`, { method: "POST", body: "{}" }); $("bPend").onclick(); } catch (e) { toast(e.message); }
   });
 };
-$("peVolver").onclick = () => irBuscar();
+$("peVolver").onclick = () => irInicio();
 
 // ─── Ingresos (historial) ───────────────────────────────────────
 $("bHist").onclick = async () => {
@@ -718,7 +874,7 @@ function terminarHistorial(estado) {
   $("loResumen").textContent = textoResumen(estado, true);
   ver("vListo");
 }
-$("hiVolver").onclick = () => irBuscar();
+$("hiVolver").onclick = () => irInicio();
 
 // ─── Arranque ───────────────────────────────────────────────────
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});

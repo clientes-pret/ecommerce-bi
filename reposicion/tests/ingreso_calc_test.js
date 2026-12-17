@@ -46,3 +46,17 @@ Deno.test("resumen para WhatsApp: cargado, altas y errores separados", () => {
   assertStringIncludes(t, "*No se cargaron, revisar:*\n• COMBO (X1): 2 — Es un combo");
   assertStringIncludes(t, "Remito: 2 fotos");
 });
+
+import { etiquetasMulti, colorDe } from "../dashboard/ingreso/ingreso-calc.js";
+Deno.test("contar juntos: en grande va lo que distingue a cada variante", () => {
+  const mismo = [{ nombre: "CORTINA BLACKOUT 140X220", variante: "BLANCO", sku: "CB1BL" }, { nombre: "CORTINA BLACKOUT 140X220", variante: "GRIS", sku: "CB1GR" }];
+  if (JSON.stringify(etiquetasMulti(mismo)) !== '["BLANCO","GRIS"]') throw new Error(JSON.stringify(etiquetasMulti(mismo)));
+  const medidas = [{ nombre: "CORTINA BLACKOUT 140X220", variante: "BLANCO", sku: "A" }, { nombre: "CORTINA BLACKOUT 140X160", variante: "BLANCO", sku: "B" }];
+  if (JSON.stringify(etiquetasMulti(medidas)) !== '["140X220 BLANCO","140X160 BLANCO"]') throw new Error(JSON.stringify(etiquetasMulti(medidas)));
+  const mezcla = [{ nombre: "CORTINA BLACK OUT CITY BLANCO", variante: "BLANCO", sku: "C1" }, { nombre: "CORTINA BLACK OUT CITY BLANCO", variante: "GRISOSCURO", sku: "C2" },
+    { nombre: "CORTINAS BLACK OUT LISO JEAN CARTIER", variante: "GRISCLARO", sku: "J1" }, { nombre: "CORTINA BLACKOUT 220 PRET", variante: "CORTINA BLACKOUT 220", sku: "P220" }];
+  if (JSON.stringify(etiquetasMulti(mezcla)) !== '["BLANCO","GRISOSCURO","GRISCLARO","220 PRET"]') throw new Error(JSON.stringify(etiquetasMulti(mezcla)));
+  const sinNada = [{ nombre: "MANTA", variante: "", sku: "M1" }, { nombre: "MANTA", variante: "", sku: "M2" }];
+  if (JSON.stringify(etiquetasMulti(sinNada)) !== '["M1","M2"]') throw new Error(JSON.stringify(etiquetasMulti(sinNada)));
+  if (colorDe("Visón") !== "#a2907d" || colorDe("140X220") !== null || colorDe("TOALLA GRIS") !== "#8d8f8c" || colorDe("GRISCLARO") !== "#8d8f8c" || colorDe("BLACKOUT 220") !== null) throw new Error("colores");
+});
