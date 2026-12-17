@@ -7,7 +7,7 @@ const igual = (a, b) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new
 Deno.test('cada página pertenece a su sistema', () => {
   const casos = [['proveedores/cashflow', 'gestion'], ['proveedores/recepcion', 'gestion'], ['proveedores/recibir', 'recepcion'], ['proveedores/stock', 'reposicion'],
     ['proveedores/usuarios', null], ['operaciones/mercadolibre', 'mercadolibre'], ['operaciones/empaquetado', 'operaciones'], ['kits/index', 'kits'],
-    ['logistica/zonas', 'logistica'], ['marketing/tareas', 'marketing'], ['usuarios/index', null]];
+    ['logistica/zonas', 'logistica'], ['ingreso/index', 'ingreso'], ['marketing/tareas', 'marketing'], ['usuarios/index', null]];
   for (const [r, s] of casos) igual([r, sistemaDePagina(`/ecommerce-bi/${r}.html`)], [r, s]);
 });
 

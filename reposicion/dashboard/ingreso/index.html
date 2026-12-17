@@ -108,12 +108,12 @@
     <img src="icon-192.png" alt="" width="84" height="84" style="border-radius:22px">
     <div class="dp" style="font-size:34px;text-align:center;line-height:1">Ingreso de<br>mercadería</div>
     <div style="color:#c8d0cb;text-align:center">Contá lo que llegó y se carga solo en Ecomm-App</div>
-    <form id="fLogin" style="width:100%;display:flex;flex-direction:column;gap:10px;margin-top:8px">
-      <input id="lNombre" class="campo" placeholder="Tu nombre" autocomplete="name" style="background:#1b231f;border-color:#3a443e;color:#fff">
-      <input id="lClave" class="campo" type="password" placeholder="Contraseña del depósito" autocomplete="current-password" style="background:#1b231f;border-color:#3a443e;color:#fff">
+    <div style="width:100%;display:flex;flex-direction:column;gap:10px;margin-top:8px">
       <div class="aviso rojo" id="lError" hidden></div>
-      <button class="cta ok" type="submit">Empezar a contar</button>
-    </form>
+      <div style="color:#c8d0cb;text-align:center" id="lEstado">Entrando…</div>
+      <button class="cta ok" id="lEntrar" hidden>Entrar con mi cuenta</button>
+      <button class="link" id="lOtra" hidden style="color:#c8d0cb;align-self:center">Entrar con otra cuenta</button>
+    </div>
   </div>
 </section>
 
@@ -262,21 +262,27 @@
 <input type="file" id="archivo" accept="image/*" capture="environment" hidden>
 <div class="toast" id="toast" hidden></div>
 
-<script src="../config.js"></script>
 <script type="module">
 import { agregar, cajasTexto, mover, resumenWhatsApp, sospechosa, totales } from "./ingreso-calc.js";
+import { sb, SUPABASE_URL } from "../proveedores/app.js";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const params = new URLSearchParams(location.search);
-const API = params.get("api") || String(window.REPOSICION_API_URL || "").replace(/reposicion-api$/, "ingreso-api");
-const K = { quien: "ingreso_quien", clave: "ingreso_clave", borrador: "ingreso_borrador", cajas: "ingreso_cajas", recientes: "ingreso_recientes" };
+const API = params.get("api") || `${SUPABASE_URL}/functions/v1/ingreso-api`;
+// Login de todo el ecosistema (Google); vuelve acá después de entrar.
+const LOGIN = "../proveedores/index.html?volver=ingreso/index.html";
+const K = { borrador: "ingreso_borrador", cajas: "ingreso_cajas", recientes: "ingreso_recientes" };
 const PASOS = [1, 6, 10, 12];
 const leer = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } };
 const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
 const nuevoId = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
 
-let quien = leer(K.quien, ""), clave = leer(K.clave, "");
+let quien = "";
+async function cabeceras() {
+  const { data } = await sb.auth.getSession(); // renueva la sesión si venció
+  return data.session ? { Authorization: `Bearer ${data.session.access_token}` } : {};
+}
 let borrador = leer(K.borrador, null) || { client_id: nuevoId(), items: [], proveedor: "", fotos: [] };
 let ultimo = null; // resultado del último ingreso cargado (para compartir)
 
@@ -293,31 +299,41 @@ async function api(path, opciones = {}) {
   let r;
   try {
     r = await fetch(API + path, { ...opciones, signal: AbortSignal.timeout ? AbortSignal.timeout(90_000) : undefined,
-      headers: { "Content-Type": "application/json", "X-App-Password": clave, "X-Quien": encodeURIComponent(quien), ...(opciones.headers || {}) } });
+      headers: { "Content-Type": "application/json", ...(await cabeceras()), ...(opciones.headers || {}) } });
   } catch { throw new Error("Se cortó la conexión."); }
   const b = await r.json().catch(() => ({}));
-  if (r.status === 401) { salir("La contraseña cambió. Volvé a entrar."); throw new Error("clave"); }
+  if (r.status === 401 || r.status === 403) { sinAcceso(r.status, b.error); throw new Error("clave"); }
   if (r.status >= 500) { console.error(b.error); throw new Error("El sistema no respondió bien."); }
   if (!r.ok) throw new Error(b.error || `Error ${r.status}`);
   return b;
 }
 
-// ─── Entrar ─────────────────────────────────────────────────────
-$("fLogin").onsubmit = async (e) => {
-  e.preventDefault();
-  const n = $("lNombre").value.trim(), c = $("lClave").value;
-  if (!n || !c) { $("lError").hidden = false; $("lError").textContent = !n ? "Escribí tu nombre." : "Escribí la contraseña."; return; }
-  quien = n; clave = c;
-  try { await api("/ingresar"); guardar(K.quien, quien); guardar(K.clave, clave); $("lError").hidden = true; irBuscar(); }
-  catch (err) { $("lError").hidden = false; $("lError").textContent = err.message === "clave" ? "Contraseña incorrecta." : "No se pudo conectar. Revisá la conexión."; }
-};
-function salir(motivo) {
-  try { localStorage.removeItem(K.clave); } catch {}
-  clave = ""; $("lNombre").value = quien; $("lClave").value = "";
-  $("lError").hidden = !motivo; $("lError").textContent = motivo || "";
+// ─── Entrar (cuenta de Google del ecosistema) ────────────────────
+function sinAcceso(status, msg) {
   ver("vLogin");
+  $("lEstado").hidden = true;
+  $("lError").hidden = false;
+  $("lError").textContent = status === 403 ? `${msg || "Tu cuenta no tiene acceso."} Pedile a Matías que te lo dé en Usuarios y accesos.` : "Tu sesión se cerró. Volvé a entrar.";
+  $("lEntrar").hidden = status === 403; $("lOtra").hidden = status !== 403;
 }
-$("bSalir").onclick = () => salir();
+$("lEntrar").onclick = () => location.assign(LOGIN);
+$("lOtra").onclick = salir;
+async function salir() { await sb.auth.signOut().catch(() => {}); location.assign(LOGIN); }
+$("bSalir").onclick = () => { if (confirm("¿Salir de tu cuenta? Lo contado queda guardado en este celular.")) salir(); };
+async function entrar() {
+  ver("vLogin");
+  const { data } = await sb.auth.getSession();
+  if (!data.session) return location.replace(LOGIN);
+  try {
+    const r = await api("/ingresar");
+    quien = r.quien;
+    irBuscar();
+    if (borrador.ingreso_id) toast("Hay un ingreso que no terminó de cargarse: andá a «Ver lo contado» → Revisar y cargar.", 5000);
+  } catch (err) {
+    if (err.message === "clave") return;
+    $("lEstado").hidden = true; $("lError").hidden = false; $("lError").textContent = "No se pudo conectar. Revisá la conexión y volvé a abrir la app.";
+  }
+}
 
 // ─── Buscar ─────────────────────────────────────────────────────
 let busca = { ctrl: null, t: null, ultimos: [] };
@@ -332,7 +348,7 @@ async function buscar() {
   busca.ctrl = new AbortController();
   $("qInfo").textContent = "Buscando…";
   try {
-    const r = await fetch(`${API}/buscar?q=${encodeURIComponent(q)}`, { signal: busca.ctrl.signal, headers: { "X-App-Password": clave } }).then((x) => x.json());
+    const r = await fetch(`${API}/buscar?q=${encodeURIComponent(q)}`, { signal: busca.ctrl.signal, headers: await cabeceras() }).then((x) => x.json());
     if (r.error) throw new Error(r.error);
     busca.ultimos = r.productos;
     pintarResultados(r.productos, $("resultados"), elegirVariante);
@@ -706,11 +722,7 @@ $("hiVolver").onclick = () => irBuscar();
 
 // ─── Arranque ───────────────────────────────────────────────────
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
-if (!quien || !clave) { $("lNombre").value = quien || ""; ver("vLogin"); }
-else {
-  irBuscar();
-  if (borrador.ingreso_id) toast("Hay un ingreso que no terminó de cargarse: andá a «Ver lo contado» → Revisar y cargar.", 5000);
-}
+entrar();
 </script>
 </body>
 </html>

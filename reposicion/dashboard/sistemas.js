@@ -16,6 +16,8 @@ export const SISTEMAS = [
   // publicaciones ni configuración, y sin los botones de stock. Lo controla rev-publicar (quienLlama).
   ['revendedores_ventas', 'Revendedores: solo ventas'],
   ['fabricacion', 'Fabricación'],
+  // Contar lo que llega al depósito y sumarlo al stock de Ecomm-App (ingreso/, 17/12/2026). Distinto de «Recepción».
+  ['ingreso', 'Ingreso de mercadería'],
 ];
 
 export const esTotal = (p) => p?.rol === 'dueno' || p?.rol === 'admin';
@@ -28,7 +30,7 @@ const DE_REPOSICION = ['pendientes', 'fechas', 'confirmar', 'ingresos', 'stock']
 export function sistemaDePagina(ruta) {
   const partes = ruta.split('/').filter(Boolean);
   const pagina = (partes.pop() || '').replace(/\.html$/, ''), carpeta = partes.pop();
-  if (carpeta === 'kits' || carpeta === 'logistica' || carpeta === 'marketing' || carpeta === 'revendedores' || carpeta === 'fabricacion') return carpeta;
+  if (carpeta === 'kits' || carpeta === 'logistica' || carpeta === 'marketing' || carpeta === 'revendedores' || carpeta === 'fabricacion' || carpeta === 'ingreso') return carpeta;
   if (carpeta === 'operaciones') return pagina === 'mercadolibre' ? 'mercadolibre' : 'operaciones';
   if (carpeta !== 'proveedores' || pagina === 'usuarios') return null;
   if (pagina === 'recibir') return 'recepcion';

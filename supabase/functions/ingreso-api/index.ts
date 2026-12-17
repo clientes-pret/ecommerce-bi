@@ -5,11 +5,12 @@
 // Ecomm-App (la API no crea productos ni variantes) queda «pendiente de alta» y se carga con un toque cuando alguien
 // lo crea.
 //
-// Entrada: misma contraseña que la app del depósito (secret ARMADO_PASSWORD) o la del tablero (APP_SHARED_PASSWORD),
-// header X-App-Password; el nombre de quien cuenta va en X-Quien. Mueve stock con ECOMMAPP_TOKEN (scope
+// Entrada: con la cuenta de Google del ecosistema (sesión de Supabase en Authorization: Bearer), dueño, admin o con el
+// sistema «ingreso» tildado en Usuarios y accesos (17/12/2026, pedido del usuario; antes era la contraseña del
+// depósito). Quien cuenta = cc_perfiles.nombre. Mueve stock con ECOMMAPP_TOKEN (scope
 // inventario:mover_stock) y la misma rutina que revendedores (_shared/descuento.ts: Idempotency-Key, reintento con la
 // misma clave ante 5xx). Rutas:
-//   GET  /ingresar                        valida la contraseña
+//   GET  /ingresar                        valida la sesión y devuelve el nombre
 //   GET  /buscar?q=                       productos de Ecomm-App agrupados (stock del depósito)
 //   POST /ingresos                        guarda el ingreso (idempotente por client_id) y sus fotos
 //   POST /ingresos/:id/cargar             suma en Ecomm-App lo que falta (por tandas; el celular repite hasta terminar)
@@ -20,6 +21,7 @@
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { moverStock } from "../_shared/descuento.ts";
+import { tieneSistema } from "../_shared/acceso.ts";
 import {
   armarResultados, candidatosAlta, claveItem, estadoIngreso, estadoTrasMovimiento, motivoIngreso,
   type Pendiente, type ProductoEcomm,
@@ -28,11 +30,9 @@ import {
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, X-App-Password, X-Quien",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization, apikey",
 };
 const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
-const APP_PASSWORD = Deno.env.get("APP_SHARED_PASSWORD") ?? "";
-const DEPOSITO_PASSWORD = Deno.env.get("ARMADO_PASSWORD") ?? "";
 const ECOMM_TOKEN = Deno.env.get("ECOMMAPP_TOKEN") ?? "";
 const DEPOSITO = Number(Deno.env.get("INGRESO_WAREHOUSE_ID") ?? 1083);
 const ECOMM = "https://admin.ecomm-app.com/api/v3/public/inventario";
@@ -40,11 +40,20 @@ const BUCKET = "ingreso-fotos";
 const LINK_SEG = 14 * 24 * 3600;
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...CORS, "Content-Type": "application/json" } });
-const autorizado = (req: Request) => {
-  const p = req.headers.get("x-app-password");
-  return !!p && ((!!APP_PASSWORD && p === APP_PASSWORD) || (!!DEPOSITO_PASSWORD && p === DEPOSITO_PASSWORD));
-};
-const quienDe = (req: Request) => decodeURIComponent(req.headers.get("x-quien") ?? "").trim().slice(0, 60) || "depósito";
+// Quién llama: null = sin sesión válida; { ok: false } = sesión sin el sistema.
+const QUIEN = new WeakMap<Request, string>();
+async function quienLlama(req: Request): Promise<{ ok: boolean; nombre: string } | null> {
+  const auth = req.headers.get("authorization") ?? "";
+  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+  if (!token) return null;
+  const { data } = await supabase.auth.getUser(token);
+  const u = data.user;
+  if (!u) return null;
+  const { data: p } = await supabase.from("cc_perfiles").select("nombre,rol,sistemas").eq("id", u.id).maybeSingle();
+  const nombre = String(p?.nombre || u.email?.split("@")[0] || "").slice(0, 60);
+  return { ok: tieneSistema(p, "ingreso"), nombre };
+}
+const quienDe = (req: Request) => QUIEN.get(req) || "depósito";
 
 // ─── Ecomm-App (lectura) ─────────────────────────────────────────────────────
 
@@ -287,12 +296,15 @@ async function postPendienteDescartar(itemId: number, req: Request) {
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
-  if (!autorizado(req)) return json({ error: "Contraseña incorrecta." }, 401);
+  const q = await quienLlama(req).catch((e) => { console.error("No se pudo validar la sesión", e); return null; });
+  if (!q) return json({ error: "Tenés que entrar con tu cuenta." }, 401);
+  if (!q.ok) return json({ error: "Tu cuenta no tiene acceso a Ingreso de mercadería." }, 403);
+  QUIEN.set(req, q.nombre);
   const url = new URL(req.url);
   const path = url.pathname.replace(/^.*\/ingreso-api/, "") || "/";
   try {
     let m: RegExpMatchArray | null;
-    if (req.method === "GET" && path === "/ingresar") return json({ ok: true, deposito: DEPOSITO });
+    if (req.method === "GET" && path === "/ingresar") return json({ ok: true, deposito: DEPOSITO, quien: q.nombre });
     if (req.method === "GET" && path === "/buscar") return await getBuscar(url);
     if (req.method === "POST" && path === "/ingresos") return await postIngreso(req);
     if (req.method === "GET" && path === "/ingresos") return await getIngresos(url);
