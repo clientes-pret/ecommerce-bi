@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#17201b">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Ingreso">
@@ -24,10 +24,12 @@
     color-scheme: light;
   }
   * { box-sizing: border-box; }
-  html, body { height: 100%; }
+  html, body { height: 100%; touch-action: manipulation; } /* sin zoom por doble toque al contar rápido */
+  button, a, input { touch-action: manipulation; }
   body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 16px;
     -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
   button, input { font: inherit; color: inherit; }
+  input, textarea { font-size: max(16px, 1em); } /* el iPhone agranda la pantalla al tocar un campo de menos de 16px */
   button { cursor: pointer; }
   [hidden] { display: none !important; }
   .vista { min-height: 100%; display: flex; flex-direction: column; max-width: 560px; margin: 0 auto;
@@ -97,6 +99,10 @@
   .menu { display: flex; gap: 6px; }
   .menu button { background: #fff; border: 2px solid var(--line); border-radius: 999px; padding: 6px 11px; font-size: 13px; font-weight: 600; }
   .toast { position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 12px; font-weight: 600; z-index: 9; max-width: 90%; text-align: center; }
+  .linea { background: var(--card); border-radius: 16px; display: flex; align-items: center; }
+  .linea .card { flex: 1; min-width: 0; background: none; }
+  .quitar { background: none; border: none; color: var(--no); font-size: 22px; width: 52px; align-self: stretch; flex: none; border-left: 1px solid var(--line); }
+  .peligro { background: var(--no); color: #fff; }
   /* Inicio */
   .accion { background: #fff; border: 2px solid var(--line); border-radius: 18px; padding: 18px 16px; display: flex; gap: 14px; align-items: center;
     text-align: left; width: 100%; }
@@ -259,6 +265,8 @@
     <div class="card" id="coNuevos" style="justify-content:space-between;background:var(--warn-soft);color:var(--warn-ink)" hidden></div>
     <div class="card" style="justify-content:space-between"><span class="muted">Depósito</span><b>Depósito Principal</b></div>
     <div id="coAvisos" style="display:flex;flex-direction:column;gap:8px"></div>
+    <div class="sub" style="margin-top:4px">Productos <span class="muted" style="font-weight:500">· 🗑 para sacar uno</span></div>
+    <div id="coItems" style="display:flex;flex-direction:column;gap:6px"></div>
     <div class="sub" style="margin-top:4px">Foto del remito</div>
     <div class="fotos" id="coFotos"></div>
     <div class="sub" style="margin-top:4px">Proveedor (opcional)</div>
@@ -286,6 +294,16 @@
       <div class="dp" id="loTitulo" style="font-size:30px;margin-top:8px">Cargado en Ecomm-App</div>
       <div class="sub" id="loSub"></div></div>
     <div id="loAvisos" style="display:flex;flex-direction:column;gap:8px"></div>
+    <div id="loBorrarBox" hidden style="display:flex;flex-direction:column;gap:8px">
+      <button class="link" id="loBorrar" style="align-self:center;color:var(--no)">🗑 Borrar este ingreso</button>
+      <div id="loBorrarOpc" hidden class="card" style="flex-direction:column;align-items:stretch;gap:8px;border:2px solid var(--no-soft)">
+        <div class="nom" id="loBorrarTxt"></div>
+        <button class="cta peligro" id="loBorrarRestar"></button>
+        <button class="cta ghost" id="loBorrarSolo">Solo sacarlo del historial (el stock queda como está)</button>
+        <button class="link" id="loBorrarNo" style="align-self:center">Cancelar</button>
+        <div class="aviso rojo" id="loBorrarErr" hidden></div>
+      </div>
+    </div>
     <div class="sub">Resumen para Jackie</div>
     <div class="resumen" id="loResumen"></div>
   </div>
@@ -356,7 +374,7 @@ async function api(path, opciones = {}) {
   const b = await r.json().catch(() => ({}));
   if (r.status === 401 || r.status === 403) { sinAcceso(r.status, b.error); throw new Error("clave"); }
   if (r.status >= 500) { console.error(b.error); throw new Error("El sistema no respondió bien."); }
-  if (!r.ok) throw new Error(b.error || `Error ${r.status}`);
+  if (!r.ok) throw new Error((b.error || `Error ${r.status}`) + (b.fallidos?.length ? ` ${b.fallidos.join(" · ")}` : ""));
   return b;
 }
 
@@ -698,27 +716,45 @@ function irLista() {
   const t = totales(borrador.items);
   $("liProd").textContent = t.productos + t.nuevos; $("liUni").textContent = t.unidades + t.unidadesNuevas;
   $("liVacio").hidden = borrador.items.length > 0; $("liSeguir").disabled = !borrador.items.length;
-  $("liItems").innerHTML = borrador.items.map((i, n) => `<button class="card" data-n="${n}" style="border:none;text-align:left;width:100%">
+  pintarLineas($("liItems"), true);
+  $("liSeguir").textContent = borrador.ingreso_id ? "Terminar de cargar" : t.productos ? "Revisar y cargar" : "Revisar y guardar";
+  ver("vLista");
+}
+$("liVolver").onclick = () => irBuscar();
+// Filas de lo contado: tocar = corregir (solo en «Lo contado»), 🗑 = sacarlo.
+function pintarLineas(cont, editable) {
+  cont.innerHTML = borrador.items.map((i, n) => `<div class="linea">
+    <button class="card" data-n="${n}" style="border:none;text-align:left;width:100%" ${editable ? "" : "tabindex='-1'"}>
     <div class="foto" ${fondo(i.imagen || i.foto)}>${i.imagen || i.foto ? "" : "📦"}</div>
     <div style="flex:1;min-width:0"><div class="nom">${esc(i.nombre)}</div>
     <div>${i.tipo === "existente" ? `<span class="tag">${esc(i.variante || "Única")}</span> <span class="sku">${esc(i.sku)}</span>` : `<span class="tag nv">${i.tipo === "variante_nueva" ? "Nuevo color/medida: " + esc(i.variante) : "Producto nuevo"}</span>`}</div>
     <div class="sku">${esc(cajasTexto(i.cantidad, i.por_caja))}${sospechosa(i.cantidad) ? " · ⚠️ revisá" : ""}</div></div>
-    <div class="num">${i.cantidad}</div></button>`).join("");
-  $("liItems").querySelectorAll("button").forEach((b) => b.onclick = () => {
+    <div class="num">${i.cantidad}</div></button>
+    ${borrador.ingreso_id ? "" : `<button class="quitar" data-q="${n}" aria-label="Sacar ${esc(i.nombre)}">🗑</button>`}</div>`).join("");
+  if (editable) cont.querySelectorAll("[data-n]").forEach((b) => b.onclick = () => {
     if (borrador.ingreso_id) { toast("Ya se guardó: no se puede cambiar. Tocá «Revisar y cargar» para terminar.", 4000); return; }
     abrirContar({ ...borrador.items[+b.dataset.n] }, +b.dataset.n);
   });
-  $("liSeguir").textContent = borrador.ingreso_id ? "Terminar de cargar" : "Revisar y cargar";
-  ver("vLista");
+  cont.querySelectorAll("[data-q]").forEach((b) => b.onclick = () => {
+    const it = borrador.items[+b.dataset.q];
+    if (!confirm(`¿Sacar ${it.nombre} ${it.variante || ""} (${it.cantidad} u.) de este ingreso?`)) return;
+    borrador.items.splice(+b.dataset.q, 1); guardarBorrador();
+    if (!borrador.items.length) { irLista(); return; }
+    editable ? irLista() : irConfirmar();
+  });
 }
-$("liVolver").onclick = () => irBuscar();
 $("liSeguir").onclick = () => borrador.ingreso_id ? cargar() : irConfirmar();
 
 // ─── Confirmar y cargar ─────────────────────────────────────────
 function irConfirmar() {
   const t = totales(borrador.items);
-  $("coUni").textContent = t.unidades;
-  $("coProd").textContent = `unidades en ${t.productos} ${t.productos === 1 ? "producto" : "productos"}`;
+  const soloNuevos = !t.productos;
+  $("coUni").previousElementSibling.textContent = soloNuevos ? "Vas a guardar" : "Vas a sumar en Ecomm-App";
+  $("coUni").textContent = soloNuevos ? t.unidadesNuevas : t.unidades;
+  $("coProd").textContent = soloNuevos ? `unidades de ${t.nuevos} ${t.nuevos === 1 ? "producto nuevo" : "productos nuevos"} (quedan pendientes de alta)`
+    : `unidades en ${t.productos} ${t.productos === 1 ? "producto" : "productos"}`;
+  $("coCargar").textContent = soloNuevos ? "Guardar ingreso" : t.nuevos ? "Guardar y cargar en Ecomm-App" : "Cargar en Ecomm-App";
+  pintarLineas($("coItems"), false);
   $("coNuevos").hidden = !t.nuevos;
   $("coNuevos").innerHTML = `<span>Nuevos, quedan pendientes de alta</span><b>${t.nuevos} · ${t.unidadesNuevas} u.</b>`;
   const raras = borrador.items.filter((i) => sospechosa(i.cantidad));
@@ -779,7 +815,8 @@ function terminar(estado) {
   const mal = its.filter((i) => i.tipo === "existente" && i.estado !== "cargado");
   const nuevos = its.filter((i) => i.tipo !== "existente");
   $("loIcono").style.background = mal.length ? "var(--warn-ink)" : "var(--ok)"; $("loIcono").textContent = mal.length ? "!" : "✓";
-  $("loTitulo").textContent = mal.length ? "Cargado con problemas" : "Cargado en Ecomm-App";
+  $("loTitulo").textContent = mal.length ? "Cargado con problemas" : ok.length ? "Cargado en Ecomm-App" : "Ingreso guardado";
+  $("loBorrarBox").hidden = true;
   $("loSub").textContent = `${ok.reduce((s, i) => s + i.cantidad, 0)} unidades · ${ok.length} ${ok.length === 1 ? "producto" : "productos"} · ingreso #${estado.ingreso.id}`;
   $("loAvisos").innerHTML = [
     mal.length ? `<div class="aviso rojo">⚠️ <span>${mal.length} no se cargaron: ${mal.map((i) => esc(`${i.nombre} ${i.variante || ""} — ${i.detalle || ""}`)).join("; ")}</span></div>` : "",
@@ -872,8 +909,34 @@ function terminarHistorial(estado) {
   $("loAvisos").innerHTML = estado.ingreso.fotos.map((u, n) => `<a href="${esc(u)}" target="_blank" class="link">Ver remito ${n + 1}</a>`).join(" ")
     + (estado.ingreso.estado === "cargando" ? `<div class="aviso amar">Este ingreso quedó sin terminar de cargar.</div>` : "");
   $("loResumen").textContent = textoResumen(estado, true);
+  $("loBorrarBox").hidden = false; $("loBorrarOpc").hidden = true; $("loBorrar").hidden = false;
   ver("vListo");
 }
+// Borrar un ingreso pasado: con lo sumado en Ecomm-App se puede restar o dejarlo.
+$("loBorrar").onclick = () => {
+  const e = ultimo.estado, cargadas = e.items.filter((i) => ["cargado", "cargado_alta"].includes(i.estado));
+  const u = cargadas.reduce((s, i) => s + i.cantidad, 0);
+  $("loBorrar").hidden = true; $("loBorrarOpc").hidden = false; $("loBorrarErr").hidden = true;
+  $("loBorrarTxt").textContent = u ? `Este ingreso sumó ${u} u. en Ecomm-App. ¿Las restamos?` : `¿Borrar el ingreso #${e.ingreso.id}?`;
+  $("loBorrarRestar").textContent = u ? `Borrar y restar las ${u} u. de Ecomm-App` : "Borrar";
+  $("loBorrarRestar").dataset.restar = u ? "1" : "";
+  $("loBorrarSolo").hidden = !u;
+};
+$("loBorrarNo").onclick = () => { $("loBorrarOpc").hidden = true; $("loBorrar").hidden = false; };
+async function borrarIngreso(restar) {
+  const id = ultimo.estado.ingreso.id;
+  $("loBorrarRestar").disabled = $("loBorrarSolo").disabled = true; $("loBorrarErr").hidden = true;
+  try {
+    await api(`/ingresos/${id}/borrar`, { method: "POST", body: JSON.stringify({ restar }) });
+    toast(restar ? `Ingreso #${id} borrado y stock restado` : `Ingreso #${id} borrado`);
+    $("bHist").onclick();
+  } catch (err) {
+    if (err.message === "clave") return;
+    $("loBorrarErr").hidden = false; $("loBorrarErr").textContent = err.message;
+  } finally { $("loBorrarRestar").disabled = $("loBorrarSolo").disabled = false; }
+}
+$("loBorrarRestar").onclick = () => borrarIngreso(!!$("loBorrarRestar").dataset.restar);
+$("loBorrarSolo").onclick = () => borrarIngreso(false);
 $("hiVolver").onclick = () => irInicio();
 
 // ─── Arranque ───────────────────────────────────────────────────

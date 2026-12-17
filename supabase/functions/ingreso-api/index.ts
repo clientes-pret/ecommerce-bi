@@ -18,6 +18,7 @@
 //   GET  /pendientes                      pendientes de alta con las variantes de Ecomm-App que pueden ser
 //   POST /pendientes/:item/cargar {sku}   suma el pendiente en ese SKU
 //   POST /pendientes/:item/descartar      lo saca de pendientes (se contó por error)
+//   POST /ingresos/:id/borrar {restar}    lo saca del historial; con restar, antes resta en Ecomm-App lo que sumó
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { moverStock } from "../_shared/descuento.ts";
@@ -196,6 +197,36 @@ async function postCargar(id: number) {
   return await responderIngreso(id, true);
 }
 
+// Borrar un ingreso pasado. Con restar=true primero resta en Ecomm-App lo que se había sumado (cada línea con su
+// propia clave: reintentar no resta dos veces). Si alguna resta no se puede (ej. ya se vendió y quedaría negativo),
+// no se borra y se avisa cuáles; lo que sí se restó queda marcado.
+async function postBorrar(id: number, req: Request) {
+  const { restar } = await req.json().catch(() => ({})) as { restar?: boolean };
+  const quien = quienDe(req);
+  const { data: ing } = await supabase.from("ingresos").select("id,borrado_at").eq("id", id).maybeSingle();
+  if (!ing) return json({ error: "No existe ese ingreso." }, 404);
+  if (ing.borrado_at) return json({ ok: true, ya: true });
+  if (restar) {
+    const { data: its } = await supabase.from("ingreso_items").select("id,sku,sku_cargado,nombre,variante,cantidad,estado,restado_at")
+      .eq("ingreso_id", id).in("estado", ["cargado", "cargado_alta"]).is("restado_at", null).order("id");
+    const fallidos: string[] = [];
+    for (const it of its ?? []) {
+      const sku = it.sku_cargado || it.sku;
+      const m = await moverStock(ECOMM_TOKEN, { sku, cantidad: -it.cantidad, warehouseId: DEPOSITO, clave: `ingreso-borrar-${it.id}`, motivo: `Ingreso de mercadería #${id} borrado por ${quien}` });
+      if (m.res.resultado === "aplicada" || m.res.resultado === "aplicada_parcial") { // parcial: restó hasta dejarlo en 0
+        await supabase.from("ingreso_items").update({ restado_at: new Date().toISOString(), restado_respuesta: m.cuerpo }).eq("id", it.id);
+      } else {
+        const t = estadoTrasMovimiento(m.res, m.codigoError);
+        fallidos.push(`${it.nombre}${it.variante ? " " + it.variante : ""} (${sku}): ${t.detalle ?? "Ecomm-App no respondió"}`);
+      }
+    }
+    if (fallidos.length) return json({ error: "No se pudo restar todo en Ecomm-App, así que el ingreso no se borró.", fallidos }, 409);
+  }
+  await supabase.from("ingreso_items").update({ estado: "descartado", detalle: `Ingreso borrado por ${quien}` }).eq("ingreso_id", id).eq("estado", "pendiente_alta");
+  await supabase.from("ingresos").update({ borrado_at: new Date().toISOString(), borrado_por: quien, stock_restado: !!restar }).eq("id", id);
+  return json({ ok: true });
+}
+
 async function responderIngreso(id: number, actualizarEstado = false) {
   const { data: ing } = await supabase.from("ingresos").select("*").eq("id", id).maybeSingle();
   if (!ing) return json({ error: "No existe ese ingreso." }, 404);
@@ -219,7 +250,7 @@ async function responderIngreso(id: number, actualizarEstado = false) {
 async function getIngresos(url: URL) {
   const dias = Math.min(60, Math.max(1, Number(url.searchParams.get("dias") ?? 7)));
   const desde = new Date(Date.now() - dias * 86400_000).toISOString();
-  const { data: ings } = await supabase.from("ingresos").select("id,quien,proveedor,creado_at,estado,fotos").gte("creado_at", desde).order("id", { ascending: false }).limit(100);
+  const { data: ings } = await supabase.from("ingresos").select("id,quien,proveedor,creado_at,estado,fotos").gte("creado_at", desde).is("borrado_at", null).order("id", { ascending: false }).limit(100);
   const ids = (ings ?? []).map((i) => i.id);
   const { data: items } = ids.length
     ? await supabase.from("ingreso_items").select("ingreso_id,tipo,cantidad,estado").in("ingreso_id", ids)
@@ -310,6 +341,7 @@ Deno.serve(async (req) => {
     if (req.method === "GET" && path === "/ingresos") return await getIngresos(url);
     if ((m = path.match(/^\/ingresos\/(\d+)$/)) && req.method === "GET") return await responderIngreso(Number(m[1]));
     if ((m = path.match(/^\/ingresos\/(\d+)\/cargar$/)) && req.method === "POST") return await postCargar(Number(m[1]));
+    if ((m = path.match(/^\/ingresos\/(\d+)\/borrar$/)) && req.method === "POST") return await postBorrar(Number(m[1]), req);
     if (req.method === "GET" && path === "/pendientes") return await getPendientes();
     if ((m = path.match(/^\/pendientes\/(\d+)\/cargar$/)) && req.method === "POST") return await postPendienteCargar(Number(m[1]), req);
     if ((m = path.match(/^\/pendientes\/(\d+)\/descartar$/)) && req.method === "POST") return await postPendienteDescartar(Number(m[1]), req);
