@@ -2,10 +2,11 @@
 //
 // Solo toca productos asignados a una estrategia que tenga prendido «Reajustar solo» (config.auto). Las cuentas y las
 // protecciones son las de la función marketing-api (nucleo.ts). Frenos: datos de visitas al día, tope por vuelta, no
-// pisa precios tocados a mano ni cambios deshechos, no toca variantes sin stock.
+// pisa precios tocados a mano ni cambios deshechos; a las variantes sin stock solo les iguala el precio de su medida.
 //
 //   deno run -A reposicion/mkt_precio_auto.ts             → simula (no escribe); muestra cantidades
 //   deno run -A reposicion/mkt_precio_auto.ts --aplicar   → escribe, solo si hoy toca (--forzar: aunque no toque)
+//   --solo-sin-stock: solo iguala los colores sin stock al precio de su medida (se suma a cualquiera de arriba).
 //   deno run -A reposicion/mkt_precio_auto.ts --aplicar --pedidos → atiende los «Reajustar ahora» de la pantalla
 //       (mkt_precio_auto_pedidos en estado «pedido»): solo esas estrategias, tengan o no el automático prendido.
 //
@@ -16,6 +17,7 @@ import { automatico, DIAS_AUTO, type Ultimo } from "../supabase/functions/market
 import { deps } from "../supabase/functions/marketing-api/tienda.ts";
 import { frenoDeDatos, tocaHoy } from "./mkt_precio_auto_core.ts";
 
+const soloSinStock = Deno.args.includes("--solo-sin-stock"); // solo iguala colores sin stock al precio de su medida
 const aplicar = Deno.args.includes("--aplicar"), forzar = Deno.args.includes("--forzar"), conPedidos = Deno.args.includes("--pedidos");
 if (aplicar && !forzar && !conPedidos && !tocaHoy(new Date(), DIAS_AUTO)) { console.log("Hoy no toca reajustar."); Deno.exit(0); }
 
@@ -82,7 +84,7 @@ for (const e of estrategias) {
   const lote = crypto.randomUUID();
   const quien = ids.length ? `Automático (pedido por ${pedidos.find((p) => ids.includes(p.id))?.pedido_nombre || "—"})` : undefined;
   try {
-    const r = await automatico(deps(sb, sb), { estrategia_id: e.id, lote, productos, ultimos, escribir: aplicar, quien });
+    const r = await automatico(deps(sb, sb), { estrategia_id: e.id, lote, productos, ultimos, escribir: aplicar, quien, soloSinStock });
     errores += r.errores;
     await terminar(ids, "listo", { resumen: r, lote: r.cambiados ? lote : null });
     if (!aplicar) console.log(e.nombre, r);

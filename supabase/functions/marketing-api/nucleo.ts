@@ -260,8 +260,8 @@ export function planesAutomaticos(p: Producto, config: any, medios: any[], col: 
     if (!grupos.has(v.medida)) grupos.set(v.medida, []);
     grupos.get(v.medida)!.push(v);
   }
-  for (const g of grupos.values()) {
-    if (g.length < 2) continue;
+  const precioDe = new Map<string, any>(); // precio final de cada medida (el de sus variantes con stock)
+  for (const [medida, g] of grupos) {
     const fin = (v: Variante) => { const n = pasos.get(v.id); return n.promo ?? n.lista; };
     let base = pasos.get(g.reduce((a, v) => (fin(v) < fin(a) ? v : a)).id);
     const piso = pisoSinPerdida(g, config, medios), finBase = base.promo ?? base.lista;
@@ -269,11 +269,20 @@ export function planesAutomaticos(p: Producto, config: any, medios: any[], col: 
       const lista = Math.max(listaPara(piso, { lista: base.lista, usaML: base.usa_ml, mlListaBase: base.ml_lista_base }, config), piso);
       base = { ...base, lista, promo: lista > piso ? piso : null };
     }
+    precioDe.set(medida, base);
+    if (g.length < 2) continue;
     for (const v of g) {
       const n = pasos.get(v.id);
       if (igual(n.lista, base.lista) && igual(n.promo, base.promo)) continue;
       pasos.set(v.id, { ...n, lista: base.lista, promo: base.promo, cambia: !(igual(v.precio, base.lista) && igual(v.promo, base.promo)), unificado: true });
     }
+  }
+  // Sin stock (18/12/2026, pedido del usuario): toman el precio de los colores con stock de su medida, para que toda la
+  // publicación se vea igual. Si ningún color de esa medida tiene stock, no se tocan (como antes).
+  for (const v of p.variantes) {
+    const n = pasos.get(v.id), base = v.medida == null ? null : precioDe.get(v.medida);
+    if (!(v.stock !== null && v.stock <= 0) || !base || n.motivo) continue;
+    pasos.set(v.id, { ...n, lista: base.lista, promo: base.promo, cambia: !(igual(v.precio, base.lista) && igual(v.promo, base.promo)), unificado: true, igualaSinStock: true });
   }
   return pasos;
 }
@@ -293,6 +302,7 @@ export async function automatico(
   pedido: {
     estrategia_id: number; lote: string; productos: { product_id: number; color: string }[]; ultimos: Map<number, Ultimo>; escribir: boolean;
     quien?: string; // nombre en el historial (por defecto «Automático»)
+    soloSinStock?: boolean; // solo iguala colores sin stock al precio de su medida (no mueve los que tienen stock)
   },
 ) {
   const { estrategia, config, medios } = await preparar(deps, pedido.estrategia_id);
@@ -303,9 +313,11 @@ export async function automatico(
     if (!p) continue;
     const planes = planesAutomaticos(p, config, medios, color(x.color));
     for (const v of p.variantes) {
-      if (v.stock !== null && v.stock <= 0) continue; // sin stock no se toca (stock null = sin límite)
-      if (tocadoAMano(v, pedido.ultimos.get(v.id))) { r.a_mano++; continue; }
       const n: any = planes.get(v.id);
+      // Sin stock solo se toca para igualarla al precio de su medida (stock null = sin límite).
+      if (v.stock !== null && v.stock <= 0 && !n.igualaSinStock) continue;
+      if (pedido.soloSinStock && !n.igualaSinStock) continue;
+      if (tocadoAMano(v, pedido.ultimos.get(v.id))) { r.a_mano++; continue; }
       if (n.motivo) { r.sin_calcular++; continue; }
       if (!n.cambia) { r.iguales++; continue; }
       if (pedido.escribir) {

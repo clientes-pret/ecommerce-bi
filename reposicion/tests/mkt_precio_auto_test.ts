@@ -87,3 +87,19 @@ Deno.test("sin tope por vuelta: va directo al precio de la estrategia", () => {
   igual(n.escalonado, undefined);
   if (!(n.promo < 43200)) throw new Error("debía bajar más de 10 %");
 });
+
+Deno.test("automático: los colores sin stock toman el precio de su medida; sin colores con stock no se tocan", async () => {
+  const escritos = new Map<number, [number, number | null]>();
+  const deps: any = {
+    productos: async () => [{ id: 7, nombre: "P", variantes: [
+      { ...V, medida: "Queen" }, { ...V, id: 2, stock: 0, promo: 30000, medida: "Queen" },
+      { ...V, id: 3, stock: 0, medida: "King" }] }],
+    escribir: async (_p: number, v: number, precio: number, promo: number | null) => { escritos.set(v, [precio, promo]); return { precio, promo }; },
+    estrategia: async () => ({ id: 1, nombre: "E", config: CFG }), comisiones: async () => MEDIOS,
+    registrar: async (f: any[]) => f.map((x, i) => ({ id: i + 1, ...x })), marcar: async () => {}, reflejar: async () => {},
+    preciosML: async () => new Map(),
+  };
+  await automatico(deps, { estrategia_id: 1, lote: "x", productos: [{ product_id: 7, color: "rojo" }], ultimos: new Map(), escribir: true });
+  igual(escritos.get(2), escritos.get(1));
+  igual(escritos.has(3), false);
+});
