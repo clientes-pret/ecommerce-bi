@@ -44,10 +44,16 @@ export function deps(servicio: any, usuario: any): Deps {
       ultimaEscritura = Date.now();
       const r = await tn(`/products/${productId}/variants/${variantId}`, {
         method: "PUT",
-        body: JSON.stringify({ price: precio.toFixed(2), promotional_price: promo === null ? null : promo.toFixed(2) }),
+        // Para sacar el promocional hay que mandar "" (probado el 18/12/2026): con null Tienda Nube deja el viejo guardado.
+        body: JSON.stringify({ price: precio.toFixed(2), promotional_price: promo === null ? "" : promo.toFixed(2) }),
       });
       if (!r.ok) throw new Error(`Tienda Nube respondió ${r.status}: ${(await r.text()).slice(0, 160)}`);
-      return leerVariante(await r.json());
+      const crudo = await r.json();
+      const leida = leerVariante(crudo);
+      // Un promocional viejo más alto que el precio no se ve hoy, pero vuelve si el precio sube: si se pidió sacarlo, cuenta como no hecho.
+      const quedo = Number(crudo.promotional_price);
+      if (promo === null && crudo.promotional_price != null && quedo > 0) return { ...leida, promo: quedo };
+      return leida;
     },
     estrategia: async (id) => ok(await servicio.from("mkt_estrategias").select("id,nombre,config").eq("id", id).maybeSingle()),
     comisiones: async () => ok(await usuario.rpc("mkt_comisiones")) as any,
