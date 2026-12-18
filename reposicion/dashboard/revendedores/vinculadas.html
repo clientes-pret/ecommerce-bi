@@ -84,11 +84,21 @@ function pintar() {
       <td data-label="Revendedor"><b>${esc(p.revendedor || '—')}</b></td>
       <td data-label="SKU">${esc(p.sku)}${p.producto ? `<div class="muted small">${esc(p.producto)}</div>` : ''}${p.en_catalogo ? '' : '<div class="small bad-t">ya no está en el catálogo</div>'}</td>
       <td data-label="Estado"><span class="chip ${ec}">${esc(et)}</span></td>
-      <td class="r num" data-label="Precio">${p.precio != null ? peso0(p.precio) : '—'}${p.precio_minimo != null ? `<div class="small ${p.bajo_minimo ? 'bad-t' : 'muted'}" style="${p.bajo_minimo ? 'font-weight:600' : ''}">mínimo ${peso0(p.precio_minimo)}</div>` : ''}</td>
+      <td class="r num" data-label="Precio">${precioCelda(p)}${p.precio_minimo != null ? `<div class="small ${p.bajo_minimo ? 'bad-t' : 'muted'}" style="${p.bajo_minimo ? 'font-weight:600' : ''}">mínimo ${peso0(p.precio_minimo)}</div>` : ''}</td>
       <td class="r num" data-label="Stock ofrecido">${p.ofrecido != null ? num.format(p.ofrecido) : '—'}</td>
       <td data-label="Vínculo">${p.desvinculada ? '<span class="chip warn">desvinculada</span>' : p.vinculo === 'manual' ? '<span class="chip info">a mano</span>' : '<span class="chip">automático</span>'}</td>
       <td class="full">${p.desvinculada ? '<button class="btn sm" data-v>Deshacer</button>' : '<button class="btn sm danger" data-d>Desvincular</button>'}<div class="small err" data-e></div></td></tr>`;
   }).join('') || `<tr><td colspan="9" class="muted">${pubs.length ? 'No hay publicaciones con esos filtros.' : 'Todavía no hay publicaciones vinculadas.'}</td></tr>`;
+}
+
+/** Precio final (lo que paga el comprador, con promoción). Si es menor que el de lista, el de lista va tachado abajo:
+ *  el precio mínimo se controla contra el final. */
+function precioCelda(p) {
+  if (p.precio == null) return '—';
+  const f = p.precio_final != null ? Number(p.precio_final) : Number(p.precio);
+  return f < Number(p.precio) - 0.5
+    ? `${peso0(f)}<div class="small muted">con promoción · lista <s>${peso0(p.precio)}</s></div>`
+    : peso0(p.precio);
 }
 
 // Desvincular / deshacer. La fila queda a la vista hasta recargar la página, para poder arrepentirse.

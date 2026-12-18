@@ -81,6 +81,10 @@ export async function publicaciones() {
   const pubs = await leerTodo<Record<string, unknown> & { sku: string; revendedor_id: number }>("rev_publicaciones",
     "id,revendedor_id,ml_item_id,ml_variation_id,sku,estado_ml,precio,vinculo,ultima_cantidad_enviada,ultimo_envio_at,creado_at,actualizado_at", "id",
     (q) => q.in("revendedor_id", ids).not("sku", "is", null));
+  // Precio final (con promoción) del análisis de «Precios bajos»: el mínimo se controla contra lo que paga el comprador.
+  const analisis = await leerTodo<{ revendedor_id: number; ml_item_id: string; precio: number | null }>("rev_precios_analisis",
+    "revendedor_id,ml_item_id,precio", "revendedor_id,ml_item_id", (q) => q.in("revendedor_id", ids));
+  const finalDe = new Map(analisis.filter((x) => x.precio != null).map((x) => [`${x.revendedor_id}|${x.ml_item_id}`, Number(x.precio)]));
   const skus = [...new Set(pubs.map((p) => p.sku))];
   const info = new Map<string, { titulo?: string; foto?: string }>(), cat = new Map<string, { precio_minimo: number | null; habilitado: boolean }>(), stock = new Map<string, number>();
   for (let i = 0; i < skus.length; i += 200) {
@@ -97,10 +101,12 @@ export async function publicaciones() {
   return {
     publicaciones: pubs.map((p) => {
       const c = cat.get(p.sku), min = c?.precio_minimo != null ? Number(c.precio_minimo) : null;
+      const lista = p.precio != null ? Number(p.precio) : null, analizado = finalDe.get(`${p.revendedor_id}|${p.ml_item_id}`);
+      const final = lista == null ? analizado ?? null : analizado != null ? Math.min(lista, analizado) : lista;
       return {
         ...p, revendedor: nick.get(p.revendedor_id) ?? null, titulo: info.get(p.sku)?.titulo ?? null, foto: info.get(p.sku)?.foto ?? null,
         en_catalogo: !!c?.habilitado, ofrecido: stock.get(p.sku) ?? null, precio_minimo: min,
-        bajo_minimo: min != null && p.precio != null && Number(p.precio) < min,
+        precio_final: final, bajo_minimo: min != null && final != null && final < min,
       };
     }),
   };

@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <link rel="icon" type="image/png" sizes="32x32" href="../assets/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="../assets/icon-192.png">
+  <link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Precios mínimos · Administración de revendedores</title>
+  <meta name="theme-color" content="#F5F4F0">
+  <link rel="stylesheet" href="../proveedores/estilo.css?v=12">
+  <style>
+    .foto { width: 40px; height: 40px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); background: var(--line-soft); display: block; }
+    tr.bajomin td, tr.bajomin th { background: var(--warn-bg); }
+    .minimo { display: flex; gap: 6px; justify-content: flex-end; align-items: center; }
+    .minimo input { width: 130px; min-height: 38px; padding: 6px 10px; text-align: right; }
+    .minimo input.cambiado { border-color: var(--brand); background: var(--brand-bg); }
+    textarea#lista { min-height: 180px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+    .porrev { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 24px 12px; }
+    .porrev button { border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+    .porrev button[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+    .vista[hidden] { display: none; }
+  </style>
+</head>
+<body>
+<div class="wrap" id="app"><p class="muted"><span class="spin"></span> Cargando…</p></div>
+<script type="module">
+// Precios mínimos (portal de ADMINISTRADOR, 18/12/2026, pedido del usuario): cargar el precio mínimo de cada producto
+// (de a uno o pegando una lista SKU + precio) y ver qué revendedores lo incumplen. El mínimo es para el PRECIO FINAL
+// que paga el comprador (con promoción). Guarda con rev_minimos_guardar (historial en rev_minimo_cambios); las
+// publicaciones salen de rev-publicar /admin/publicaciones (bajo_minimo ya mira el precio final).
+import { sb, $, esc, peso0, num, fecha, guardRev, navRev, apiPublicar, leerRpc, quitarAcentos } from './app.js';
+
+const sesion = await guardRev(['admin']);
+navRev(sesion, 'minimos-admin');
+const POR_PAG = 50;
+const ESTADO = { active: ['Activa', 'ok'], paused: ['Pausada', 'warn'], closed: ['Finalizada', ''], under_review: ['En revisión', 'warn'], inactive: ['Inactiva', ''] };
+const linkML = (id) => `https://articulo.mercadolibre.com.ar/${String(id).replace(/^([A-Z]{3})(\d+)$/, '$1-$2')}`;
+const finalDe = (p) => p.precio_final != null ? Number(p.precio_final) : Number(p.precio);
+const porPromo = (p) => Number(p.precio) >= Number(p.precio_minimo) && finalDe(p) < Number(p.precio_minimo);
+
+/** Monto escrito o pegado de Excel: «$ 83.200», «83200», «83.200,50», «83200.5». */
+function leerMonto(t) {
+  let s = String(t ?? '').replace(/[^\d.,]/g, '');
+  if (!s) return NaN;
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+  return Number(s);
+}
+
+let productos = [], pubs = [], porSku = new Map();
+const vista = { actual: new URLSearchParams(location.search).get('vista') || 'incumplen', pag: { incumplen: 0, productos: 0 } };
+let revElegido = '', preview = [];
+
+$('#app').innerHTML = `<div class="cabecera"><div><h1>Precios mínimos</h1><p>El precio más bajo al que un revendedor puede vender cada producto. Se controla contra el <b>precio final</b> que paga el comprador, con promociones incluidas.</p></div></div>
+<div class="centro-comando compacto" id="kpis"></div>
+<div class="row wrapRow" style="margin:0 0 12px"><div class="seg" role="group" aria-label="Vista">
+  <button type="button" data-vista="incumplen">Quiénes lo incumplen</button>
+  <button type="button" data-vista="productos">Productos y mínimos</button>
+  <button type="button" data-vista="cargar">Cargar una lista</button>
+</div></div>
+
+<section class="card tabla vista" id="v-incumplen"><div class="cab"><div><h2>Publicaciones por debajo del mínimo</h2><span class="muted" id="cuentaI"></span></div>
+  <div class="row wrapRow filtros">
+    <input id="qI" class="busca" placeholder="Buscar por MLA, SKU, producto…" aria-label="Buscar">
+    <select id="estI" aria-label="Estado"><option value="active">Solo activas</option><option value="">Todas</option></select>
+  </div></div>
+  <div class="porrev" id="porrev"></div>
+  <div class="scroll"><table class="apilar" style="min-width:1000px"><thead><tr><th scope="col">Revendedor</th><th scope="col">Publicación</th><th scope="col">SKU</th><th scope="col">Estado</th><th scope="col" class="r">Precio final</th><th scope="col" class="r">Mínimo</th><th scope="col" class="r">Le falta</th><th scope="col">Por qué</th></tr></thead><tbody id="tbI"></tbody></table></div>
+  <div class="row between pager" id="pgI" style="padding:12px 24px;flex-wrap:wrap"><span class="muted small" data-info></span><div class="row"><button class="btn sm" data-ant>← Anterior</button><button class="btn sm" data-sig>Siguiente →</button></div></div>
+</section>
+
+<section class="card tabla vista" id="v-productos"><div class="cab"><div><h2>Productos</h2><span class="muted" id="cuentaP"></span></div>
+  <div class="row wrapRow filtros">
+    <input id="qP" class="busca" placeholder="Buscar por SKU o producto…" aria-label="Buscar producto">
+    <select id="provP" aria-label="Proveedor"><option value="">Todos los proveedores</option></select>
+    <select id="conP" aria-label="Con o sin mínimo"><option value="con">Con mínimo</option><option value="sin">Sin mínimo</option><option value="">Todos</option></select>
+  </div></div>
+  <p class="muted small" style="margin:0 24px 12px">Escribí el mínimo y tocá <b>Guardar</b> (o Enter). Para sacarlo, borralo y guardá.</p>
+  <div class="scroll"><table class="apilar" style="min-width:960px"><thead><tr><th scope="col" style="width:52px"></th><th scope="col">Producto</th><th scope="col">Proveedor</th><th scope="col" class="r">Precio sugerido</th><th scope="col" class="r">Precio mínimo</th><th scope="col" class="r">Lo incumplen</th><th scope="col">Último cambio</th></tr></thead><tbody id="tbP"></tbody></table></div>
+  <div class="row between pager" id="pgP" style="padding:12px 24px;flex-wrap:wrap"><span class="muted small" data-info></span><div class="row"><button class="btn sm" data-ant>← Anterior</button><button class="btn sm" data-sig>Siguiente →</button></div></div>
+</section>
+
+<section class="card vista" id="v-cargar" style="padding:24px">
+  <h2 style="margin-top:0">Cargar una lista de mínimos</h2>
+  <p class="muted">Copiá de Excel dos columnas, <b>SKU</b> y <b>precio mínimo</b>, y pegalas acá (una fila por producto). Si una fila no tiene precio, ese producto queda sin mínimo solo si tildás la casilla de abajo. Antes de guardar se muestra qué va a cambiar.</p>
+  <textarea id="lista" placeholder="PH0066-2VISON	45900&#10;25001ACERO	59900" aria-label="Lista de SKU y precio mínimo"></textarea>
+  <div class="row wrapRow" style="margin-top:12px;gap:16px">
+    <button class="btn" id="revisar">Revisar</button>
+    <label style="margin:0;font-weight:500"><input type="checkbox" id="borrarVacios"> Las filas sin precio sacan el mínimo</label>
+  </div>
+  <div id="prev" style="margin-top:16px"></div>
+</section>`;
+
+$('.seg').onclick = (e) => { const b = e.target.closest('[data-vista]'); if (b) { vista.actual = b.dataset.vista; pintar(); } };
+
+async function cargar() {
+  const [prods, pb] = await Promise.all([leerRpc('rev_minimos_admin'), apiPublicar('admin/publicaciones', {})]);
+  productos = prods.map((p) => ({ ...p, hay: quitarAcentos([p.sku, p.titulo, p.proveedor].join(' ')) }));
+  pubs = (pb.publicaciones || []).filter((p) => p.bajo_minimo)
+    .map((p) => ({ ...p, falta: Number(p.precio_minimo) - finalDe(p), hay: quitarAcentos([p.ml_item_id, p.sku, p.titulo, p.revendedor].join(' ')) }))
+    .sort((a, b) => (b.estado_ml === 'active') - (a.estado_ml === 'active') || b.falta / b.precio_minimo - a.falta / a.precio_minimo);
+  porSku = new Map();
+  for (const p of pubs) if (p.estado_ml === 'active') porSku.set(p.sku, (porSku.get(p.sku) || 0) + 1);
+  const provs = [...new Set(productos.map((p) => p.proveedor).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+  const sel = $('#provP').value;
+  $('#provP').innerHTML = '<option value="">Todos los proveedores</option>' + provs.map((p) => `<option ${p === sel ? 'selected' : ''}>${esc(p)}</option>`).join('');
+}
+
+function kpis() {
+  const act = pubs.filter((p) => p.estado_ml === 'active'), revs = new Set(act.map((p) => p.revendedor_id));
+  const conMin = productos.filter((p) => p.precio_minimo != null).length, promo = act.filter(porPromo).length;
+  $('#kpis').innerHTML = [
+    ['Productos con mínimo', num.format(conMin), `de ${num.format(productos.length)} en el catálogo`],
+    ['Publicaciones que lo incumplen', num.format(act.length), act.length ? 'activas en Mercado Libre' : 'ninguna activa'],
+    ['Revendedores', num.format(revs.size), revs.size === 1 ? 'lo incumple' : 'lo incumplen'],
+    ['Por una promoción', num.format(promo), 'el precio de lista llega, la promo lo baja'],
+  ].map(([l, v, s], i) => `<div class="cc-card ${i === 1 && act.length ? 'alerta' : ''}"><div class="cc-label">${l}</div><div class="cc-valor num">${v}</div><div class="cc-sub">${s}</div></div>`).join('');
+}
+
+function paginar(id, lista) {
+  const v = id === 'pgI' ? 'incumplen' : 'productos';
+  if (vista.pag[v] * POR_PAG >= lista.length) vista.pag[v] = Math.max(0, Math.ceil(lista.length / POR_PAG) - 1);
+  const ini = vista.pag[v] * POR_PAG, hoja = lista.slice(ini, ini + POR_PAG), pg = $('#' + id);
+  $('[data-info]', pg).textContent = lista.length ? `${ini + 1}–${ini + hoja.length} de ${num.format(lista.length)}` : '';
+  $('[data-ant]', pg).disabled = ini === 0; $('[data-sig]', pg).disabled = ini + POR_PAG >= lista.length;
+  $('[data-ant]', pg).onclick = () => { vista.pag[v]--; pintar(); };
+  $('[data-sig]', pg).onclick = () => { vista.pag[v]++; pintar(); };
+  pg.style.display = lista.length > POR_PAG ? '' : 'none';
+  return hoja;
+}
+
+function pintarIncumplen() {
+  const tk = quitarAcentos($('#qI').value).split(/\s+/).filter(Boolean), est = $('#estI').value;
+  const base = pubs.filter((p) => (!est || p.estado_ml === est) && tk.every((t) => p.hay.includes(t)));
+  const cuenta = new Map();
+  for (const p of base) cuenta.set(p.revendedor_id, { n: (cuenta.get(p.revendedor_id)?.n || 0) + 1, nombre: p.revendedor || 'ID ' + p.revendedor_id });
+  if (revElegido && !cuenta.has(Number(revElegido))) revElegido = '';
+  $('#porrev').innerHTML = cuenta.size > 1 ? `<button type="button" data-rev="" aria-pressed="${!revElegido}">Todos · ${num.format(base.length)}</button>` +
+    [...cuenta.entries()].sort((a, b) => b[1].n - a[1].n).map(([id, c]) => `<button type="button" data-rev="${id}" aria-pressed="${String(id) === revElegido}">${esc(c.nombre)} · ${num.format(c.n)}</button>`).join('') : '';
+  const v = base.filter((p) => !revElegido || String(p.revendedor_id) === revElegido);
+  $('#cuentaI').textContent = `${num.format(v.length)} ${v.length === 1 ? 'publicación' : 'publicaciones'}`;
+  $('#tbI').innerHTML = paginar('pgI', v).map((p) => {
+    const [et, ec] = ESTADO[p.estado_ml] || [p.estado_ml || '—', ''], f = finalDe(p);
+    return `<tr class="${p.estado_ml === 'active' ? 'bajomin' : ''}">
+      <td data-label="Revendedor"><b>${esc(p.revendedor || '—')}</b></td>
+      <th scope="row" class="tit" style="font-weight:500"><a href="${linkML(p.ml_item_id)}" target="_blank" rel="noopener"><b>${esc(p.ml_item_id)}</b> ↗</a><div class="muted small">${esc(p.titulo || '')}</div></th>
+      <td data-label="SKU">${esc(p.sku)}</td>
+      <td data-label="Estado"><span class="chip ${ec}">${esc(et)}</span></td>
+      <td class="r num" data-label="Precio final"><b>${peso0(f)}</b>${f < Number(p.precio) - 0.5 ? `<div class="small muted">lista <s>${peso0(p.precio)}</s></div>` : ''}</td>
+      <td class="r num" data-label="Mínimo">${peso0(p.precio_minimo)}</td>
+      <td class="r num bad-t" data-label="Le falta" style="font-weight:600">${peso0(p.falta)}<div class="small muted">${num.format(Math.round(p.falta / p.precio_minimo * 100))} % abajo</div></td>
+      <td data-label="Por qué">${porPromo(p) ? '<span class="chip warn">Promoción</span>' : '<span class="chip bad">Precio de lista</span>'}</td></tr>`;
+  }).join('') || `<tr><td colspan="8" class="muted">${pubs.length ? 'Nada coincide con los filtros.' : 'Ningún revendedor está por debajo del mínimo.'}</td></tr>`;
+}
+
+function pintarProductos() {
+  const tk = quitarAcentos($('#qP').value).split(/\s+/).filter(Boolean).map((t) => t.replace(/-/g, ''));
+  const prov = $('#provP').value, con = $('#conP').value;
+  const v = productos.filter((p) => (!prov || p.proveedor === prov) && (!con || (con === 'con') === (p.precio_minimo != null))
+    && tk.every((t) => p.hay.replace(/-/g, '').includes(t)))
+    .sort((a, b) => (porSku.get(b.sku) || 0) - (porSku.get(a.sku) || 0) || String(a.titulo || a.sku).localeCompare(String(b.titulo || b.sku), 'es'));
+  $('#cuentaP').textContent = `${num.format(v.length)} ${v.length === 1 ? 'producto' : 'productos'}`;
+  $('#tbP').innerHTML = paginar('pgP', v).map((p) => {
+    const n = porSku.get(p.sku) || 0;
+    return `<tr class="${n ? 'bajomin' : ''}" data-sku="${esc(p.sku)}">
+      <td class="ft">${p.foto ? `<img class="foto" loading="lazy" src="${esc(p.foto)}" alt="">` : '<div class="foto"></div>'}</td>
+      <th scope="row" class="tit" style="font-weight:500"><b>${esc(p.titulo || p.sku)}</b><div class="muted small">${esc(p.sku)}</div></th>
+      <td data-label="Proveedor">${esc(p.proveedor || '—')}</td>
+      <td class="r num" data-label="Precio sugerido">${p.precio_sugerido != null ? peso0(p.precio_sugerido) : '—'}</td>
+      <td data-label="Precio mínimo"><div class="minimo"><input type="text" inputmode="numeric" data-min value="${p.precio_minimo != null ? esc(num.format(Number(p.precio_minimo))) : ''}" placeholder="Sin mínimo" aria-label="Precio mínimo de ${esc(p.sku)}"><button class="btn sm primary" data-guardar hidden>Guardar</button></div><div class="small" data-msg style="text-align:right"></div></td>
+      <td class="r num" data-label="Lo incumplen">${n ? `<a href="#" data-ver="${esc(p.sku)}" class="bad-t" style="font-weight:600">${num.format(n)} ${n === 1 ? 'publicación' : 'publicaciones'}</a>` : p.precio_minimo != null ? '<span class="muted">nadie</span>' : '—'}</td>
+      <td data-label="Último cambio" class="small muted">${p.minimo_at ? `${fecha(p.minimo_at)}<div>${esc(String(p.minimo_por || '').split('@')[0])}</div>` : ''}</td></tr>`;
+  }).join('') || '<tr><td colspan="7" class="muted">Nada coincide con los filtros.</td></tr>';
+}
+
+$('#tbP').addEventListener('input', (e) => {
+  const i = e.target.closest('[data-min]'); if (!i) return;
+  const p = productos.find((x) => x.sku === i.closest('tr').dataset.sku);
+  const val = i.value.trim() === '' ? null : Math.round(leerMonto(i.value));
+  const distinto = val !== (p.precio_minimo != null ? Number(p.precio_minimo) : null);
+  i.classList.toggle('cambiado', distinto);
+  $('[data-guardar]', i.closest('tr')).hidden = !distinto;
+});
+$('#tbP').addEventListener('keydown', (e) => { const i = e.target.closest('[data-min]'); if (i && e.key === 'Enter') guardarFila(i.closest('tr')); });
+$('#tbP').addEventListener('click', (e) => {
+  const g = e.target.closest('[data-guardar]'); if (g) return guardarFila(g.closest('tr'));
+  const v = e.target.closest('[data-ver]');
+  if (v) { e.preventDefault(); $('#qI').value = v.dataset.ver; $('#estI').value = 'active'; revElegido = ''; vista.actual = 'incumplen'; pintar(); }
+});
+
+async function guardarFila(tr) {
+  const p = productos.find((x) => x.sku === tr.dataset.sku), i = $('[data-min]', tr), msg = $('[data-msg]', tr), b = $('[data-guardar]', tr);
+  const vacio = i.value.trim() === '', val = vacio ? null : Math.round(leerMonto(i.value));
+  if (!vacio && !(val > 0)) { msg.className = 'small err'; msg.textContent = 'Escribí un precio válido.'; return; }
+  if (b.hidden) return;
+  if (vacio && !confirm(`¿Sacar el precio mínimo de ${p.titulo || p.sku} (${p.sku})?`)) return;
+  b.disabled = true; msg.className = 'small muted'; msg.textContent = 'Guardando…';
+  const { data, error } = await sb.rpc('rev_minimos_guardar', { p_cambios: [{ sku: p.sku, minimo: val }] });
+  b.disabled = false;
+  if (error || !data?.guardados) { msg.className = 'small err'; msg.textContent = error?.message || 'No se guardó.'; return; }
+  msg.className = 'small'; msg.textContent = '✓ Guardado. Recalculando…';
+  await recargar();
+  const fila = $(`#tbP tr[data-sku="${CSS.escape(p.sku)}"] [data-msg]`);
+  if (fila) { fila.className = 'small'; fila.textContent = '✓ Guardado'; }
+}
+
+// ── Cargar una lista ──
+$('#revisar').onclick = revisarLista;
+function revisarLista() {
+  const borrar = $('#borrarVacios').checked, porSkuProd = new Map(productos.map((p) => [p.sku.toUpperCase(), p]));
+  const vistos = new Map();
+  for (const linea of $('#lista').value.split(/\r?\n/)) {
+    if (!linea.trim()) continue;
+    let cols = linea.split(/\t|;|\s{2,}/).map((c) => c.trim()).filter((c, k) => c || k === 0);
+    if (cols.length === 1) cols = linea.trim().split(/\s+/); // «SKU 45900» con un solo espacio
+    const sku = (cols[0] || '').toUpperCase(), crudo = cols.slice(1).find((c) => c) ?? '';
+    if (!sku || /^sku$/i.test(sku)) continue;
+    const prod = porSkuProd.get(sku), monto = crudo ? Math.round(leerMonto(crudo)) : null;
+    let estado, nuevo = monto;
+    if (!prod) estado = 'no';
+    else if (crudo && !(monto > 0)) estado = 'invalido';
+    else if (!crudo && !borrar) estado = 'sinprecio';
+    else {
+      const antes = prod.precio_minimo != null ? Number(prod.precio_minimo) : null;
+      estado = antes === nuevo ? 'igual' : nuevo == null ? 'saca' : antes == null ? 'nuevo' : 'cambia';
+    }
+    vistos.set(sku, { sku, prod, crudo, nuevo, estado });
+  }
+  preview = [...vistos.values()];
+  pintarPreview();
+}
+
+const ETQ = { nuevo: ['Nuevo', 'ok'], cambia: ['Cambia', 'info'], saca: ['Se saca', 'warn'], igual: ['Sin cambios', ''], no: ['No está en el catálogo', 'bad'], invalido: ['Precio inválido', 'bad'], sinprecio: ['Sin precio: se ignora', ''] };
+function pintarPreview() {
+  if (!preview.length) { $('#prev').innerHTML = '<p class="muted">No encontré filas con SKU. Pegá dos columnas: SKU y precio.</p>'; return; }
+  const aplicar = preview.filter((x) => ['nuevo', 'cambia', 'saca'].includes(x.estado));
+  const cuenta = (k) => preview.filter((x) => x.estado === k).length;
+  const orden = { no: 0, invalido: 1, saca: 2, cambia: 3, nuevo: 4, sinprecio: 5, igual: 6 };
+  $('#prev').innerHTML = `<p><b>${num.format(preview.length)}</b> filas: ${['nuevo', 'cambia', 'saca', 'igual', 'no', 'invalido', 'sinprecio'].filter(cuenta).map((k) => `${num.format(cuenta(k))} ${ETQ[k][0].toLowerCase()}`).join(' · ')}</p>
+    <div class="scroll" style="max-height:420px;overflow:auto"><table class="apilar"><thead><tr><th scope="col">SKU</th><th scope="col">Producto</th><th scope="col" class="r">Mínimo hoy</th><th scope="col" class="r">Nuevo</th><th scope="col"></th></tr></thead><tbody>${
+      [...preview].sort((a, b) => orden[a.estado] - orden[b.estado]).map((x) => `<tr><th scope="row" class="tit">${esc(x.sku)}</th><td data-label="Producto">${esc(x.prod?.titulo || '—')}</td>
+        <td class="r num" data-label="Mínimo hoy">${x.prod?.precio_minimo != null ? peso0(x.prod.precio_minimo) : '—'}</td>
+        <td class="r num" data-label="Nuevo">${x.estado === 'invalido' ? esc(x.crudo) : x.nuevo != null ? peso0(x.nuevo) : '—'}</td>
+        <td><span class="chip ${ETQ[x.estado][1]}">${ETQ[x.estado][0]}</span></td></tr>`).join('')}</tbody></table></div>
+    <div class="row wrapRow" style="margin-top:12px;gap:12px"><button class="btn primary" id="aplicar" ${aplicar.length ? '' : 'disabled'}>Guardar ${num.format(aplicar.length)} ${aplicar.length === 1 ? 'cambio' : 'cambios'}</button><span class="small" id="resAplicar"></span></div>`;
+  $('#aplicar').onclick = () => aplicarLista(aplicar);
+}
+
+async function aplicarLista(aplicar) {
+  const saca = aplicar.filter((x) => x.estado === 'saca').length;
+  if (!confirm(`¿Guardar ${aplicar.length} precios mínimos?${saca ? `\n\n${saca} ${saca === 1 ? 'producto queda' : 'productos quedan'} sin mínimo.` : ''}`)) return;
+  $('#aplicar').disabled = true; $('#resAplicar').className = 'small muted'; $('#resAplicar').textContent = 'Guardando…';
+  const { data, error } = await sb.rpc('rev_minimos_guardar', { p_cambios: aplicar.map((x) => ({ sku: x.prod.sku, minimo: x.nuevo })) });
+  if (error) { $('#aplicar').disabled = false; $('#resAplicar').className = 'small err'; $('#resAplicar').textContent = error.message; return; }
+  await recargar();
+  revisarLista();
+  $('#resAplicar').className = 'small'; $('#resAplicar').textContent = `✓ Guardados ${num.format(data.guardados)}.${data.no_encontrados?.length ? ` No encontré: ${data.no_encontrados.join(', ')}.` : ''}`;
+}
+
+for (const id of ['qI', 'estI', 'qP', 'provP', 'conP']) $('#' + id).addEventListener(id.startsWith('q') ? 'input' : 'change', () => { vista.pag.incumplen = vista.pag.productos = 0; pintar(); });
+$('#porrev').onclick = (e) => { const b = e.target.closest('[data-rev]'); if (b) { revElegido = b.dataset.rev; vista.pag.incumplen = 0; pintar(); } };
+
+function pintar() {
+  for (const b of document.querySelectorAll('.seg [data-vista]')) b.setAttribute('aria-pressed', String(b.dataset.vista === vista.actual));
+  for (const s of document.querySelectorAll('.vista')) s.hidden = s.id !== 'v-' + vista.actual;
+  history.replaceState(null, '', vista.actual === 'incumplen' ? location.pathname : `?vista=${vista.actual}`);
+  kpis();
+  if (vista.actual === 'incumplen') pintarIncumplen();
+  else if (vista.actual === 'productos') pintarProductos();
+}
+
+async function recargar() {
+  try { await cargar(); pintar(); }
+  catch (e) { $('#kpis').innerHTML = `<p class="err">No pude cargar los datos: ${esc(e.message)}</p>`; }
+}
+await recargar();
+</script>
+</body>
+</html>

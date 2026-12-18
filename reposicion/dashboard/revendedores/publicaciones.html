@@ -103,7 +103,7 @@ function pintar() {
     <th scope="row" class="tit" style="font-weight:500"><a href="${linkML(p.ml_item_id)}" target="_blank" rel="noopener"><b>${esc(p.ml_item_id)}</b> ↗</a>${p.ml_variation_id ? ` <span class="muted small">var. ${p.ml_variation_id}</span>` : ''}<div class="muted small">${esc(p.titulo || '')}</div></th>
     <td data-label="SKU">${p.sku ? `<b>${esc(p.sku)}</b>${p.producto ? `<div class="muted small">${esc(p.producto)}</div>` : ''}` : '<span class="muted">—</span><div class="muted small">Sin producto vinculado</div>'}</td>
     <td data-label="Estado"><span class="chip ${ec}">${esc(et)}</span></td>
-    <td class="r num" data-label="Tu precio">${p.precio != null ? peso0(p.precio) : '—'}${p.bajo_minimo ? `<div class="small bad-t" style="font-weight:600">mínimo ${peso0(p.precio_minimo)}</div>` : ''}</td>
+    <td class="r num" data-label="Tu precio">${p.precio == null ? '—' : p.precio_final != null && Number(p.precio_final) < Number(p.precio) - 0.5 ? `${peso0(p.precio_final)}<div class="small muted">con promoción · lista <s>${peso0(p.precio)}</s></div>` : peso0(p.precio)}${p.bajo_minimo ? `<div class="small bad-t" style="font-weight:600">mínimo ${peso0(p.precio_minimo)}</div>` : ''}</td>
     <td class="r num" data-label="Stock">${stock}</td>
     <td class="full"><div class="acc"><input class="sku-in" list="skus" placeholder="SKU correcto" value="${esc(p.sku || '')}" aria-label="SKU de ${esc(p.ml_item_id)}" autocomplete="off">
       <button class="btn sm primary" data-g>Guardar</button>${p.sku ? '<button class="btn sm danger" data-d>Desvincular</button>' : ''}${p.vinculo === 'manual' && !p.estado_ml ? '<button class="btn sm" data-q>Quitar</button>' : ''}<span class="small err" data-e></span></div></td></tr>`;

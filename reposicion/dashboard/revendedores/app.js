@@ -147,7 +147,7 @@ export async function guardRev(permitidos = ['rev', 'admin']) {
 // Menú del administrador en grupos desplegables (8/12/2026, pedido del usuario). Quedan cerrados salvo el de la pantalla
 // actual y los que la persona dejó abiertos (se recuerda en el navegador). En el celular se ven todos en la fila.
 const GRUPOS_ADMIN = [
-  ['publicaciones', 'Publicaciones', [['vinculadas.html', 'Vinculadas', 'vinculadas'], ['especiales.html', 'Precios especiales', 'especiales'], ['precios.html', 'Precios bajos', 'precios'], ['precios.html?vista=margen', 'Márgenes', 'margenes'], ['promociones.html', 'Promociones', 'promos'], ['catalogo.html', 'Catálogo revendedor', 'catalogo']]],
+  ['publicaciones', 'Publicaciones', [['vinculadas.html', 'Vinculadas', 'vinculadas'], ['minimos-admin.html', 'Precios mínimos', 'minimos-admin'], ['especiales.html', 'Precios especiales', 'especiales'], ['precios.html', 'Precios bajos', 'precios'], ['precios.html?vista=margen', 'Márgenes', 'margenes'], ['promociones.html', 'Promociones', 'promos'], ['catalogo.html', 'Catálogo revendedor', 'catalogo']]],
   ['ventas', 'Ventas', [['ventas.html', 'Todas las ventas', 'ventas'], ['entregas.html', 'Entregas del día', 'entregas']]],
   ['config', 'Configuración', [['admin.html', 'Administración', 'admin'], ['estado.html', 'Estado del sistema', 'estado']]],
 ];

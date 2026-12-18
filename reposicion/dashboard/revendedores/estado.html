@@ -94,8 +94,8 @@ function pintar(d) {
   </section>
 
   <section class="card tabla"><div class="cab"><div><h2>Precios por debajo del mínimo</h2><span class="muted">Productos de proveedores que exigen precio mínimo (solo se avisa, no se corrige nada)</span></div></div>
-    ${(d.bajo_minimo || []).length ? `<div class="scroll"><table class="apilar" style="min-width:640px"><thead><tr><th scope="col">Revendedor</th><th scope="col">Publicación</th><th scope="col">SKU</th><th scope="col" class="r">Precio</th><th scope="col" class="r">Mínimo</th></tr></thead><tbody>${
-      d.bajo_minimo.map((b) => `<tr><th scope="row" class="tit">${esc(b.revendedor)}</th><td data-label="Publicación">${esc(b.item)}</td><td data-label="SKU">${esc(b.sku)}</td><td class="r num" data-label="Precio">$ ${num.format(b.precio)}</td><td class="r num" data-label="Mínimo">$ ${num.format(b.minimo)}</td></tr>`).join('')}</tbody></table></div>`
+    ${(d.bajo_minimo || []).length ? `<div class="scroll"><table class="apilar" style="min-width:640px"><thead><tr><th scope="col">Revendedor</th><th scope="col">Publicación</th><th scope="col">SKU</th><th scope="col" class="r">Precio final</th><th scope="col" class="r">Mínimo</th></tr></thead><tbody>${
+      d.bajo_minimo.map((b) => `<tr><th scope="row" class="tit">${esc(b.revendedor)}</th><td data-label="Publicación">${esc(b.item)}</td><td data-label="SKU">${esc(b.sku)}</td><td class="r num" data-label="Precio final">$ ${num.format(b.precio)}${b.lista != null && Number(b.lista) > Number(b.precio) + 0.5 ? `<div class="small muted">con promoción · lista <s>$ ${num.format(b.lista)}</s></div>` : ''}</td><td class="r num" data-label="Mínimo">$ ${num.format(b.minimo)}</td></tr>`).join('')}</tbody></table></div>`
     : `<p class="muted" style="margin:12px 16px">${d.minimos_cargados ? 'Ninguna publicación está por debajo de su precio mínimo.' : 'Todavía no hay precios mínimos cargados (faltan las listas de Volf y Sakura), por eso no se controla nada.'}</p>`}
   </section>`;
 }
