@@ -19,7 +19,7 @@
     .porrev { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 24px 12px; }
     .porrev button { border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; }
     .porrev button[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
-    .vista[hidden] { display: none; }
+    .vista[hidden], .minimo [hidden] { display: none !important; }
   </style>
 </head>
 <body>
@@ -60,7 +60,7 @@ $('#app').innerHTML = `<div class="cabecera"><div><h1>Precios mínimos</h1><p>El
   <button type="button" data-vista="cargar">Cargar una lista</button>
 </div></div>
 
-<section class="card tabla vista" id="v-incumplen"><div class="cab"><div><h2>Publicaciones por debajo del mínimo</h2><span class="muted" id="cuentaI"></span></div>
+<section class="card tabla vista" id="v-incumplen" hidden><div class="cab"><div><h2>Publicaciones por debajo del mínimo</h2><span class="muted" id="cuentaI"></span></div>
   <div class="row wrapRow filtros">
     <input id="qI" class="busca" placeholder="Buscar por MLA, SKU, producto…" aria-label="Buscar">
     <select id="estI" aria-label="Estado"><option value="active">Solo activas</option><option value="">Todas</option></select>
@@ -70,7 +70,7 @@ $('#app').innerHTML = `<div class="cabecera"><div><h1>Precios mínimos</h1><p>El
   <div class="row between pager" id="pgI" style="padding:12px 24px;flex-wrap:wrap"><span class="muted small" data-info></span><div class="row"><button class="btn sm" data-ant>← Anterior</button><button class="btn sm" data-sig>Siguiente →</button></div></div>
 </section>
 
-<section class="card tabla vista" id="v-productos"><div class="cab"><div><h2>Productos</h2><span class="muted" id="cuentaP"></span></div>
+<section class="card tabla vista" id="v-productos" hidden><div class="cab"><div><h2>Productos</h2><span class="muted" id="cuentaP"></span></div>
   <div class="row wrapRow filtros">
     <input id="qP" class="busca" placeholder="Buscar por SKU o producto…" aria-label="Buscar producto">
     <select id="provP" aria-label="Proveedor"><option value="">Todos los proveedores</option></select>
@@ -81,7 +81,7 @@ $('#app').innerHTML = `<div class="cabecera"><div><h1>Precios mínimos</h1><p>El
   <div class="row between pager" id="pgP" style="padding:12px 24px;flex-wrap:wrap"><span class="muted small" data-info></span><div class="row"><button class="btn sm" data-ant>← Anterior</button><button class="btn sm" data-sig>Siguiente →</button></div></div>
 </section>
 
-<section class="card vista" id="v-cargar" style="padding:24px">
+<section class="card vista" id="v-cargar" hidden style="padding:24px">
   <h2 style="margin-top:0">Cargar una lista de mínimos</h2>
   <p class="muted">Copiá de Excel dos columnas, <b>SKU</b> y <b>precio mínimo</b>, y pegalas acá (una fila por producto). Si una fila no tiene precio, ese producto queda sin mínimo solo si tildás la casilla de abajo. Antes de guardar se muestra qué va a cambiar.</p>
   <textarea id="lista" placeholder="PH0066-2VISON	45900&#10;25001ACERO	59900" aria-label="Lista de SKU y precio mínimo"></textarea>
