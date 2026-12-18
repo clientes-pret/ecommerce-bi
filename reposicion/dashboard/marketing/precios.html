@@ -18,7 +18,7 @@
 // «Solo asignar» guarda la estrategia en mkt_estrategia_productos sin tocar la tienda; «Revisar y aplicar» (aplicar.js) cambia
 // los precios en Tienda Nube después de confirmar.
 import { sb, $, $$, esc, guard, navMarketing, leerTodo } from '../proveedores/app.js';
-import { n0, pct, peso, sinDatos, SEM, chipSem, linkTienda, cargarTablero } from './mkt-lib.js';
+import { n0, pct, peso, sinDatos, SEM, chipSem, linkTienda, cargarTablero, hace } from './mkt-lib.js';
 import { resumirProducto, detalle, problema } from './precios-calc.js';
 import { cargarBase, cargarAsignaciones, resumenConfig, fraseP } from './estrategias-lib.js';
 import { abrirAplicacion } from './aplicar.js';
@@ -28,13 +28,18 @@ navMarketing(perfil, 'estrategias');
 
 const q = new URLSearchParams(location.search);
 const POR_PAGINA = 40, TOPE_CAMBIO = 10;
-let base, asignadas, productos;
+let base, asignadas, productos, mlVisto = null;
 async function cargarDatos() {
-  const [b, a, cat, tab] = await Promise.all([cargarBase(), cargarAsignaciones(),
-    leerTodo('mkt_producto', 'product_id,handle,nombre,categorias,publicado,variantes', ['product_id']), cargarTablero()]);
+  // Precios de Pret en Mercado Libre (estrategias «debajo de Mercado Libre»). Si no se pueden leer, esas estrategias
+  // calculan todo por costo, igual que la función que aplica los precios.
+  const [b, a, cat, tab, ml] = await Promise.all([cargarBase(), cargarAsignaciones(),
+    leerTodo('mkt_producto', 'product_id,handle,nombre,categorias,publicado,variantes', ['product_id']), cargarTablero(),
+    leerTodo('mkt_ml_precios', 'sku,clasica,clasica_tachado,c3,c6,c12,items,visto_at', ['sku']).catch(() => [])]);
   base = b; asignadas = a;
-  const t = new Map(tab.map((r) => [r.product_id, r]));
-  productos = cat.map((p) => { const r = t.get(p.product_id) || {}; return { ...p, categorias: p.categorias || [], semaforo: r.semaforo, color: r.semaforo_base ?? r.semaforo,
+  const t = new Map(tab.map((r) => [r.product_id, r])), mlMap = new Map(ml.map((r) => [r.sku, r]));
+  mlVisto = ml.reduce((m, r) => (!m || r.visto_at > m ? r.visto_at : m), null);
+  productos = cat.map((p) => { const r = t.get(p.product_id) || {}; return { ...p, variantes: p.variantes.map((v) => ({ ...v, ml: mlMap.get(String(v.sku || '').trim().toUpperCase()) || null })),
+    categorias: p.categorias || [], semaforo: r.semaforo, color: r.semaforo_base ?? r.semaforo,
     stock: p.variantes.reduce((s, v) => s + Math.max(0, Number(v.stock) || 0), 0), visitas: r.visitas_7d || 0, unidades: r.unidades_7d || 0 }; })
     .sort((x, y) => y.unidades - x.unidades || y.visitas - x.visitas || x.nombre.localeCompare(y.nombre));
 }
@@ -68,12 +73,19 @@ const chipRoi = (v, min) => (v == null ? '—' : `<span class="chip ${v < 0 ? 'b
 const signo = (v) => (v == null ? '—' : (v > 0.05 ? '+' : '') + pct(v, 1));
 const chipCambio = (v) => (v == null ? '—' : `<span class="chip ${Math.abs(v) > TOPE_CAMBIO ? 'warn' : ''}" title="Cambio del precio que paga el cliente (promocional)">${signo(v)}</span>`);
 
+// Qué precio de Mercado Libre usó la variante (estrategias «debajo de Mercado Libre»).
+function mlCelda(x) {
+  if (!x.usaML) return '<span class="muted small">Sin cuotas en ML: por costo</span>';
+  return `${esc(x.mlTipo)} cuotas ${peso(x.mlTarjeta)} <span class="chip ${x.mlNoLlega ? 'warn' : 'ok'}" title="Precio con tarjeta nuevo contra Mercado Libre">${signo(x.mlVsTarjeta)}</span>`
+    + `<div class="muted small">Clásica tachada ${x.mlTachado ? peso(x.mlTachado) : '—'}</div>`;
+}
+
 function variantesHtml(p, r) {
   const c = estrategia().config;
-  return `<tr class="mk-sub"><td></td><td colspan="8"><div class="scroll"><table class="mk-chica"><thead><tr><th>Variante</th><th class="r">Stock</th><th class="r">Costo</th><th class="r">Lista hoy → nueva</th><th class="r">Promocional hoy → nuevo</th><th class="r">Ganancia por unidad hoy → nueva</th><th class="r">Sobre costo hoy → nueva</th></tr></thead><tbody>${
-    r.filas.map(({ v, r: x }) => x.motivo ? `<tr><td>${esc(v.nombre || v.sku || '—')}</td><td class="r">${n0(v.stock)}</td><td class="r">—</td><td colspan="4" class="muted">No se calcula: ${esc(x.motivo)}</td></tr>`
+  return `<tr class="mk-sub"><td></td><td colspan="8"><div class="scroll"><table class="mk-chica"><thead><tr><th>Variante</th><th class="r">Stock</th><th class="r">Costo</th><th class="r">Lista hoy → nueva</th><th class="r">Promocional hoy → nuevo</th><th class="r">Ganancia por unidad hoy → nueva</th><th class="r">Sobre costo hoy → nueva</th>${c.referencia === 'ml' ? '<th class="r">Mercado Libre</th>' : ''}</tr></thead><tbody>${
+    r.filas.map(({ v, r: x }) => x.motivo ? `<tr><td>${esc(v.nombre || v.sku || '—')}</td><td class="r">${n0(v.stock)}</td><td class="r">—</td><td colspan="${c.referencia === 'ml' ? 5 : 4}" class="muted">No se calcula: ${esc(x.motivo)}</td></tr>`
       : `<tr><td>${esc(v.nombre || '—')}<div class="muted small">${esc(v.sku || '')}</div></td><td class="r">${n0(v.stock)}</td><td class="r">${peso(x.costo)}</td><td class="r">${peso(x.listaActual)} → <b>${peso(x.lista)}</b></td>
-        <td class="r">${peso(x.finalActual)} → <b>${peso(x.final)}</b></td><td class="r">${peso(x.gananciaActual)} → <b>${peso(x.gananciaNueva)}</b></td><td class="r">${chipRoi(x.roiActual, c.roi_min)} → ${chipRoi(x.roiNuevo, c.roi_min)}</td></tr>`).join('')}</tbody></table></div>
+        <td class="r">${peso(x.finalActual)} → <b>${peso(x.final)}</b></td><td class="r">${peso(x.gananciaActual)} → <b>${peso(x.gananciaNueva)}</b></td><td class="r">${chipRoi(x.roiActual, c.roi_min)} → ${chipRoi(x.roiNuevo, c.roi_min)}</td>${c.referencia === 'ml' ? `<td class="r">${mlCelda(x)}</td>` : ''}</tr>`).join('')}</tbody></table></div>
     ${(() => { const x = r.filas.find((f) => !f.r.motivo); if (!x) return '';
       return `<p class="small" style="margin:10px 0 4px;font-weight:600">Por forma de pago · ${esc(x.v.nombre || x.v.sku || 'primera variante')} a ${peso(x.r.final)}</p><div class="mk-pagos">${detalle(x.r.final, x.r.costo, base.medios, c).map((d) => `<span><b>${esc(d.nombre)}</b> paga ${peso(d.cobrado)} · ganás ${peso(d.ganancia)} (${pct(d.roi, 0)})</span>`).join('')}</div>`; })()}</td></tr>`;
 }
@@ -89,6 +101,7 @@ function resumenHtml(lista) {
     ${kpi('Ganancia en el peor caso', `${pct(prom('roiActual'), 0)} → ${pct(prom('roiNuevo'), 0)}`, 'sobre el costo, hoy → con la estrategia')}
     ${kpi('Ganancia por transferencia', `${pct(prom('roiTransferActual'), 0)} → ${pct(prom('roiTransferNuevo'), 0)}`, `con ${estrategia().config.transfer_off} % off, hoy → con la estrategia`)}
     ${kpi('Hoy pierden plata', n0(pierden), 'alguna variante, en el peor caso', pierden ? 'alerta' : '')}
+    ${estrategia().config.referencia === 'ml' ? kpi('Según Mercado Libre', n0(ok.filter((r) => r.usaML).length), `${n0(ok.filter((r) => !r.usaML).length)} por costo (sin cuotas en ML) · ${n0(ok.filter((r) => r.mlNoLlega).length)} no llegan al objetivo`) : ''}
   </div>`;
 }
 
@@ -105,7 +118,8 @@ function pintar() {
   $('#app').innerHTML = `
   <div class="cabecera"><div><h1>Cómo quedarían los precios</h1><p><a href="estrategias.html">← Estrategias</a></p></div></div>
   <div class="card"><div class="mk-par"><label class="mk-campo"><span>Estrategia</span><select id="est">${base.estrategias.map((e) => opcion(e.id, e.nombre, st.e)).join('')}</select><small>${esc(resumenConfig(c))}</small></label></div>
-    <p class="small" style="margin:8px 0 0">${mal ? `<span class="err">${esc(mal)}</span>` : fraseP(c, base.medios)}</p></div>
+    <p class="small" style="margin:8px 0 0">${mal ? `<span class="err">${esc(mal)}</span>` : fraseP(c, base.medios)}</p>
+    ${c.referencia === 'ml' ? `<p class="small" style="margin:6px 0 0">${mlVisto ? `Precios de Mercado Libre leídos ${esc(hace(mlVisto))}.${Date.now() - new Date(mlVisto) > 3 * 86400e3 ? ' <span class="err">Tienen más de 3 días: se calcula todo por costo hasta que se vuelvan a leer.</span>' : ''}` : '<span class="err">Todavía no hay precios de Mercado Libre cargados: se calcula todo por costo.</span>'}</p>` : ''}</div>
   <div class="card"><div class="mk-filtros">
       <label class="mk-campo"><span>Grupo de productos</span><select id="grupo">${opcion('', 'Todos', st.grupo)}${grupos.map((g) => opcion(g, nombreGrupo(g), st.grupo)).join('')}</select></label>
       <label class="mk-campo"><span>Semáforo</span><select id="color">${opcion('', 'Todos', st.color)}${Object.entries(SEM).map(([k, s]) => opcion(k, s[0], st.color)).join('')}</select></label>
@@ -117,7 +131,7 @@ function pintar() {
   <div class="card tabla mk-sel"><div class="scroll"><table><thead><tr><th><input type="checkbox" id="todos" aria-label="Marcar los de esta página" ${todosVis ? 'checked' : ''}></th><th>Producto</th><th class="r">Stock</th><th class="r">Precio hoy</th><th class="r">Precio nuevo</th><th class="r">Cambio</th><th class="r">Ganancia hoy<div class="muted small" style="font-weight:400">peor caso</div></th><th class="r">Ganancia nueva<div class="muted small" style="font-weight:400">peor caso</div></th><th class="r">Transferencia<div class="muted small" style="font-weight:400">hoy → nueva</div></th></tr></thead><tbody>${
     vis.map((p) => {
       const r = calc(p), asig = asignadas.get(p.product_id), ab = abiertos.has(p.product_id);
-      const prod = `<td><div style="min-width:230px"><a class="prov" href="producto.html?id=${p.product_id}">${esc(p.nombre)}</a> ${linkTienda(p.handle)}<div class="small" style="margin-top:3px">${chipSem(p.semaforo)} ${asig ? `<span class="chip info">${esc(nombreEst(asig) || 'Estrategia')}</span>` : ''}${r.pierdeHoy ? ' <span class="chip bad">Pierde plata hoy</span>' : ''}${r.sinCosto ? ` <span class="chip warn">${r.sinCosto} sin costo</span>` : ''}
+      const prod = `<td><div style="min-width:230px"><a class="prov" href="producto.html?id=${p.product_id}">${esc(p.nombre)}</a> ${linkTienda(p.handle)}<div class="small" style="margin-top:3px">${chipSem(p.semaforo)} ${asig ? `<span class="chip info">${esc(nombreEst(asig) || 'Estrategia')}</span>` : ''}${r.pierdeHoy ? ' <span class="chip bad">Pierde plata hoy</span>' : ''}${r.sinCosto ? ` <span class="chip warn">${r.sinCosto} sin costo</span>` : ''}${estrategia().config.referencia === 'ml' && !r.motivo ? (r.usaML ? ` <span class="chip info" title="Precio con tarjeta debajo de la publicación en cuotas de Mercado Libre">Según ML${r.sinML ? ' (algunas variantes por costo)' : ''}</span>` : ' <span class="chip" title="No tiene publicación en cuotas en Mercado Libre">Por costo</span>') + (r.mlNoLlega ? ' <span class="chip warn" title="Bajar más dejaría menos que la ganancia mínima">No llega al objetivo</span>' : '') : ''}
         <button type="button" class="mk-ver" data-ver="${p.product_id}" aria-expanded="${ab}">${ab ? 'Ocultar' : `Ver ${p.variantes.length === 1 ? 'detalle' : p.variantes.length + ' variantes'}`}</button></div></div></td>`;
       const caja = `<td><input type="checkbox" data-sel="${p.product_id}" aria-label="Marcar ${esc(p.nombre)}" ${sel.has(p.product_id) ? 'checked' : ''}></td>`;
       if (r.motivo) return `<tr>${caja}${prod}<td class="r">${n0(p.stock)}</td><td colspan="6" class="muted">No se calcula: ${esc(r.motivo)}</td></tr>`;
@@ -178,9 +192,10 @@ async function guardar(id) {
 function descargar(lista) {
   const num = (v) => (v == null ? '' : String(Math.round(v * 100) / 100).replace('.', ','));
   const celda = (v) => { let s = String(v ?? ''); if (/^[=+@]/.test(s)) s = "'" + s; return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-  const filas = [['Producto', 'Variante', 'SKU', 'Stock', 'Costo', 'Lista hoy', 'Promocional hoy', 'Lista nueva', 'Promocional nuevo', 'Cambio %', 'Ganancia s/costo hoy %', 'Ganancia s/costo nueva %', 'Transferencia hoy %', 'Transferencia nueva %']];
+  const filas = [['Producto', 'Variante', 'SKU', 'Stock', 'Costo', 'Lista hoy', 'Promocional hoy', 'Lista nueva', 'Promocional nuevo', 'Cambio %', 'Ganancia s/costo hoy %', 'Ganancia s/costo nueva %', 'Transferencia hoy %', 'Transferencia nueva %', 'ML cuotas usadas', 'ML precio en cuotas', 'ML tachado Clásica', 'Tarjeta vs ML %', 'No llega al objetivo']];
   for (const p of lista) for (const { v, r } of calc(p).filas) filas.push(r.motivo ? [p.nombre, v.nombre, v.sku, v.stock, '', '', '', '', r.motivo]
-    : [p.nombre, v.nombre, v.sku, v.stock, num(r.costo), num(r.listaActual), num(r.finalActual), num(r.lista), num(r.final), num(r.cambio), num(r.roiActual), num(r.roiNuevo), num(r.roiTransferActual), num(r.roiTransferNuevo)]);
+    : [p.nombre, v.nombre, v.sku, v.stock, num(r.costo), num(r.listaActual), num(r.finalActual), num(r.lista), num(r.final), num(r.cambio), num(r.roiActual), num(r.roiNuevo), num(r.roiTransferActual), num(r.roiTransferNuevo),
+      r.usaML ? r.mlTipo : '', num(r.mlTarjeta), num(r.mlTachado), r.usaML ? num(r.mlVsTarjeta) : '', r.mlNoLlega ? 'sí' : '']);
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob(['﻿' + filas.map((f) => f.map(celda).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
   a.download = `precios-${estrategia().nombre.replace(/[^\wáéíóúñ-]+/gi, '-')}.csv`;

@@ -16,6 +16,7 @@ const COLORES = ["killer", "potencial", "impulsar", "rojo"];
 export type Variante = {
   id: number; nombre: string; sku: string; stock: number | null; costo: number | null;
   precio: number | null; promo: number | null;
+  ml?: any; // fila de mkt_ml_precios del mismo SKU (solo en estrategias con referencia Mercado Libre)
 };
 export type Producto = { id: number; nombre: string; variantes: Variante[] };
 export type Cambio = Record<string, any>;
@@ -32,7 +33,19 @@ export type Deps = {
   cambiosDeLote: (lote: string) => Promise<Cambio[]>; // aplicados y todavía no deshechos
   /** Deja los precios nuevos en el catálogo de Marketing y asigna la estrategia (si falla no afecta a la tienda). */
   reflejar: (productId: number, precios: Map<number, { precio: number; promo: number | null }>, estrategiaId: number | null) => Promise<void>;
+  /** Precios de Mercado Libre por SKU (en mayúsculas), de mkt_ml_precios. */
+  preciosML: (skus: string[]) => Promise<Map<string, any>>;
 };
+
+const claveSku = (s: string) => (s || "").trim().toUpperCase();
+
+// Estrategias con referencia Mercado Libre: a cada variante se le suma el precio de ML de su SKU.
+async function conML(deps: Deps, config: any, productos: Producto[]): Promise<Producto[]> {
+  if (config.referencia !== "ml") return productos;
+  const skus = [...new Set(productos.flatMap((p) => p.variantes.map((v) => claveSku(v.sku))).filter(Boolean))];
+  const ml = skus.length ? await deps.preciosML(skus) : new Map();
+  return productos.map((p) => ({ ...p, variantes: p.variantes.map((v) => ({ ...v, ml: ml.get(claveSku(v.sku)) ?? null })) }));
+}
 
 export class Pedido extends Error {} // el pedido está mal armado o no se puede atender: se le muestra a la persona
 
@@ -69,12 +82,13 @@ async function preparar(deps: Deps, estrategiaId: unknown) {
 export function plan(v: Variante, config: any, medios: any[], color: string) {
   const base = { id: v.id, nombre: v.nombre, sku: v.sku, stock: v.stock, costo: v.costo, precio_antes: v.precio, promo_antes: v.promo };
   if (v.precio === null || v.precio <= 0) return { ...base, motivo: "sin precio publicado" };
-  const r: any = calcularVariante({ costo: v.costo, precio: v.precio, promo: v.promo }, config, medios, color);
+  const r: any = calcularVariante({ costo: v.costo, precio: v.precio, promo: v.promo, ml: v.ml }, config, medios, color);
   if (r.motivo) return { ...base, motivo: r.motivo };
   return {
     ...base, lista: r.lista, promo: r.promo, cambia: !(igual(v.precio, r.lista) && igual(v.promo, r.promo)), cambio_pct: r.cambio,
     ganancia_antes: r.gananciaActual, ganancia_nueva: r.gananciaNueva, roi_antes: r.roiActual, roi_nuevo: r.roiNuevo,
     transfer_antes: r.roiTransferActual, transfer_nuevo: r.roiTransferNuevo,
+    ...(r.usaML ? { usa_ml: true, ml_tipo: r.mlTipo, ml_tarjeta: r.mlTarjeta, ml_tachado: r.mlTachado, ml_lista_base: r.mlListaBase, ml_no_llega: r.mlNoLlega } : {}),
   };
 }
 
@@ -86,7 +100,7 @@ export async function revisar(deps: Deps, pedido: { estrategia_id: number; produ
   if (!lista.length) throw new Pedido("No hay productos elegidos.");
   if (lista.length > MAX_PRODUCTOS_REVISAR) throw new Pedido(`Se revisan de a ${MAX_PRODUCTOS_REVISAR} productos.`);
   const { config, medios } = await preparar(deps, pedido.estrategia_id);
-  const tienda = new Map((await deps.productos(lista.map((p) => Number(p.product_id)))).map((p) => [p.id, p]));
+  const tienda = new Map((await conML(deps, config, await deps.productos(lista.map((p) => Number(p.product_id))))).map((p) => [p.id, p]));
   const productos = [], faltan: number[] = [];
   for (const x of lista) {
     const p = tienda.get(Number(x.product_id));
@@ -132,7 +146,7 @@ export async function aplicar(deps: Deps, pedido: { estrategia_id: number; lote:
   if (!/^[0-9a-f-]{36}$/i.test(pedido.lote || "")) throw new Pedido("Falta el identificador del cambio.");
   const { estrategia, config, medios } = await preparar(deps, pedido.estrategia_id);
   const ids = [...new Set(cambios.map((c) => Number(c.product_id)))];
-  const tienda = new Map((await deps.productos(ids)).map((p) => [p.id, p]));
+  const tienda = new Map((await conML(deps, config, await deps.productos(ids))).map((p) => [p.id, p]));
   const resultados: { product_id: number; variant_id: number; ok: boolean; detalle?: string }[] = [];
   for (const pid of ids) {
     const p = tienda.get(pid), hechos = new Map<number, { precio: number; promo: number | null }>();
@@ -202,7 +216,9 @@ export function planEscalonado(v: Variante, config: any, medios: any[], col: str
   const sube = nuevo > hoy;
   const final = sube ? Math.floor(hoy * (1 + TOPE_AUTO / 100) / paso + 1e-6) * paso : redondearArriba(hoy * (1 - TOPE_AUTO / 100), paso);
   if (sube ? final <= hoy : final >= hoy) return { ...n, lista: v.precio, promo: v.promo, cambia: false };
-  const base = config.lista_modo === "actual" ? v.precio!
+  // Con referencia Mercado Libre: el tachado de ML si queda arriba del precio con tarjeta; si no, el % OFF.
+  const base = n.usa_ml ? (n.ml_lista_base && n.ml_lista_base > final ? n.ml_lista_base : redondearArriba(final / (1 - Number(config.off_pct) / 100), paso))
+    : config.lista_modo === "actual" ? v.precio!
     : config.lista_modo === "mult" ? redondearArriba(Number(v.costo) * Number(config.mult_lista), paso)
     : redondearArriba(final / (1 - Number(config.off_pct) / 100), paso);
   const lista = Math.max(base, final), promo = lista > final ? final : null;
@@ -228,7 +244,7 @@ export async function automatico(
 ) {
   const { estrategia, config, medios } = await preparar(deps, pedido.estrategia_id);
   const r = { cambiados: 0, escalonados: 0, iguales: 0, a_mano: 0, sin_calcular: 0, errores: 0 };
-  const tienda = new Map((await deps.productos(pedido.productos.map((x) => x.product_id))).map((p) => [p.id, p]));
+  const tienda = new Map((await conML(deps, config, await deps.productos(pedido.productos.map((x) => x.product_id)))).map((p) => [p.id, p]));
   for (const x of pedido.productos) {
     const p = tienda.get(x.product_id), hechos = new Map<number, { precio: number; promo: number | null }>();
     if (!p) continue;

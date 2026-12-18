@@ -4,6 +4,12 @@
 //                           recibís = cobrado × (1 − comisión de Pago Nube − impuestos − publicidad − Tienda Nube − envío)
 //                           ganancia = recibís − costo        ·        ganancia sobre el costo = ganancia ÷ costo
 // El precio promocional se arma para que la forma de pago que MENOS deja (el peor caso) cumpla la ganancia buscada.
+//
+// Referencia «Mercado Libre» (config.referencia = 'ml'): el precio con tarjeta (promocional) queda ml_pct % debajo de la
+// publicación en cuotas de ML del mismo SKU (12 cuotas; si no hay, 6; si no, 3) y el tachado ml_pct % debajo del tachado
+// de la Clásica. Nunca baja de la ganancia mínima (roi_min) en el peor caso. Si el tachado queda por debajo del
+// promocional, sube hasta mostrar off_pct % OFF. Sin publicación en cuotas (o con datos de ML viejos) se calcula por
+// costo como cualquier estrategia. Los precios de ML salen de mkt_ml_precios (reposicion/mkt_ml_precios_sync.py).
 
 export const PUNTO_SEMAFORO = { killer: 1, potencial: 0.4, impulsar: 0.4, rojo: 0 };
 
@@ -18,7 +24,20 @@ export const CONFIG_BASE = {
   // ~0,5 % de retenciones de IIBB (IIBB y SIRTAC) que Pago Nube ya descuenta de cada venta y por eso están en su comisión real.
   impuestos_pct: 5.7, publicidad_pct: 0, tn_pct: 0, envio_pct: 0,
   medios: null,                             // claves de las formas de pago que se tienen en cuenta (null = todas)
+  referencia: 'costo',                      // costo | ml (ver arriba)
+  ml_pct: 5,                                // % por debajo de Mercado Libre
 };
+
+export const ML_DIAS_VIGENCIA = 3;          // precios de ML más viejos que esto no se usan (se calcula por costo)
+
+// Precio de ML que manda para una variante: {tarjeta, tipo, tachado} o null. `m` = fila de mkt_ml_precios.
+export function referenciaML(m, ahora = Date.now()) {
+  if (!m) return null;
+  if (m.visto_at && ahora - new Date(m.visto_at).getTime() > ML_DIAS_VIGENCIA * 86400e3) return null;
+  const tipo = ['12', '6', '3'].find((o) => Number(m['c' + o]) > 0);
+  if (!tipo) return null;
+  return { tarjeta: Number(m['c' + tipo]), tipo, tachado: Number(m.clasica_tachado) > 0 ? Number(m.clasica_tachado) : null };
+}
 
 export const claveMedio = (m) => `${m.medio}|${m.cuotas}`;
 export const nombreMedio = (m) => (m.medio === 'Transferencia' ? 'Transferencia'
@@ -51,6 +70,8 @@ export function roiObjetivo(cfg, semaforo) {
 // Redondea hacia arriba (así nunca queda por debajo de la ganancia buscada). El margen de 1e-6 evita que
 // 45.400,0000001 salte a 45.500 por decimales de la computadora.
 export const redondearArriba = (v, paso) => { const p = Number(paso) > 0 ? Number(paso) : 1; return Math.ceil(v / p - 1e-6) * p; };
+// Hacia abajo: para que el precio quede al menos ml_pct % por debajo de Mercado Libre.
+export const redondearAbajo = (v, paso) => { const p = Number(paso) > 0 ? Number(paso) : 1; return Math.floor(v / p + 1e-6) * p; };
 
 // Detalle de un precio promocional por forma de pago.
 export function detalle(promo, costo, medios, cfg) {
@@ -66,6 +87,8 @@ export function problema(cfg, medios) {
   if (!(Number(cfg.roi_max) >= Number(cfg.roi_min))) return 'La ganancia máxima tiene que ser igual o mayor que la mínima.';
   if (cfg.lista_modo === 'off' && !(Number(cfg.off_pct) >= 0 && Number(cfg.off_pct) < 90)) return 'El % OFF tiene que estar entre 0 y 89.';
   if (cfg.lista_modo === 'mult' && !(Number(cfg.mult_lista) > 0)) return 'El multiplicador de lista tiene que ser mayor que 0.';
+  if (cfg.referencia === 'ml' && !(Number(cfg.ml_pct) >= 0 && Number(cfg.ml_pct) < 50)) return 'El % debajo de Mercado Libre tiene que estar entre 0 y 49.';
+  if (cfg.referencia === 'ml' && !(Number(cfg.off_pct) >= 0 && Number(cfg.off_pct) < 90)) return 'El % OFF tiene que estar entre 0 y 89.';
   const peor = peorMedio(medios, cfg);
   if (!peor) return 'Elegí al menos una forma de pago.';
   if (!(peor.f > 0)) return 'Los porcentajes que se restan superan el 100 %: no hay precio que alcance.';
@@ -79,14 +102,29 @@ export function calcularVariante(v, cfg, medios, semaforo) {
   if (problema(cfg, medios)) return { motivo: 'estrategia incompleta' };
   const precioActual = Number(v.precio) || 0;
   const fija = cfg.lista_modo === 'actual';
-  if (fija && !(precioActual > 0)) return { motivo: 'sin precio publicado' };
-  const peor = peorMedio(medios, cfg), roi = roiObjetivo(cfg, semaforo);
-  const promo = redondearArriba((costo * (1 + roi / 100)) / peor.f, cfg.redondeo);
-  let lista = fija ? precioActual : cfg.lista_modo === 'mult' ? redondearArriba(costo * Number(cfg.mult_lista), cfg.redondeo)
-    : redondearArriba(promo / (1 - Number(cfg.off_pct) / 100), cfg.redondeo);
-  // Si el de lista no alcanza para la ganancia buscada, sube hasta el precio necesario (sin descuento).
-  const listaCorta = lista < promo;
-  if (listaCorta) lista = promo;
+  const peor = peorMedio(medios, cfg);
+  const ml = cfg.referencia === 'ml' ? referenciaML(v.ml) : null;
+  if (!ml && fija && !(precioActual > 0)) return { motivo: 'sin precio publicado' };
+  let roi, promo, lista, listaCorta = false, mlInfo = null;
+  if (ml) {
+    const k = 1 - Number(cfg.ml_pct) / 100;
+    const piso = redondearArriba((costo * (1 + Number(cfg.roi_min) / 100)) / peor.f, cfg.redondeo);
+    const objetivo = redondearAbajo(ml.tarjeta * k, cfg.redondeo);
+    promo = Math.max(objetivo, piso);
+    const tachadoML = ml.tachado ? redondearAbajo(ml.tachado * k, cfg.redondeo) : null;
+    lista = tachadoML && tachadoML > promo ? tachadoML : redondearArriba(promo / (1 - Number(cfg.off_pct) / 100), cfg.redondeo);
+    roi = ((promo * peor.f - costo) / costo) * 100;
+    mlInfo = { mlTarjeta: ml.tarjeta, mlTipo: ml.tipo, mlTachado: ml.tachado, mlObjetivo: objetivo, mlListaBase: tachadoML,
+      mlNoLlega: piso > objetivo, mlVsTarjeta: (promo / ml.tarjeta - 1) * 100 };
+  } else {
+    roi = roiObjetivo(cfg, semaforo);
+    promo = redondearArriba((costo * (1 + roi / 100)) / peor.f, cfg.redondeo);
+    lista = fija ? precioActual : cfg.lista_modo === 'mult' ? redondearArriba(costo * Number(cfg.mult_lista), cfg.redondeo)
+      : redondearArriba(promo / (1 - Number(cfg.off_pct) / 100), cfg.redondeo);
+    // Si el de lista no alcanza para la ganancia buscada, sube hasta el precio necesario (sin descuento).
+    listaCorta = lista < promo;
+    if (listaCorta) lista = promo;
+  }
   const actual = Number(v.promo) > 0 && Number(v.promo) < precioActual ? Number(v.promo) : precioActual;
   const roiDe = (p) => (p > 0 ? ((p * peor.f - costo) / costo) * 100 : null);
   const transfer = mediosElegidos(medios, cfg).find((m) => m.medio === 'Transferencia');
@@ -96,6 +134,7 @@ export function calcularVariante(v, cfg, medios, semaforo) {
     roiBuscado: roi, roiNuevo: roiDe(promo), roiActual: roiDe(actual), roiTransferNuevo: roiTransfer(promo), roiTransferActual: roiTransfer(actual),
     listaActual: precioActual, finalActual: actual, cambio: actual > 0 ? (promo / actual - 1) * 100 : null,
     peor: nombreMedio(peor.m), gananciaNueva: promo * peor.f - costo, gananciaActual: actual > 0 ? actual * peor.f - costo : null,
+    usaML: !!ml, ...mlInfo,
   };
 }
 
@@ -114,5 +153,6 @@ export function resumirProducto(variantes, cfg, medios, semaforo) {
     final: rango('final'), lista: rango('lista'), finalActual: rango('finalActual'), listaActual: rango('listaActual'),
     roiNuevo: prom('roiNuevo'), roiActual: prom('roiActual'), roiTransferNuevo: prom('roiTransferNuevo'), roiTransferActual: prom('roiTransferActual'),
     cambio: prom('cambio'), pierdeHoy: ok.some((x) => x.r.roiActual != null && x.r.roiActual < 0),
+    usaML: ok.some((x) => x.r.usaML), sinML: ok.some((x) => !x.r.usaML), mlNoLlega: ok.some((x) => x.r.mlNoLlega),
   };
 }

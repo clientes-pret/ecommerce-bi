@@ -1,4 +1,4 @@
-name: Cuotas de Mercado Libre — faltantes
+name: Cuotas de Mercado Libre — faltantes y precios de hoy
 
 # Arma la lista de productos de Pret a Home sin Clásica, 3, 6 o 12 cuotas (tabla cuotas_ml). Solo LEE Mercado Libre:
 # publicar lo hace una persona desde Generador de Publicaciones ML. GitHub suele arrancar los crons con horas de retraso.
@@ -22,6 +22,13 @@ jobs:
           python-version: "3.11"
       - run: pip install -r reposicion/requirements.txt
       - run: python3 -m reposicion.cuotas_ml_sync --aplicar
+        env:
+          CONFIG_JSON: ${{ secrets.CONFIG_JSON }}
+          ML_PRET_CLIENT_SECRET: ${{ secrets.ML_PRET_CLIENT_SECRET }}
+      # Precios de hoy por SKU y tipo (Clásica, 3/6/12 cuotas) para las estrategias de Marketing con referencia
+      # «Mercado Libre». Corre aunque falle el paso anterior: son independientes.
+      - run: python3 -m reposicion.mkt_ml_precios_sync --aplicar
+        if: ${{ !cancelled() }}
         env:
           CONFIG_JSON: ${{ secrets.CONFIG_JSON }}
           ML_PRET_CLIENT_SECRET: ${{ secrets.ML_PRET_CLIENT_SECRET }}

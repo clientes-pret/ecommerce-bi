@@ -62,5 +62,13 @@ export function deps(servicio: any, usuario: any): Deps {
       }
       if (estrategiaId) ok(await servicio.from("mkt_estrategia_productos").upsert({ product_id: productId, estrategia_id: estrategiaId, asignado_at: new Date().toISOString() }, { onConflict: "product_id" }));
     },
+    async preciosML(skus) {
+      const out = new Map<string, any>();
+      for (let i = 0; i < skus.length; i += 200) {
+        const filas = ok(await servicio.from("mkt_ml_precios").select("sku,clasica,clasica_tachado,c3,c6,c12,visto_at").in("sku", skus.slice(i, i + 200))) as any[];
+        for (const f of filas) out.set(String(f.sku).toUpperCase(), f);
+      }
+      return out;
+    },
   };
 }

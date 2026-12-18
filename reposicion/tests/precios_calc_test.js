@@ -1,5 +1,5 @@
 // Pruebas de las cuentas de las estrategias de precio.  Correr:  deno test reposicion/tests/precios_calc_test.js
-import { CONFIG_BASE, calcularVariante, factor, peorMedio, problema, redondearArriba, roiObjetivo, resumirProducto } from '../dashboard/marketing/precios-calc.js';
+import { CONFIG_BASE, calcularVariante, factor, peorMedio, problema, redondearArriba, referenciaML, roiObjetivo, resumirProducto } from '../dashboard/marketing/precios-calc.js';
 
 const igual = (a, b, msg = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${msg} esperaba ${JSON.stringify(b)} y dio ${JSON.stringify(a)}`); };
 const cerca = (a, b, tol = 0.01) => { if (Math.abs(a - b) > tol) throw new Error(`esperaba ~${b} y dio ${a}`); };
@@ -75,4 +75,45 @@ Deno.test('lista fija: queda el de la tienda y solo cambia el descuento; si no a
   const corta = calcularVariante({ costo: 20000, precio: 30000, promo: null }, cfg, MEDIOS, 'rojo');
   igual([corta.lista, corta.promo, corta.listaSube], [33400, null, true]);
   igual(calcularVariante({ costo: 20000, precio: 0 }, cfg, MEDIOS, 'rojo'), { motivo: 'sin precio publicado' });
+});
+
+// ── Referencia Mercado Libre ────────────────────────────────────────────────────────────────────────────────────
+const ML_CFG = { ...SIN_EXTRAS, referencia: 'ml', ml_pct: 5, roi_min: 15, off_pct: 20, redondeo: 100 };
+const HOY = new Date().toISOString();
+
+Deno.test('ML: la de referencia es 12 cuotas, si no 6, si no 3; sin cuotas o con datos viejos, ninguna', () => {
+  igual(referenciaML({ c3: 30000, c6: 40000, c12: 50000, clasica_tachado: 45000, visto_at: HOY }), { tarjeta: 50000, tipo: '12', tachado: 45000 });
+  igual(referenciaML({ c3: 30000, c6: 40000, visto_at: HOY }).tipo, '6');
+  igual(referenciaML({ c3: 30000, visto_at: HOY }).tipo, '3');
+  igual(referenciaML({ clasica: 20000, clasica_tachado: 25000, visto_at: HOY }), null);
+  igual(referenciaML({ c6: 40000, visto_at: new Date(Date.now() - 4 * 86400e3).toISOString() }), null);
+});
+
+Deno.test('ML: tarjeta 5 % debajo de la de cuotas y tachado 5 % debajo del tachado de la Clásica', () => {
+  // Blackout 210x140 (18/12/2026): 6 cuotas $42.262, Clásica tachada $42.764, costo bajo para que no frene el piso.
+  const r = calcularVariante({ costo: 10000, precio: 44700, promo: 38300, ml: { c3: 32694, c6: 42262, clasica_tachado: 42764, visto_at: HOY } }, ML_CFG, MEDIOS, 'rojo');
+  igual(r.usaML, true); igual(r.mlTipo, '6');
+  igual(r.final, 40100);                               // 42.262 × 0,95 = 40.148,9 → hacia abajo 40.100
+  igual(r.lista, 40600);                               // 42.764 × 0,95 = 40.625,8 → 40.600
+  igual(r.mlNoLlega, false);
+  if (r.mlVsTarjeta > -5) throw new Error('no quedó 5 % debajo');
+});
+
+Deno.test('ML: si el tachado de la Clásica queda abajo del precio con tarjeta, se muestra el % OFF de la estrategia', () => {
+  const r = calcularVariante({ costo: 10000, precio: 44700, ml: { c12: 60000, clasica_tachado: 42000, visto_at: HOY } }, ML_CFG, MEDIOS, 'rojo');
+  igual(r.final, 57000);                               // 60.000 × 0,95
+  igual(r.lista, 71300);                               // 57.000 ÷ 0,8 = 71.250 → 71.300
+});
+
+Deno.test('ML: nunca baja de la ganancia mínima en el peor caso', () => {
+  const r = calcularVariante({ costo: 30000, precio: 44700, ml: { c6: 40000, clasica_tachado: 50000, visto_at: HOY } }, ML_CFG, MEDIOS, 'killer');
+  igual(r.mlNoLlega, true);
+  if (r.roiNuevo < 15 - 1e-9) throw new Error('quedó abajo del mínimo');
+  if (r.final <= 38000) throw new Error('debió quedar arriba del objetivo');
+});
+
+Deno.test('ML: sin publicación en cuotas se calcula por costo como cualquier estrategia', () => {
+  const a = calcularVariante({ costo: 20000, precio: 50000, ml: { clasica: 30000, visto_at: HOY } }, { ...ML_CFG, decide: 'minimo' }, MEDIOS, 'killer');
+  const b = calcularVariante({ costo: 20000, precio: 50000 }, { ...SIN_EXTRAS, decide: 'minimo', roi_min: 15 }, MEDIOS, 'killer');
+  igual(a.usaML, false); igual(a.final, b.final); igual(a.lista, b.lista);
 });

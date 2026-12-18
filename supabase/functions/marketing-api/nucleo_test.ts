@@ -9,7 +9,7 @@ const CONFIG = { ...CONFIG_BASE, decide: "minimo", roi_min: 15, impuestos_pct: 0
 const LOTE = "11111111-2222-3333-4444-555555555555";
 const QUIEN = { id: "u1", nombre: "Prueba" };
 
-function tienda(opciones: { fallaEn?: number; guardaOtro?: number } = {}) {
+function tienda(opciones: { fallaEn?: number; guardaOtro?: number; config?: any; ml?: Record<string, any> } = {}) {
   const variantes = [
     { id: 11, nombre: "A", sku: "A", stock: 3, costo: 20000, precio: 50000 as number | null, promo: 40000 as number | null },
     { id: 12, nombre: "B", sku: "B", stock: 1, costo: null, precio: 50000, promo: null },
@@ -25,12 +25,13 @@ function tienda(opciones: { fallaEn?: number; guardaOtro?: number } = {}) {
       escritos.push([vid, v.precio, v.promo]);
       return Promise.resolve({ precio: v.precio, promo: v.promo });
     },
-    estrategia: (id) => Promise.resolve(id === 7 ? { id: 7, nombre: "Prueba", config: CONFIG } : null),
+    estrategia: (id) => Promise.resolve(id === 7 ? { id: 7, nombre: "Prueba", config: opciones.config ?? CONFIG } : null),
     comisiones: () => Promise.resolve(MEDIOS),
     registrar: (filas) => Promise.resolve(filas.map((f) => { const g = { id: registro.length + 1, ...f }; registro.push(g); return g; })),
     marcar: (id, campos) => { Object.assign(registro.find((r) => r.id === id), campos); return Promise.resolve(); },
     cambiosDeLote: (lote) => Promise.resolve(structuredClone(registro.filter((r) => r.lote === lote && r.estado === "aplicado"))),
     reflejar: (pid, precios, est) => { reflejos.push([pid, [...precios.keys()], est]); return Promise.resolve(); },
+    preciosML: (skus) => Promise.resolve(new Map(skus.filter((k) => opciones.ml?.[k]).map((k) => [k, opciones.ml![k]]))),
   };
   return { deps, variantes, escritos, registro, reflejos };
 }
@@ -113,4 +114,18 @@ Deno.test("límites del pedido", async () => {
   await falla(() => aplicar(t.deps, { estrategia_id: 7, lote: LOTE, cambios: Array(41).fill({}) }, QUIEN));
   await falla(() => aplicar(t.deps, { estrategia_id: 7, lote: "x", cambios: [{} as any] }, QUIEN));
   await falla(() => revisar(t.deps, { estrategia_id: 8, productos: [{ product_id: 1, color: "rojo" }] }));
+});
+
+Deno.test("referencia Mercado Libre: revisar usa el precio de ML del SKU y aplicar lo confirma igual", async () => {
+  const hoy = new Date().toISOString();
+  const t = tienda({ config: { ...CONFIG, referencia: "ml", ml_pct: 5, off_pct: 20, redondeo: 100 }, ml: { C: { c6: 30000, clasica_tachado: 34000, visto_at: hoy } } });
+  const r = await revisar(t.deps, { estrategia_id: 7, productos: [{ product_id: 1, color: "killer" }] });
+  const c: any = r.productos[0].variantes.find((v: any) => v.id === 13);
+  igual([c.usa_ml, c.ml_tipo, c.promo, c.lista], [true, "6", 28500, 32300]); // 30.000 × 0,95 y 34.000 × 0,95
+  const a: any = r.productos[0].variantes.find((v: any) => v.id === 11);
+  igual(a.usa_ml, undefined, "sin precio de ML se calcula por costo");
+  const cambios = await confirmados(t.deps);
+  const res = await aplicar(t.deps, { estrategia_id: 7, lote: LOTE, cambios }, QUIEN);
+  igual(res.resultados.every((x: any) => x.ok), true);
+  igual(t.variantes.find((v) => v.id === 13)!.promo, 28500);
 });
