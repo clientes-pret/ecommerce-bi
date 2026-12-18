@@ -81,3 +81,9 @@ Deno.test("automático: al igualar nunca deja un color a pérdida", async () => 
   const fin = a[1] ?? a[0];
   if (fin * (1 - 0.2709) < 13000) throw new Error(`a pérdida: ${fin}`);
 });
+
+Deno.test("sin tope por vuelta: va directo al precio de la estrategia", () => {
+  const n: any = planEscalonado(V, { ...CFG, sin_tope: true }, MEDIOS, "rojo");
+  igual(n.escalonado, undefined);
+  if (!(n.promo < 43200)) throw new Error("debía bajar más de 10 %");
+});

@@ -228,11 +228,12 @@ export const DIAS_AUTO = 5;
 export const TOPE_AUTO = 10; // % máximo que se mueve el precio que paga el cliente en cada vuelta
 
 // El mismo cálculo que a mano, pero sin moverse más de TOPE_AUTO % de una vez (el resto queda para la vuelta siguiente).
+// Estrategias con config.sin_tope (opción «Sin tope por vuelta», pedido del usuario 18/12/2026 para PRET Fabricación): sin escalonar.
 export function planEscalonado(v: Variante, config: any, medios: any[], col: string, calculado?: any) {
   const n: any = calculado ?? plan(v, config, medios, col);
   if (n.motivo || !n.cambia) return n;
   const hoy = v.promo ?? v.precio!, nuevo = n.promo ?? n.lista;
-  if (Math.abs(nuevo / hoy - 1) * 100 <= TOPE_AUTO + 1e-9) return n;
+  if (config.sin_tope === true || Math.abs(nuevo / hoy - 1) * 100 <= TOPE_AUTO + 1e-9) return n;
   const paso = Number(config.redondeo) > 0 ? Number(config.redondeo) : 1;
   const sube = nuevo > hoy;
   const final = sube ? Math.floor(hoy * (1 + TOPE_AUTO / 100) / paso + 1e-6) * paso : redondearArriba(hoy * (1 - TOPE_AUTO / 100), paso);

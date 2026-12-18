@@ -166,7 +166,8 @@ function pintarEditor() {
         ${campo('envio_pct', 'Envío gratis (opcional)', { ayuda: 'En 0 no se resta.' })}</div></div>
     <div class="card"><h2>5. Reajuste automático</h2>
       <label class="small"><input type="checkbox" id="auto" ${c.auto ? 'checked' : ''}> <b>Reajustar solo, cada 5 días</b>, los productos asignados a esta estrategia</label>
-      <p class="muted small" style="margin:8px 0 0">Cambia los precios en la tienda sin pedir confirmación. Próxima vuelta: ${proximaVuelta()}. En cada vuelta el precio que paga el cliente se mueve como máximo 10 %. No toca variantes sin stock, precios que hayas cambiado a mano ni cambios que hayas deshecho, y no hace nada si faltan datos de visitas. Apagalo antes de armar una oferta especial (Hot Sale, Cyber).</p></div>
+      <label class="small" style="display:block;margin-top:6px"><input type="checkbox" id="sinTope" ${c.sin_tope ? 'checked' : ''}> <b>Sin tope por vuelta</b>: el precio va directo al de la estrategia, aunque se mueva más de 10 %</label>
+      <p class="muted small" style="margin:8px 0 0">Cambia los precios en la tienda sin pedir confirmación. Próxima vuelta: ${proximaVuelta()}. ${c.sin_tope ? 'Sin tope: en cada vuelta el precio va directo al de la estrategia.' : 'En cada vuelta el precio que paga el cliente se mueve como máximo 10 %.'} No toca variantes sin stock, precios que hayas cambiado a mano ni cambios que hayas deshecho, y no hace nada si faltan datos de visitas. Apagalo antes de armar una oferta especial (Hot Sale, Cyber).</p></div>
     <div class="row wrapRow" style="gap:8px;margin-top:4px"><button class="btn primary" id="guardar">Guardar estrategia</button><button class="btn" id="guardarElegir">Guardar y elegir productos</button>
       ${ed.id ? '<button class="btn" id="borrar" style="margin-left:auto">Borrar</button>' : ''}<span class="err small" id="msg" role="alert"></span></div>
   </div>
@@ -181,6 +182,7 @@ function pintarEditor() {
   pintarPrueba();
   $('#volver').onclick = (e) => { e.preventDefault(); pintarLista(); };
   $('#auto').onchange = (e) => { ed.config.auto = e.target.checked; };
+  $('#sinTope').onchange = (e) => { ed.config.sin_tope = e.target.checked; pintarEditor(); };
   $('#nombre').oninput = (e) => { ed.nombre = e.target.value; };
   $$('[data-k]').forEach((i) => { i.oninput = () => { ed.config[i.dataset.k] = numero(i.value); pintarPrueba(); }; });
   $$('[data-decide]').forEach((b) => { b.onclick = () => { ed.config.decide = b.dataset.decide; pintarEditor(); }; });

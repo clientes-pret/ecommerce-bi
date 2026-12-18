@@ -21,7 +21,7 @@ export const cargarAsignaciones = async () => new Map((await leerTodo('mkt_estra
 // "Ganancia 15 a 40 % sobre el costo · según el semáforo · lista para mostrar 20 % OFF"
 export function resumenConfig(cfg) {
   const lista = cfg.lista_modo === 'actual' ? 'lista fija (la de la tienda)' : cfg.lista_modo === 'mult' ? `lista = costo × ${String(cfg.mult_lista).replace('.', ',')}` : `lista para mostrar ${cfg.off_pct} % OFF`;
-  const auto = cfg.auto ? ' · reajuste automático cada 5 días' : '';
+  const auto = (cfg.auto ? ' · reajuste automático cada 5 días' : '') + (cfg.sin_tope ? ' · sin tope por vuelta' : '');
   if (cfg.referencia === 'ml') return `${String(cfg.ml_pct).replace('.', ',')} % debajo de Mercado Libre (tarjeta vs. cuotas, tachado vs. Clásica) · nunca menos de ${cfg.roi_min} % de ganancia · sin cuotas en ML: por costo (${cfg.roi_min} a ${cfg.roi_max} %)${auto}`;
   return `Ganancia ${cfg.roi_min} a ${cfg.roi_max} % sobre el costo · ${DECIDE[cfg.decide].toLowerCase()} · ${lista}${auto}`;
 }
