@@ -28,3 +28,42 @@ export function sinGtin<T extends Record<string, unknown>>(payload: T): T | null
     ],
   };
 }
+
+// Código generado (18/12/2026, pedido del usuario: Pret fabrica y no tiene códigos registrados; en sus propias publicaciones
+// de ML carga códigos inventados). Hay categorías (sábanas MLA30059, MLA417930, MLA30097…) que exigen GTIN y no aceptan
+// EMPTY_GTIN_REASON. Solo en ese caso se usa un código de 13 dígitos con formato válido (779 + 9 al azar + dígito de
+// control), guardado por revendedor y SKU en rev_gtin_generado para reutilizarlo.
+
+/** ¿ML rechaza porque la categoría exige GTIN? */
+export function esGtinRequerido(errores: string[]): boolean {
+  return errores.some((e) => /attributes \[GTIN\] are required/i.test(e));
+}
+
+/** Dígito de control EAN-13 para los primeros 12 dígitos. */
+export function digitoControl(doce: string): number {
+  if (!/^\d{12}$/.test(doce)) throw new Error("Se esperaban 12 dígitos");
+  let s = 0;
+  for (let i = 0; i < 12; i++) s += Number(doce[i]) * (i % 2 === 0 ? 1 : 3);
+  return (10 - (s % 10)) % 10;
+}
+
+/** Código EAN-13 nuevo, con prefijo 779 (Argentina) y dígito de control correcto. */
+export function generarGtin(azar: () => number = Math.random): string {
+  let doce = "779";
+  while (doce.length < 12) doce += String(Math.floor(azar() * 10) % 10);
+  return doce + digitoControl(doce);
+}
+
+/** ¿Es un EAN-13 con el dígito de control bien? */
+export function gtinValido(codigo: string): boolean {
+  return /^\d{13}$/.test(codigo) && digitoControl(codigo.slice(0, 12)) === Number(codigo[12]);
+}
+
+/** El mismo payload con este GTIN (sin EMPTY_GTIN_REASON ni otro GTIN). */
+export function conGtin<T extends Record<string, unknown>>(payload: T, codigo: string): T {
+  const attrs = (payload.attributes ?? []) as Attr[];
+  return {
+    ...payload,
+    attributes: [...attrs.filter((a) => a.id !== "GTIN" && a.id !== "EMPTY_GTIN_REASON"), { id: "GTIN", value_name: codigo }],
+  };
+}

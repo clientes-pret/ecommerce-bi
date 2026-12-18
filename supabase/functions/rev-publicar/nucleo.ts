@@ -17,7 +17,7 @@ import {
 import { convieneBajar, type Datos, dimensiones, ENVIO_GRATIS_DESDE, envioSegunPrecio, precioParaGanancia } from "./precios.ts";
 import { cargosML, envioConEstimado, envioVendedor, impuestosPct } from "./precios_ml.ts";
 import { agregarEmpresa, combinarFotos, type ConfiguracionRev } from "./configuracion.ts";
-import { esGtinRepetido, sinGtin } from "./gtin.ts";
+import { conGtin, esGtinRepetido, esGtinRequerido, generarGtin, sinGtin } from "./gtin.ts";
 import { atributosInvalidos, sinValorViejo } from "./atributos.ts";
 
 /** Stock que se ofrece: stock de Ecomm-App − colchón, nunca negativo (misma cuenta que rev-sync y que rev_ofrecido_de). */
@@ -298,14 +298,31 @@ export async function publicarProducto(rev: Revendedor, tokRev: string, tokPret:
       const v3 = await mlEnviar(tokRev, "POST", "/items/validate", payload);
       errV = erroresML(v3.status, v3.body);
     }
+    // La categoría exige código y la de Pret no tiene: se usa uno generado para este revendedor y SKU (gtin.ts).
+    // Si ese código choca con otro, se prueba con uno nuevo (hasta 3 veces).
+    let codigoGen: string | null = null;
+    for (let i = 0; i < 3 && (esGtinRequerido(errV) || (codigoGen != null && esGtinRepetido(errV))); i++) {
+      codigoGen = await codigoGenerado(rev.id, sku, codigoGen != null);
+      payload = conGtin(payload, codigoGen);
+      sinCodigo = false;
+      const v4 = await mlEnviar(tokRev, "POST", "/items/validate", payload);
+      errV = erroresML(v4.status, v4.body);
+    }
     if (faltanMedidas(errV)) return anotar({ ...base, error: MSJ_MEDIDAS, faltan_medidas: true });
     if (errV.length) return anotar({ ...base, error: "Mercado Libre no lo acepta: " + errV.join(" · ") });
     let c = await mlEnviar(tokRev, "POST", "/items", payload);
     let errC = erroresML(c.status, c.body);
-    const alt2 = esGtinRepetido(errC) ? sinGtin(payload) : null;
+    const alt2 = !codigoGen && esGtinRepetido(errC) ? sinGtin(payload) : null;
     if (alt2) {
       payload = alt2;
       sinCodigo = true;
+      c = await mlEnviar(tokRev, "POST", "/items", payload);
+      errC = erroresML(c.status, c.body);
+    }
+    for (let i = 0; i < 3 && (esGtinRequerido(errC) || (codigoGen != null && esGtinRepetido(errC))); i++) {
+      codigoGen = await codigoGenerado(rev.id, sku, codigoGen != null);
+      payload = conGtin(payload, codigoGen);
+      sinCodigo = false;
       c = await mlEnviar(tokRev, "POST", "/items", payload);
       errC = erroresML(c.status, c.body);
     }
@@ -318,6 +335,7 @@ export async function publicarProducto(rev: Revendedor, tokRev: string, tokPret:
       const d = await mlEnviar(tokRev, "POST", `/items/${it.id}/description`, { plain_text: descripcion });
       if (d.status >= 300) r.aviso = "Se creó sin descripción (Mercado Libre no la aceptó); podés cargarla desde tu cuenta.";
     }
+    if (codigoGen) r.aviso = (r.aviso ? r.aviso + " " : "") + `Se publicó con un código de barras generado (${codigoGen}): la categoría lo exige y el producto no tiene uno registrado.`;
     if (sinCodigo) r.aviso = (r.aviso ? r.aviso + " " : "") + "Se publicó sin código de barras: ese código ya lo usás en otra publicación tuya de otra categoría o marca.";
     if (p.pausada) {
       const z = await mlEnviar(tokRev, "PUT", `/items/${it.id}`, { status: "paused" });
@@ -582,4 +600,21 @@ export async function procesarCola(presupuestoMs = 100_000): Promise<{ procesado
   // Una corrida sin que ML pida frenar reinicia la cuenta de pausas.
   if (!frenado && pausa.veces) await supabase.from("rev_sync_estado").upsert({ clave: "publicar_pausa", ultimo_at: new Date().toISOString(), resultado: "ok", detalle: { veces: 0 } }, { onConflict: "clave" });
   return { procesados };
+}
+
+/** Código de barras generado para este revendedor y SKU (gtin.ts). Reutiliza el guardado salvo que se pida otro. */
+async function codigoGenerado(revId: number, sku: string, otro: boolean): Promise<string> {
+  if (!otro) {
+    const { data, error } = await supabase.from("rev_gtin_generado").select("gtin").eq("revendedor_id", revId).eq("sku", sku).maybeSingle();
+    if (error) throw new Error(`rev_gtin_generado: ${error.message}`);
+    if (data?.gtin) return data.gtin as string;
+  }
+  for (let i = 0; i < 5; i++) {
+    const gtin = generarGtin();
+    const { error } = await supabase.from("rev_gtin_generado")
+      .upsert({ revendedor_id: revId, sku, gtin, creado_at: new Date().toISOString() }, { onConflict: "revendedor_id,sku" });
+    if (!error) return gtin;
+    if (!/duplicate|unique/i.test(error.message)) throw new Error(`rev_gtin_generado: ${error.message}`);
+  }
+  throw new Error("No se pudo generar un código de barras nuevo.");
 }

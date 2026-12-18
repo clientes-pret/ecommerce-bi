@@ -20,3 +20,32 @@ Deno.test("sinGtin devuelve null si no llevaba GTIN", () => {
   assertEquals(sinGtin({ attributes: [{ id: "BRAND", value_name: "X" }] }), null);
   assertEquals(sinGtin({}), null);
 });
+
+import { conGtin, digitoControl, esGtinRequerido, generarGtin, gtinValido } from "./gtin.ts";
+
+Deno.test("reconoce el rechazo por GTIN obligatorio", () => {
+  assert(esGtinRequerido(["The attributes [GTIN] are required for category [MLA30059]. Check the attribute is present"]));
+  assert(!esGtinRequerido(["Ingresá un código universal que no hayas usado en la publicación de otra categoría."]));
+  assert(!esGtinRequerido([]));
+});
+
+Deno.test("dígito de control EAN-13 (códigos reales conocidos)", () => {
+  assertEquals(digitoControl("400638133393"), 1); // 4006381333931
+  assertEquals(digitoControl("779000000000"), 3);
+  assert(gtinValido("4006381333931"));
+  assert(!gtinValido("4006381333932"));
+  assert(!gtinValido("123"));
+});
+
+Deno.test("generarGtin: 13 dígitos, empieza con 779 y control correcto", () => {
+  for (let i = 0; i < 200; i++) {
+    const g = generarGtin();
+    assert(g.startsWith("779") && gtinValido(g), g);
+  }
+  assertEquals(generarGtin(() => 0), "7790000000003");
+});
+
+Deno.test("conGtin reemplaza EMPTY_GTIN_REASON y GTIN viejo", () => {
+  const p = { attributes: [{ id: "BRAND", value_name: "X" }, { id: "EMPTY_GTIN_REASON", value_name: SIN_GTIN }, { id: "GTIN", value_name: "1" }] };
+  assertEquals(conGtin(p, "7790000000003").attributes, [{ id: "BRAND", value_name: "X" }, { id: "GTIN", value_name: "7790000000003" }]);
+});
