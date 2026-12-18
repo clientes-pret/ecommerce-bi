@@ -39,6 +39,16 @@ def test_promo_invalida_no_cuenta():
     assert r["precio_final"] == 100.0 and all(v["promo"] is None for v in fila["variantes"])
 
 
+def test_medida_de_cada_variante_sin_el_color():
+    p = producto(variantes=[{"id": 1, "sku": "A", "price": "100", "promotional_price": None, "cost": "50", "stock": 1,
+                             "values": [{"es": "Azul"}, {"es": "150 x 250 cm"}]}])
+    p["attributes"] = [{"es": "Modelo/Color"}, {"es": "Plaza/Medida/Talle"}]
+    fila, _ = resumir_producto(p)
+    assert fila["variantes"][0]["medida"] == "150 x 250 cm"
+    fila, _ = resumir_producto(producto())                  # sin atributos: todo cuenta como medida
+    assert [v["medida"] for v in fila["variantes"]] == ["Queen", "King"]
+
+
 def test_stock_ilimitado_y_sin_costo():
     p = producto(variantes=[{"id": 1, "sku": "A", "price": "100", "promotional_price": None, "cost": None, "stock": None, "values": []}])
     fila, r = resumir_producto(p)

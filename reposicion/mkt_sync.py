@@ -95,6 +95,9 @@ def resumir_producto(p, rutas=None):
     """Una fila de mkt_producto + el resumen que va a mkt_producto_dia (precio y costo de la variante con más stock).
     Con `rutas` (ver rutas_categorias) guarda además los grupos del producto: todas sus categorías y las de arriba."""
     variantes = []
+    # Medida = valores que no son color (Plazas, Medida, Talle, Tamaño, Hilos): las estrategias de precio dejan al mismo
+    # precio las variantes de una misma medida (esAtributoColor / grupoMedida en marketing/precios-calc.js: misma regla).
+    atributos = [_txt(a) for a in (p.get("attributes") or [])]
     for v in p.get("variants") or []:
         precio = _num(v.get("price"))
         promo = _num(v.get("promotional_price"))
@@ -104,6 +107,8 @@ def resumir_producto(p, rutas=None):
             "costo": _num(v.get("cost")) or None,
             "stock": v.get("stock") if v.get("stock") is not None else 0,
             "nombre": " / ".join(_txt(x) for x in (v.get("values") or []) if _txt(x)),
+            "medida": " / ".join(t for i, x in enumerate(v.get("values") or []) if (t := _txt(x).strip())
+                                 and not re.search(r"colou?r|dise[ñn]o|modelo", atributos[i] if i < len(atributos) else "", re.I)),
         })
     # La variante representativa es la que más stock tiene (si no hay stock en ninguna, la primera).
     rep = max(variantes, key=lambda x: x["stock"]) if variantes else None

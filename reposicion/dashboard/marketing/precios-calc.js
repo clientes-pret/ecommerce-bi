@@ -10,6 +10,12 @@
 // de la Clásica. Nunca baja de la ganancia mínima (roi_min) en el peor caso. Si el tachado queda por debajo del
 // promocional, sube hasta mostrar off_pct % OFF. Sin publicación en cuotas (o con datos de ML viejos) se calcula por
 // costo como cualquier estrategia. Los precios de ML salen de mkt_ml_precios (reposicion/mkt_ml_precios_sync.py).
+//
+// Precio unificado (18/12/2026, pedido del usuario): dentro de una publicación, las variantes de la misma medida (todo lo
+// que no es color: plazas, medida, talle, tamaño, hilos) quedan al mismo precio, el MÁS BAJO que da la estrategia entre
+// ellas (elección del usuario: los colores de costo más alto pueden quedar debajo de la ganancia buscada, y se ve en la
+// fila), pero NUNCA a pérdida: si con ese precio algún color pierde plata en el peor caso, sube lo justo para que ninguno
+// pierda (pisoSinPerdida). La medida de cada variante es `v.medida` (texto; la arma grupoMedida). Sin `medida` la variante no se agrupa.
 
 export const PUNTO_SEMAFORO = { killer: 1, potencial: 0.4, impulsar: 0.4, rojo: 0 };
 
@@ -95,8 +101,16 @@ export function problema(cfg, medios) {
   return null;
 }
 
+// Atributos de Tienda Nube que son color (no separan precios): Color, Modelo/Color, Diseño.
+export const esAtributoColor = (nombre) => /colou?r|dise[ñn]o|modelo/i.test(String(nombre || ''));
+// Medida de una variante: sus valores que no son color, unidos ("2 1/2 Plazas (Queen) / 600 H"); '' si solo tiene color.
+export function grupoMedida(valores, atributos) {
+  return (valores || []).map((x, i) => (esAtributoColor(atributos?.[i]) ? null : String(x ?? '').trim())).filter((x) => x).join(' / ');
+}
+
 // Precio nuevo de una variante {costo, precio, promo}. Devuelve {motivo} si no se puede calcular.
-export function calcularVariante(v, cfg, medios, semaforo) {
+// `forzado` = {final, lista}: usa ese precio (el unificado de su medida) en vez del que daría su propia cuenta.
+export function calcularVariante(v, cfg, medios, semaforo, forzado = null) {
   const costo = Number(v.costo);
   if (!(costo > 0)) return { motivo: 'sin costo' };
   if (problema(cfg, medios)) return { motivo: 'estrategia incompleta' };
@@ -125,6 +139,10 @@ export function calcularVariante(v, cfg, medios, semaforo) {
     listaCorta = lista < promo;
     if (listaCorta) lista = promo;
   }
+  if (forzado) {
+    promo = Number(forzado.final); lista = Math.max(Number(forzado.lista), promo); listaCorta = false;
+    if (mlInfo) Object.assign(mlInfo, { mlNoLlega: ((promo * peor.f - costo) / costo) * 100 < Number(cfg.roi_min) - 1e-9, mlVsTarjeta: (promo / ml.tarjeta - 1) * 100 });
+  }
   const actual = Number(v.promo) > 0 && Number(v.promo) < precioActual ? Number(v.promo) : precioActual;
   const roiDe = (p) => (p > 0 ? ((p * peor.f - costo) / costo) * 100 : null);
   const transfer = mediosElegidos(medios, cfg).find((m) => m.medio === 'Transferencia');
@@ -134,13 +152,50 @@ export function calcularVariante(v, cfg, medios, semaforo) {
     roiBuscado: roi, roiNuevo: roiDe(promo), roiActual: roiDe(actual), roiTransferNuevo: roiTransfer(promo), roiTransferActual: roiTransfer(actual),
     listaActual: precioActual, finalActual: actual, cambio: actual > 0 ? (promo / actual - 1) * 100 : null,
     peor: nombreMedio(peor.m), gananciaNueva: promo * peor.f - costo, gananciaActual: actual > 0 ? actual * peor.f - costo : null,
-    usaML: !!ml, ...mlInfo,
+    usaML: !!ml, ...mlInfo, ...(forzado ? { unificado: true } : {}),
   };
+}
+
+// Precio más bajo con el que ninguna de esas variantes pierde plata en la forma de pago que menos deja.
+export function pisoSinPerdida(variantes, cfg, medios) {
+  const peor = peorMedio(medios, cfg);
+  if (!peor || !(peor.f > 0)) return 0;
+  return Math.max(0, ...variantes.map((v) => (Number(v.costo) > 0 ? redondearArriba(Number(v.costo) / peor.f, cfg.redondeo) : 0)));
+}
+// Precio de lista para un precio final que no salió de la cuenta de la variante (`base` = resultado de referencia).
+export function listaPara(final, base, cfg) {
+  const off = (v) => redondearArriba(v / (1 - Number(cfg.off_pct) / 100), cfg.redondeo);
+  if (base?.usaML) return base.mlListaBase && base.mlListaBase > final ? base.mlListaBase : off(final);
+  if (cfg.lista_modo === 'off') return off(final);
+  return Math.max(Number(base?.lista) || 0, final);
+}
+
+// Calcula todas las variantes de una publicación y unifica el precio por medida (ver arriba): [{v, r}] en el mismo orden.
+export function calcularProducto(variantes, cfg, medios, semaforo) {
+  const filas = variantes.map((v) => ({ v, r: calcularVariante(v, cfg, medios, semaforo) }));
+  const grupos = new Map();
+  for (const x of filas) {
+    if (x.r.motivo || x.v.medida == null) continue;
+    const k = String(x.v.medida);
+    if (!grupos.has(k)) grupos.set(k, []);
+    grupos.get(k).push(x);
+  }
+  for (const g of grupos.values()) {
+    if (g.length < 2) continue;
+    const base = g.reduce((a, x) => (x.r.final < a.r.final || (x.r.final === a.r.final && x.r.lista < a.r.lista) ? x : a));
+    const piso = pisoSinPerdida(g.map((x) => x.v), cfg, medios);
+    const precio = base.r.final >= piso ? { final: base.r.final, lista: base.r.lista } : { final: piso, lista: listaPara(piso, base.r, cfg) };
+    for (const x of g) {
+      if (x.r.final === precio.final && x.r.lista === precio.lista) continue;
+      x.r = calcularVariante(x.v, cfg, medios, semaforo, precio);
+    }
+  }
+  return filas;
 }
 
 // Resumen de un producto (todas sus variantes): promedio ponderado por stock (si no hay stock, parejo).
 export function resumirProducto(variantes, cfg, medios, semaforo) {
-  const filas = variantes.map((v) => ({ v, r: calcularVariante(v, cfg, medios, semaforo) }));
+  const filas = calcularProducto(variantes, cfg, medios, semaforo);
   const ok = filas.filter((x) => !x.r.motivo);
   if (!ok.length) return { filas, motivo: filas[0]?.r.motivo || 'sin variantes' };
   const peso = (x) => Math.max(0, Number(x.v.stock) || 0);
@@ -153,6 +208,7 @@ export function resumirProducto(variantes, cfg, medios, semaforo) {
     final: rango('final'), lista: rango('lista'), finalActual: rango('finalActual'), listaActual: rango('listaActual'),
     roiNuevo: prom('roiNuevo'), roiActual: prom('roiActual'), roiTransferNuevo: prom('roiTransferNuevo'), roiTransferActual: prom('roiTransferActual'),
     cambio: prom('cambio'), pierdeHoy: ok.some((x) => x.r.roiActual != null && x.r.roiActual < 0),
+    unificado: ok.some((x) => x.r.unificado), bajoObjetivo: ok.filter((x) => x.r.unificado && x.r.roiNuevo < x.r.roiBuscado - 1e-9).length,
     usaML: ok.some((x) => x.r.usaML), sinML: ok.some((x) => !x.r.usaML), mlNoLlega: ok.some((x) => x.r.mlNoLlega),
   };
 }

@@ -7,7 +7,7 @@
 //   3. Cada cambio queda registrado ANTES de escribir (pendiente) y después se marca aplicado o con error.
 //   4. Deshacer solo vuelve atrás un precio que sigue igual a como lo dejó ese cambio.
 // deno-lint-ignore-file no-explicit-any
-import { calcularVariante, problema, redondearArriba } from "./precios-calc.js";
+import { calcularProducto, calcularVariante, grupoMedida, listaPara, pisoSinPerdida, problema, redondearArriba } from "./precios-calc.js";
 
 export const MAX_VARIANTES = 40; // por pedido: la función tiene un tiempo máximo y Tienda Nube limita a ~2 cambios por segundo
 export const MAX_PRODUCTOS_REVISAR = 200;
@@ -17,6 +17,7 @@ export type Variante = {
   id: number; nombre: string; sku: string; stock: number | null; costo: number | null;
   precio: number | null; promo: number | null;
   ml?: any; // fila de mkt_ml_precios del mismo SKU (solo en estrategias con referencia Mercado Libre)
+  medida?: string; // valores que no son color: las variantes de la misma medida quedan al mismo precio (precios-calc.js)
 };
 export type Producto = { id: number; nombre: string; variantes: Variante[] };
 export type Cambio = Record<string, any>;
@@ -58,15 +59,19 @@ const igual = (a: number | null, b: number | null) => (a === null || b === null 
 const texto = (c: any): string => (c && typeof c === "object" ? c.es || Object.values(c).find(Boolean) || "" : c || "") as string;
 
 // Una variante de la API de Tienda Nube. El promocional solo cuenta si es menor que el precio (igual que en el resto de Marketing).
-export function leerVariante(v: any): Variante {
+export function leerVariante(v: any, atributos: string[] = []): Variante {
   const precio = num(v.price), promo = num(v.promotional_price);
   return {
     id: Number(v.id), sku: v.sku || "", nombre: (v.values || []).map(texto).filter(Boolean).join(" / "),
     stock: num(v.stock), costo: num(v.cost), precio,
     promo: promo !== null && precio !== null && promo > 0 && promo < precio ? promo : null,
+    medida: grupoMedida((v.values || []).map(texto), atributos),
   };
 }
-export const leerProducto = (p: any): Producto => ({ id: Number(p.id), nombre: texto(p.name), variantes: (p.variants || []).map(leerVariante) });
+export const leerProducto = (p: any): Producto => {
+  const atributos = (p.attributes || []).map(texto);
+  return { id: Number(p.id), nombre: texto(p.name), variantes: (p.variants || []).map((v: any) => leerVariante(v, atributos)) };
+};
 
 async function preparar(deps: Deps, estrategiaId: unknown) {
   const [estrategia, medios] = await Promise.all([deps.estrategia(Number(estrategiaId)), deps.comisiones()]);
@@ -78,18 +83,28 @@ async function preparar(deps: Deps, estrategiaId: unknown) {
   return { estrategia, config, medios: lista };
 }
 
-// Qué pasaría con una variante: precios nuevos o el motivo por el que no se toca.
-export function plan(v: Variante, config: any, medios: any[], color: string) {
+// Qué pasaría con una variante: precios nuevos o el motivo por el que no se toca. `calculo` = su resultado dentro de
+// calcularProducto (con el precio unificado de su medida); sin él se calcula sola.
+export function plan(v: Variante, config: any, medios: any[], color: string, calculo?: any) {
   const base = { id: v.id, nombre: v.nombre, sku: v.sku, stock: v.stock, costo: v.costo, precio_antes: v.precio, promo_antes: v.promo };
   if (v.precio === null || v.precio <= 0) return { ...base, motivo: "sin precio publicado" };
-  const r: any = calcularVariante({ costo: v.costo, precio: v.precio, promo: v.promo, ml: v.ml }, config, medios, color);
+  const r: any = calculo ?? calcularVariante({ costo: v.costo, precio: v.precio, promo: v.promo, ml: v.ml }, config, medios, color);
   if (r.motivo) return { ...base, motivo: r.motivo };
   return {
     ...base, lista: r.lista, promo: r.promo, cambia: !(igual(v.precio, r.lista) && igual(v.promo, r.promo)), cambio_pct: r.cambio,
     ganancia_antes: r.gananciaActual, ganancia_nueva: r.gananciaNueva, roi_antes: r.roiActual, roi_nuevo: r.roiNuevo,
-    transfer_antes: r.roiTransferActual, transfer_nuevo: r.roiTransferNuevo,
+    transfer_antes: r.roiTransferActual, transfer_nuevo: r.roiTransferNuevo, ...(r.unificado ? { unificado: true } : {}),
     ...(r.usaML ? { usa_ml: true, ml_tipo: r.mlTipo, ml_tarjeta: r.mlTarjeta, ml_tachado: r.mlTachado, ml_lista_base: r.mlListaBase, ml_no_llega: r.mlNoLlega } : {}),
   };
+}
+
+// Planes de todas las variantes de un producto, con el precio unificado por medida. Las que no tienen precio publicado no
+// entran en la unificación (no se tocan).
+export function planesProducto(p: Producto, config: any, medios: any[], col: string): Map<number, any> {
+  const conPrecio = p.variantes.filter((v) => v.precio !== null && v.precio > 0);
+  const calc = new Map(calcularProducto(conPrecio.map((v) => ({ costo: v.costo, precio: v.precio, promo: v.promo, ml: v.ml, medida: v.medida, id: v.id })), config, medios, col)
+    .map((x: any) => [x.v.id, x.r]));
+  return new Map(p.variantes.map((v) => [v.id, plan(v, config, medios, col, calc.get(v.id))]));
 }
 
 const color = (c: unknown) => (COLORES.includes(c as string) ? (c as string) : "rojo");
@@ -105,7 +120,8 @@ export async function revisar(deps: Deps, pedido: { estrategia_id: number; produ
   for (const x of lista) {
     const p = tienda.get(Number(x.product_id));
     if (!p) { faltan.push(Number(x.product_id)); continue; }
-    productos.push({ product_id: p.id, nombre: p.nombre, color: color(x.color), variantes: p.variantes.map((v) => plan(v, config, medios, color(x.color))) });
+    const planes = planesProducto(p, config, medios, color(x.color));
+    productos.push({ product_id: p.id, nombre: p.nombre, color: color(x.color), variantes: p.variantes.map((v) => planes.get(v.id)) });
   }
   return { productos, faltan };
 }
@@ -150,12 +166,17 @@ export async function aplicar(deps: Deps, pedido: { estrategia_id: number; lote:
   const resultados: { product_id: number; variant_id: number; ok: boolean; detalle?: string }[] = [];
   for (const pid of ids) {
     const p = tienda.get(pid), hechos = new Map<number, { precio: number; promo: number | null }>();
+    const planes = new Map<string, Map<number, any>>(); // por color: el plan se arma con todas las variantes del producto
+    const planDe = (v: Variante, col: string) => {
+      if (!planes.has(col)) planes.set(col, planesProducto(p!, config, medios, col));
+      return planes.get(col)!.get(v.id);
+    };
     for (const c of cambios.filter((x) => Number(x.product_id) === pid)) {
       const falla = (detalle: string) => resultados.push({ product_id: pid, variant_id: Number(c.variant_id), ok: false, detalle });
       const v = p?.variantes.find((x) => x.id === Number(c.variant_id));
       if (!p || !v) { falla("Ya no está en la tienda."); continue; }
       if (!igual(v.precio, num(c.precio_antes)) || !igual(v.promo, num(c.promo_antes))) { falla("El precio cambió en la tienda desde que lo revisaste."); continue; }
-      const n: any = plan(v, config, medios, color(c.color));
+      const n: any = planDe(v, color(c.color));
       if (n.motivo) { falla(`No se puede calcular: ${n.motivo}.`); continue; }
       if (!igual(n.lista, num(c.lista)) || !igual(n.promo, num(c.promo))) { falla("La cuenta cambió (costo, comisiones o estrategia) desde que lo revisaste."); continue; }
       if (!n.cambia) { resultados.push({ product_id: pid, variant_id: v.id, ok: true, detalle: "Ya tenía ese precio." }); continue; }
@@ -207,8 +228,8 @@ export const DIAS_AUTO = 5;
 export const TOPE_AUTO = 10; // % máximo que se mueve el precio que paga el cliente en cada vuelta
 
 // El mismo cálculo que a mano, pero sin moverse más de TOPE_AUTO % de una vez (el resto queda para la vuelta siguiente).
-export function planEscalonado(v: Variante, config: any, medios: any[], col: string) {
-  const n: any = plan(v, config, medios, col);
+export function planEscalonado(v: Variante, config: any, medios: any[], col: string, calculado?: any) {
+  const n: any = calculado ?? plan(v, config, medios, col);
   if (n.motivo || !n.cambia) return n;
   const hoy = v.promo ?? v.precio!, nuevo = n.promo ?? n.lista;
   if (Math.abs(nuevo / hoy - 1) * 100 <= TOPE_AUTO + 1e-9) return n;
@@ -223,6 +244,37 @@ export function planEscalonado(v: Variante, config: any, medios: any[], col: str
     : redondearArriba(final / (1 - Number(config.off_pct) / 100), paso);
   const lista = Math.max(base, final), promo = lista > final ? final : null;
   return { ...n, lista, promo, cambia: !(igual(v.precio, lista) && igual(v.promo, promo)), escalonado: true };
+}
+
+// Escalonado con precio unificado: cada variante da su paso (tope TOPE_AUTO % desde SU precio de hoy) y las de la misma
+// medida toman el más bajo de esos pasos (nunca a pérdida: ver pisoSinPerdida), así quedan iguales. Si hoy tenían precios distintos, la que estaba más cara
+// puede bajar más que el tope en esa vuelta (es lo que cuesta igualarlas); en las vueltas siguientes ya van juntas.
+export function planesAutomaticos(p: Producto, config: any, medios: any[], col: string): Map<number, any> {
+  const unificados = planesProducto(p, config, medios, col);
+  const pasos = new Map(p.variantes.map((v) => [v.id, planEscalonado(v, config, medios, col, unificados.get(v.id))]));
+  const grupos = new Map<string, Variante[]>();
+  for (const v of p.variantes) {
+    const n = pasos.get(v.id);
+    if (v.medida == null || n.motivo || (v.stock !== null && v.stock <= 0)) continue;
+    if (!grupos.has(v.medida)) grupos.set(v.medida, []);
+    grupos.get(v.medida)!.push(v);
+  }
+  for (const g of grupos.values()) {
+    if (g.length < 2) continue;
+    const fin = (v: Variante) => { const n = pasos.get(v.id); return n.promo ?? n.lista; };
+    let base = pasos.get(g.reduce((a, v) => (fin(v) < fin(a) ? v : a)).id);
+    const piso = pisoSinPerdida(g, config, medios), finBase = base.promo ?? base.lista;
+    if (finBase < piso) {
+      const lista = Math.max(listaPara(piso, { lista: base.lista, usaML: base.usa_ml, mlListaBase: base.ml_lista_base }, config), piso);
+      base = { ...base, lista, promo: lista > piso ? piso : null };
+    }
+    for (const v of g) {
+      const n = pasos.get(v.id);
+      if (igual(n.lista, base.lista) && igual(n.promo, base.promo)) continue;
+      pasos.set(v.id, { ...n, lista: base.lista, promo: base.promo, cambia: !(igual(v.precio, base.lista) && igual(v.promo, base.promo)), unificado: true });
+    }
+  }
+  return pasos;
 }
 
 export type Ultimo = { estado: string; precio_despues: unknown; promo_despues: unknown };
@@ -248,10 +300,11 @@ export async function automatico(
   for (const x of pedido.productos) {
     const p = tienda.get(x.product_id), hechos = new Map<number, { precio: number; promo: number | null }>();
     if (!p) continue;
+    const planes = planesAutomaticos(p, config, medios, color(x.color));
     for (const v of p.variantes) {
       if (v.stock !== null && v.stock <= 0) continue; // sin stock no se toca (stock null = sin límite)
       if (tocadoAMano(v, pedido.ultimos.get(v.id))) { r.a_mano++; continue; }
-      const n: any = planEscalonado(v, config, medios, color(x.color));
+      const n: any = planes.get(v.id);
       if (n.motivo) { r.sin_calcular++; continue; }
       if (!n.cambia) { r.iguales++; continue; }
       if (pedido.escribir) {

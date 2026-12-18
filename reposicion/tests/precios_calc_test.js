@@ -1,5 +1,5 @@
 // Pruebas de las cuentas de las estrategias de precio.  Correr:  deno test reposicion/tests/precios_calc_test.js
-import { CONFIG_BASE, calcularVariante, factor, peorMedio, problema, redondearArriba, referenciaML, roiObjetivo, resumirProducto } from '../dashboard/marketing/precios-calc.js';
+import { CONFIG_BASE, calcularProducto, calcularVariante, grupoMedida, factor, peorMedio, problema, redondearArriba, referenciaML, roiObjetivo, resumirProducto } from '../dashboard/marketing/precios-calc.js';
 
 const igual = (a, b, msg = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${msg} esperaba ${JSON.stringify(b)} y dio ${JSON.stringify(a)}`); };
 const cerca = (a, b, tol = 0.01) => { if (Math.abs(a - b) > tol) throw new Error(`esperaba ~${b} y dio ${a}`); };
@@ -116,4 +116,56 @@ Deno.test('ML: sin publicación en cuotas se calcula por costo como cualquier es
   const a = calcularVariante({ costo: 20000, precio: 50000, ml: { clasica: 30000, visto_at: HOY } }, { ...ML_CFG, decide: 'minimo' }, MEDIOS, 'killer');
   const b = calcularVariante({ costo: 20000, precio: 50000 }, { ...SIN_EXTRAS, decide: 'minimo', roi_min: 15 }, MEDIOS, 'killer');
   igual(a.usaML, false); igual(a.final, b.final); igual(a.lista, b.lista);
+});
+
+// ── Precio unificado por medida (18/12/2026) ──────────────────────────────────────────────────────────────────────
+Deno.test('medida: todo lo que no es color', () => {
+  igual(grupoMedida(['Azul', '150 x 250 cm'], ['Color', 'Plaza/Medida/Talle']), '150 x 250 cm');
+  igual(grupoMedida(['Queen', 'Gris', '600 H'], ['Plazas', 'Modelo/Color', 'Hilos/Grs']), 'Queen / 600 H');
+  igual(grupoMedida(['Rojo'], ['Color']), '');
+  igual(grupoMedida(['Flores', 'Grande'], ['Diseño', 'Tamaño']), 'Grande');
+});
+
+Deno.test('unificado: los colores de la misma medida quedan al precio más bajo; cada medida con el suyo', () => {
+  const cfg = { ...SIN_EXTRAS, decide: 'minimo', roi_min: 15 };
+  const vs = [
+    { id: 1, medida: 'Queen', costo: 20000, precio: 50000, promo: 40000 },   // da 33.400
+    { id: 2, medida: 'Queen', costo: 19000, precio: 50000, promo: 40000 },   // da menos: manda esta
+    { id: 3, medida: 'King', costo: 30000, precio: 70000, promo: null },
+    { id: 4, medida: 'Queen', costo: 0, precio: 50000, promo: 40000 },       // sin costo: no se toca
+  ];
+  const f = calcularProducto(vs, cfg, MEDIOS, 'rojo');
+  const solo2 = calcularVariante(vs[1], cfg, MEDIOS, 'rojo'), solo3 = calcularVariante(vs[2], cfg, MEDIOS, 'rojo');
+  igual([f[0].r.final, f[0].r.lista], [solo2.final, solo2.lista]);
+  igual([f[1].r.final, f[1].r.lista], [solo2.final, solo2.lista]);
+  igual(f[0].r.unificado, true);
+  if (!(f[0].r.roiNuevo < 15)) throw new Error('la de costo más alto debía quedar debajo de la ganancia buscada');
+  igual(f[2].r.final, solo3.final);
+  igual(f[3].r.motivo, 'sin costo');
+  const res = resumirProducto(vs, cfg, MEDIOS, 'rojo');
+  igual([res.unificado, res.bajoObjetivo], [true, 1]);
+});
+
+Deno.test('unificado: sin medida conocida (catálogo viejo) no se agrupa', () => {
+  const cfg = { ...SIN_EXTRAS, decide: 'minimo' };
+  const f = calcularProducto([{ costo: 20000, precio: 50000 }, { costo: 10000, precio: 50000 }], cfg, MEDIOS, 'rojo');
+  if (f[0].r.final === f[1].r.final) throw new Error('no debía unificar');
+});
+
+Deno.test('unificado con Mercado Libre: toma el más bajo y avisa si queda debajo del mínimo', () => {
+  const ml = (c6) => ({ c6, clasica_tachado: c6 * 1.2, visto_at: HOY });
+  const f = calcularProducto([{ medida: '', costo: 10000, precio: 44700, ml: ml(42262) }, { medida: '', costo: 26000, precio: 44700, ml: ml(40000) }], ML_CFG, MEDIOS, 'rojo');
+  igual(f[0].r.final, f[1].r.final);
+  igual(f[1].r.final, calcularVariante({ costo: 10000, precio: 44700, ml: ml(42262) }, ML_CFG, MEDIOS, 'rojo').final);
+  igual(f[1].r.mlNoLlega, true);
+});
+
+Deno.test('unificado: nunca a pérdida; si el más bajo hace perder a un color, sube lo justo', () => {
+  const cfg = { ...SIN_EXTRAS, decide: 'minimo', roi_min: 15 };
+  const f = calcularProducto([{ medida: '', costo: 6342, precio: 25300 }, { medida: '', costo: 12855, precio: 51200 }], cfg, MEDIOS, 'rojo');
+  igual(f[0].r.final, f[1].r.final);
+  if (f[1].r.gananciaNueva < 0) throw new Error('quedó a pérdida');
+  if (f[1].r.roiNuevo >= 15) throw new Error('debía quedar debajo de la mínima pero sin perder');
+  igual(f[1].r.final, redondearArriba(12855 / peorMedio(MEDIOS, cfg).f, 100));
+  if (!(f[1].r.lista > f[1].r.final)) throw new Error('debía mantener el % OFF');
 });

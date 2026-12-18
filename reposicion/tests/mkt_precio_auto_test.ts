@@ -49,3 +49,35 @@ Deno.test("sin visitas en un día no se reajusta; con datos completos sí", () =
 Deno.test("toca uno de cada 5 días", () => {
   igual(Array.from({ length: 10 }, (_, i) => tocaHoy(new Date(Date.UTC(2026, 11, 1 + i, 13)), 5)).filter(Boolean).length, 2);
 });
+
+Deno.test("automático: las variantes de la misma medida quedan iguales (el paso más bajo)", async () => {
+  const escritos = new Map<number, [number, number | null]>();
+  const deps: any = {
+    productos: async () => [{ id: 7, nombre: "P", variantes: [
+      { ...V, medida: "Queen" }, { ...V, id: 2, promo: 52000, medida: "Queen" }, { ...V, id: 3, costo: 40000, medida: "King" }] }],
+    escribir: async (_p: number, v: number, precio: number, promo: number | null) => { escritos.set(v, [precio, promo]); return { precio, promo }; },
+    estrategia: async () => ({ id: 1, nombre: "E", config: CFG }), comisiones: async () => MEDIOS,
+    registrar: async (f: any[]) => f.map((x, i) => ({ id: i + 1, ...x })), marcar: async () => {}, reflejar: async () => {},
+    preciosML: async () => new Map(),
+  };
+  await automatico(deps, { estrategia_id: 1, lote: "x", productos: [{ product_id: 7, color: "rojo" }], ultimos: new Map(), escribir: true });
+  igual(escritos.get(1), [60000, 43200]);
+  igual(escritos.get(2), [60000, 43200]);   // estaba en 52.000: baja al paso de la otra
+});
+
+Deno.test("automático: al igualar nunca deja un color a pérdida", async () => {
+  const escritos = new Map<number, [number, number | null]>();
+  const deps: any = {
+    productos: async () => [{ id: 7, nombre: "P", variantes: [
+      { ...V, costo: 6000, precio: 30000, promo: 20000, medida: "" }, { ...V, id: 2, costo: 13000, precio: 30000, promo: 20000, medida: "" }] }],
+    escribir: async (_p: number, v: number, precio: number, promo: number | null) => { escritos.set(v, [precio, promo]); return { precio, promo }; },
+    estrategia: async () => ({ id: 1, nombre: "E", config: CFG }), comisiones: async () => MEDIOS,
+    registrar: async (f: any[]) => f.map((x, i) => ({ id: i + 1, ...x })), marcar: async () => {}, reflejar: async () => {},
+    preciosML: async () => new Map(),
+  };
+  await automatico(deps, { estrategia_id: 1, lote: "x", productos: [{ product_id: 7, color: "rojo" }], ultimos: new Map(), escribir: true });
+  const [a, b] = [escritos.get(1)!, escritos.get(2)!];
+  igual(a, b);
+  const fin = a[1] ?? a[0];
+  if (fin * (1 - 0.2709) < 13000) throw new Error(`a pérdida: ${fin}`);
+});

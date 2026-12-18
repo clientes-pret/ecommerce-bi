@@ -1,6 +1,6 @@
 // Pruebas del cambio de precios con una tienda de mentira.  Correr:  deno test --allow-read supabase/functions/marketing-api/nucleo_test.ts
 // deno-lint-ignore-file no-explicit-any
-import { aplicar, deshacer, type Deps, leerVariante, revisar } from "./nucleo.ts";
+import { aplicar, deshacer, type Deps, leerProducto, leerVariante, revisar } from "./nucleo.ts";
 import { CONFIG_BASE } from "./precios-calc.js";
 
 const igual = (a: unknown, b: unknown, msg = "") => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${msg} esperaba ${JSON.stringify(b)} y dio ${JSON.stringify(a)}`); };
@@ -128,4 +128,24 @@ Deno.test("referencia Mercado Libre: revisar usa el precio de ML del SKU y aplic
   const res = await aplicar(t.deps, { estrategia_id: 7, lote: LOTE, cambios }, QUIEN);
   igual(res.resultados.every((x: any) => x.ok), true);
   igual(t.variantes.find((v) => v.id === 13)!.promo, 28500);
+});
+
+Deno.test("leer producto: la medida es todo lo que no es color", () => {
+  const p = leerProducto({ id: 1, name: { es: "Mantel" }, attributes: [{ es: "Color" }, { es: "Plaza/Medida/Talle" }],
+    variants: [{ id: 1, price: "100", values: [{ es: "Azul" }, { es: "150 x 250 cm" }] }] });
+  igual(p.variantes[0].medida, "150 x 250 cm");
+});
+
+Deno.test("revisar y aplicar: misma medida, mismo precio (el más bajo)", async () => {
+  const t = tienda();
+  t.variantes[1].costo = 19000;
+  for (const v of t.variantes as any[]) v.medida = "Queen";
+  const r = await revisar(t.deps, { estrategia_id: 7, productos: [{ product_id: 1, color: "killer" }] });
+  const vs = r.productos[0].variantes as any[];
+  igual(vs[0].promo ?? vs[0].lista, vs[1].promo ?? vs[1].lista);
+  igual(vs[0].promo ?? vs[0].lista, vs[2].promo ?? vs[2].lista);
+  igual(vs[0].unificado, true);
+  const res = await aplicar(t.deps, { estrategia_id: 7, lote: LOTE, cambios: await confirmados(t.deps) }, QUIEN);
+  igual(res.resultados.every((x) => x.ok), true);
+  igual(new Set(t.variantes.map((v) => `${v.precio}|${v.promo}`)).size, 1);
 });
