@@ -53,6 +53,9 @@
     #avance .fila .grow { flex: 1; min-width: 220px; }
     .det-prod { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
     /* Medidas del paquete que pide ML cuando la publicación de Pret no las tiene (25/11/2026) */
+    form.gtin { border: 1px solid var(--line); border-left: 4px solid #d9a400; border-radius: 10px; padding: 10px 12px; margin-top: 8px; display: flex; flex-direction: column; gap: 8px; }
+    form.gtin label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted, #666); max-width: 260px; }
+    form.gtin input { min-height: 0; padding: 6px 8px; width: 100%; }
     form.medidas { border: 1px solid var(--line); border-left: 4px solid #d9a400; border-radius: 10px; padding: 10px 12px; margin-top: 8px; display: flex; flex-direction: column; gap: 8px; }
     form.medidas .campos { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
     form.medidas label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted, #666); }
@@ -450,6 +453,14 @@ function formMedidas(sku, nombre, attrs = '') {
     <div class="fila" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn sm primary" type="submit">Guardar medidas y publicar</button><span class="small err" data-e></span></div>
   </form>`;
 }
+// Formulario del código de barras para un SKU (cuando ML lo exige y no aceptó el que se probó).
+function formGtin(sku, nombre, attrs = '') {
+  return `<form class="gtin" data-sku="${esc(sku)}" ${attrs}>
+    <div class="small"><b>Código de barras · ${esc(nombre)}</b><br><span class="muted">Mercado Libre exige el código de barras para publicar este producto. Es el número que está debajo de las barras, en la etiqueta o el envase (8, 12, 13 o 14 números). Queda guardado para tus próximas publicaciones de este producto.</span></div>
+    <label>Código de barras<input type="text" inputmode="numeric" autocomplete="off" name="gtin" pattern="[0-9 ]{8,16}" required></label>
+    <div class="fila" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn sm primary" type="submit">Guardar código y publicar</button><span class="small err" data-e></span></div>
+  </form>`;
+}
 const leerForm = (f) => Object.fromEntries(['alto', 'ancho', 'largo', 'peso'].map((k) => [k, f.elements[k].value]));
 
 function pintarResultados() {
@@ -461,7 +472,8 @@ function pintarResultados() {
     <div class="dp-cuerpo"><div class="res">${r.map((x) => `<div class="${x.ok ? 'ok' : 'no'}">
       <b>${esc(color(x.sku))}</b> · ${TIPO[x.tipo]} · ${VENTA[x.tipo_venta] || x.tipo_venta} <span class="muted small">${esc(x.sku)}</span>
       <div class="small">${x.ok && x.titulo ? `<div>${esc(x.titulo)}</div>` : ''}${x.ok ? `<a href="${esc(x.permalink || 'https://articulo.mercadolibre.com.ar/' + x.ml_item_id)}" target="_blank" rel="noopener">${esc(x.ml_item_id)} ↗</a> · ${x.estado === 'paused' ? 'pausada' : 'activa'}` : `<span class="err">${esc(x.error)}</span>`}${x.aviso ? `<div class="warn-t">${esc(x.aviso)}</div>` : ''}</div></div>`).join('')}</div>
-      ${[...new Set(r.filter((x) => x.faltan_medidas).map((x) => x.sku))].map((s) => formMedidas(s, color(s), 'data-uno')).join('')}</div>
+      ${[...new Set(r.filter((x) => x.faltan_medidas).map((x) => x.sku))].map((s) => formMedidas(s, color(s), 'data-uno')).join('')}
+      ${[...new Set(r.filter((x) => x.falta_gtin).map((x) => x.sku))].map((s) => formGtin(s, color(s), 'data-uno')).join('')}</div>
     <div class="dp-pie"><div class="grow"></div><a class="btn" href="publicaciones.html">Ir a Mis publicaciones</a><button class="btn primary" data-cerrar>Cerrar</button></div>`;
 }
 
@@ -521,23 +533,26 @@ dp.addEventListener('input', (e) => {
 
 // Guarda las medidas y vuelve a publicar SOLO lo que había fallado por eso (lo ya creado no se repite).
 dp.addEventListener('submit', async (e) => {
-  const f = e.target.closest('form.medidas[data-uno]');
+  const f = e.target.closest('form.medidas[data-uno], form.gtin[data-uno]');
   if (!f) return;
   e.preventDefault();
+  const esGtin = f.classList.contains('gtin'), marca = esGtin ? 'falta_gtin' : 'faltan_medidas';
+  const textoBoton = esGtin ? 'Guardar código y publicar' : 'Guardar medidas y publicar';
   const sku = f.dataset.sku, b = f.querySelector('button'), err = f.querySelector('[data-e]');
-  const fallidos = st.resultados.filter((x) => x.sku === sku && x.faltan_medidas);
+  const fallidos = st.resultados.filter((x) => x.sku === sku && x[marca]);
   b.disabled = true; b.textContent = 'Publicando…'; err.textContent = '';
   try {
-    await apiPublicar('medidas', { sku, ...leerForm(f) });
+    if (esGtin) await apiPublicar('gtin', { sku, gtin: f.elements.gtin.value });
+    else await apiPublicar('medidas', { sku, ...leerForm(f) });
     const tra = fallidos.some((x) => x.tipo === 'tradicional'), cat = fallidos.some((x) => x.tipo === 'catalogo');
     const r = await apiPublicar('publicar', {
       item_id: tra ? st.d.item?.id ?? null : null, skus: [sku], tradicional: tra, catalogo: cat,
       ...(tra ? propios() : { marca: null }), ...preciosDe([...new Set(fallidos.map((x) => x.tipo_venta))], [sku]),
       pausada: st.pausada,
     });
-    st.resultados = [...st.resultados.filter((x) => !(x.sku === sku && x.faltan_medidas)), ...(r.resultados || [])];
+    st.resultados = [...st.resultados.filter((x) => !(x.sku === sku && x[marca])), ...(r.resultados || [])];
     pintarResultados();
-  } catch (ex) { err.textContent = ex.message; b.disabled = false; b.textContent = 'Guardar medidas y publicar'; }
+  } catch (ex) { err.textContent = ex.message; b.disabled = false; b.textContent = textoBoton; }
 });
 
 // Lo que se manda a publicar: el precio de cada color. `precios` y `precio` llevan el más alto, nunca uno por debajo.
@@ -685,7 +700,7 @@ let filasCola = [], timerAvance = null, detalleAbierto = false, abiertoPorMedida
 const loteCerrado = () => { try { return localStorage.getItem('rev_lote_cerrado'); } catch { return null; } };
 async function verAvance(forzar = false) {
   // Mientras alguien está cargando medidas en el detalle, no se redibuja (se perdería lo escrito).
-  if (document.activeElement?.closest?.('#avance form.medidas')) { clearTimeout(timerAvance); timerAvance = setTimeout(() => verAvance(forzar), 5000); return; }
+  if (document.activeElement?.closest?.('#avance form.medidas, #avance form.gtin')) { clearTimeout(timerAvance); timerAvance = setTimeout(() => verAvance(forzar), 5000); return; }
   try { const r = await apiPublicar('lotes', {}); filasCola = r.filas || []; ML_EST = Number(r.comision_ml ?? ML_EST); GANANCIA_DEF = Number(r.ganancia_defecto ?? GANANCIA_DEF); RECARGO_DEF = Number(r.recargo_cuotas ?? RECARGO_DEF); } catch { return; } // si la función no responde, no se muestra
   if (!filasCola.length) { $('#avance').hidden = true; return; }
   const lote = filasCola[0].lote, fl = filasCola.filter((f) => f.lote === lote);
@@ -697,7 +712,8 @@ async function verAvance(forzar = false) {
   const ok = res.filter((r) => r.ok).length, errs = res.filter((r) => r.error).length;
   // Productos que esperan medidas del paquete: el detalle se abre solo (una vez por lote) para que se vea el formulario.
   const piden = fl.filter((f) => !['pendiente', 'procesando'].includes(f.estado) && (f.resultados || []).some((r) => r.faltan_medidas)).length;
-  if (piden && abiertoPorMedidas !== lote) { detalleAbierto = true; abiertoPorMedidas = lote; }
+  const pidenGtin = fl.filter((f) => !['pendiente', 'procesando'].includes(f.estado) && (f.resultados || []).some((r) => r.falta_gtin)).length;
+  if ((piden || pidenGtin) && abiertoPorMedidas !== lote) { detalleAbierto = true; abiertoPorMedidas = lote; }
   const enCurso = fl.some((f) => ['pendiente', 'procesando'].includes(f.estado));
   const pend = fl.filter((f) => f.estado === 'pendiente').length;
   const pct = Math.round((hechos / fl.length) * 100);
@@ -705,7 +721,7 @@ async function verAvance(forzar = false) {
   $('#avance').innerHTML = `<div class="fila"><div class="grow"><b>${enCurso ? 'Publicando por detrás' : 'Última publicación masiva'}</b>
       <span class="muted small"> · ${new Date(fl[fl.length - 1].creado_at).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
       <div class="prog"><span style="width:${pct}%"></span></div>
-      <span class="small">${hechos} de ${fl.length} productos · <b>${ok}</b> ${ok === 1 ? 'publicación creada' : 'publicaciones creadas'}${errs ? ` · <span class="bad-t">${errs} con problema</span>` : ''}${piden ? ` · <b class="warn-t">${piden === 1 ? '1 producto pide' : piden + ' productos piden'} medidas del paquete</b>` : ''}${enCurso ? ' · se actualiza solo' : ''}</span></div>
+      <span class="small">${hechos} de ${fl.length} productos · <b>${ok}</b> ${ok === 1 ? 'publicación creada' : 'publicaciones creadas'}${errs ? ` · <span class="bad-t">${errs} con problema</span>` : ''}${piden ? ` · <b class="warn-t">${piden === 1 ? '1 producto pide' : piden + ' productos piden'} medidas del paquete</b>` : ''}${pidenGtin ? ` · <b class="warn-t">${pidenGtin === 1 ? '1 producto pide' : pidenGtin + ' productos piden'} el código de barras</b>` : ''}${enCurso ? ' · se actualiza solo' : ''}</span></div>
     <button class="btn sm" id="avDet">${detalleAbierto ? 'Ocultar detalle' : 'Ver detalle'}</button>${pend ? `<button class="btn sm danger" id="avCan">Cancelar lo que falta (${pend})</button>` : ''}${enCurso ? '' : '<button class="btn sm" id="avCerrar" title="Ocultar este aviso">Cerrar ✕</button>'}</div>
     <div id="avLista" ${detalleAbierto ? '' : 'hidden'} style="margin-top:12px;display:${detalleAbierto ? 'flex' : 'none'};flex-direction:column;gap:8px">${fl.slice().reverse().map(filaDetalle).join('')}</div>`;
   $('#avDet').onclick = () => { detalleAbierto = !detalleAbierto; verAvance(); };
@@ -730,24 +746,27 @@ function filaDetalle(f) {
       : r.error ? `<span class="bad-t">✕ ${esc(r.sku)}${r.tipo ? ' · ' + TIPO_TXT[r.tipo] : ''}: ${esc(r.error)}</span>`
       : `<span class="warn-t">${esc(r.aviso || '')}</span>`).join('')}</div>` : ''}
     ${f.error ? `<div class="small bad-t">${esc(f.error)}</div>` : ''}
-    ${['pendiente', 'procesando'].includes(f.estado) ? '' : [...new Set(res.filter((r) => r.faltan_medidas).map((r) => r.sku))].map((s) => formMedidas(s, porSku.get(s)?.titulo || s, `data-fila="${f.id}"`)).join('')}</div>`;
+    ${['pendiente', 'procesando'].includes(f.estado) ? '' : [...new Set(res.filter((r) => r.faltan_medidas).map((r) => r.sku))].map((s) => formMedidas(s, porSku.get(s)?.titulo || s, `data-fila="${f.id}"`)).join('')}
+    ${['pendiente', 'procesando'].includes(f.estado) ? '' : [...new Set(res.filter((r) => r.falta_gtin).map((r) => r.sku))].map((s) => formGtin(s, porSku.get(s)?.titulo || s, `data-fila="${f.id}"`)).join('')}</div>`;
 }
 // Masiva: guarda las medidas de cada color que las pidió y vuelve a poner ese producto en la cola.
 $('#avance').addEventListener('submit', async (e) => {
-  const f = e.target.closest('form.medidas[data-fila]');
+  const f = e.target.closest('form.medidas[data-fila], form.gtin[data-fila]');
   if (!f) return;
   e.preventDefault();
+  const esGtin = f.classList.contains('gtin');
   const b = f.querySelector('button'), err = f.querySelector('[data-e]');
   b.disabled = true; b.textContent = 'Guardando…'; err.textContent = '';
   try {
-    await apiPublicar('medidas', { sku: f.dataset.sku, ...leerForm(f) });
-    // Si al mismo producto le faltan medidas de otro color, se espera a que las carguen todas antes de reintentar.
-    const otros = [...$('#avance').querySelectorAll(`form.medidas[data-fila="${f.dataset.fila}"]`)].filter((x) => x !== f && !x.dataset.listo);
+    if (esGtin) await apiPublicar('gtin', { sku: f.dataset.sku, gtin: f.elements.gtin.value });
+    else await apiPublicar('medidas', { sku: f.dataset.sku, ...leerForm(f) });
+    // Si al mismo producto le faltan datos de otro color (medidas o código), se espera a que carguen todo antes de reintentar.
+    const otros = [...$('#avance').querySelectorAll(`form.medidas[data-fila="${f.dataset.fila}"], form.gtin[data-fila="${f.dataset.fila}"]`)].filter((x) => x !== f && !x.dataset.listo);
     f.dataset.listo = '1';
-    if (otros.length) { b.textContent = '✓ Guardadas'; err.textContent = 'Completá las de los otros colores para volver a publicar.'; return; }
+    if (otros.length) { b.textContent = '✓ Guardado'; err.textContent = 'Completá lo que falta de los otros colores para volver a publicar.'; return; }
     await apiPublicar('reintentar', { id: Number(f.dataset.fila) });
     verAvance(true);
-  } catch (ex) { err.textContent = ex.message; b.disabled = false; b.textContent = 'Guardar medidas y publicar'; }
+  } catch (ex) { err.textContent = ex.message; b.disabled = false; b.textContent = esGtin ? 'Guardar código y publicar' : 'Guardar medidas y publicar'; }
 });
 verAvance();
 

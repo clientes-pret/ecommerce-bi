@@ -26,6 +26,7 @@ import { etiquetas, listarVentas, type Quien } from "./ventas.ts";
 import { leerConfig, puedeVerPromos, REV_PROMOS_PRUEBA } from "./promos.ts";
 import { guardarConfig, listaPromos, moverManual, revisarPromos } from "./promos_ml.ts";
 import { entregas, marcarEntrega } from "./entregas.ts";
+import { codigoBarrasValido } from "./gtin.ts";
 import { guardarDescripcion, guardarFotoFinal, verConfiguracion } from "./configuracion_db.ts";
 import {
   cambiarColchon, cambiarCondiciones, cambiarDescuento, cambiarEstado, cambiarMixto, cambiarSincroniza, descontarVenta, guardarAcceso, guardarFicha, guardarLogo, crearInvitacion, rechazarPendiente, publicaciones as publicacionesAdmin, resumen as resumenAdmin,
@@ -256,17 +257,34 @@ async function guardarMedidas(rev: Revendedor, b: Json): Promise<Response> {
   return json({ ok: true, medidas: lm.m });
 }
 
-/** Vuelve a poner en la cola un producto de una publicación masiva que falló por las medidas (lo ya publicado no se repite). */
+// ───────────────────────── código de barras ─────────────────────────
+// Cuando ML exige el código y no aceptó el generado (o el que se había cargado), el revendedor lo carga para ese producto.
+// Es suyo: se guarda solo para él y se usa al volver a publicar (nucleo.ts, codigoGenerado).
+async function guardarGtin(rev: Revendedor, b: Json): Promise<Response> {
+  const sku = String(b.sku ?? "").trim();
+  const gtin = String(b.gtin ?? "").replace(/\s+/g, "");
+  if (!sku) return fallo("Falta el producto.");
+  if (!codigoBarrasValido(gtin)) return fallo("Ese código no es válido: tiene que tener 8, 12, 13 o 14 números, tal como figura debajo de las barras.");
+  const { data: cat } = await supabase.from("rev_catalogo").select("sku").eq("sku", sku).eq("habilitado", true).maybeSingle();
+  if (!cat) return fallo(`${sku} no está en el catálogo para revendedores.`);
+  const { error } = await supabase.from("rev_gtin_generado").upsert({
+    revendedor_id: rev.id, sku, gtin, origen: "revendedor", creado_at: new Date().toISOString(),
+  }, { onConflict: "revendedor_id,sku" });
+  if (error) return /duplicate|unique/i.test(error.message) ? fallo("Ya usaste ese código en otro producto.") : (() => { throw new Error(error.message); })();
+  return json({ ok: true, gtin });
+}
+
+/** Vuelve a poner en la cola un producto de una publicación masiva que falló por las medidas o el código de barras (lo ya publicado no se repite). */
 async function reintentar(rev: Revendedor, b: Json): Promise<Response> {
   const id = Number(b.id);
   if (!Number.isInteger(id) || id <= 0) return fallo("Falta el producto.");
   const { data: f } = await supabase.from("rev_publicar_cola").select("id,estado,resultados").eq("id", id).eq("revendedor_id", rev.id).maybeSingle();
   if (!f) return fallo("No encontré ese producto.", 404);
   if (["pendiente", "procesando"].includes(String(f.estado))) return json({ ok: true, ya_en_cola: true });
-  const res = (f.resultados ?? []) as Array<{ faltan_medidas?: boolean }>;
-  if (!res.some((r) => r.faltan_medidas)) return fallo("Ese producto no tiene nada pendiente por medidas.");
+  const res = (f.resultados ?? []) as Array<{ faltan_medidas?: boolean; falta_gtin?: boolean }>;
+  if (!res.some((r) => r.faltan_medidas || r.falta_gtin)) return fallo("Ese producto no tiene nada pendiente por medidas o código de barras.");
   const { error } = await supabase.from("rev_publicar_cola").update({
-    estado: "pendiente", error: null, intentos: 0, terminado_at: null, resultados: res.filter((r) => !r.faltan_medidas),
+    estado: "pendiente", error: null, intentos: 0, terminado_at: null, resultados: res.filter((r) => !r.faltan_medidas && !r.falta_gtin),
   }).eq("id", id).eq("revendedor_id", rev.id);
   if (error) throw new Error(error.message);
   return json({ ok: true });
@@ -435,6 +453,7 @@ Deno.serve(async (req) => {
     if (ruta.endsWith("/lotes")) return await lotes(quien.rev);
     if (ruta.endsWith("/cancelar")) return await cancelar(quien.rev, body);
     if (ruta.endsWith("/medidas")) return await guardarMedidas(quien.rev, body);
+    if (ruta.endsWith("/gtin")) return await guardarGtin(quien.rev, body);
     if (ruta.endsWith("/reintentar")) return await reintentar(quien.rev, body);
     return fallo("No encontrado.", 404);
   } catch (e) {

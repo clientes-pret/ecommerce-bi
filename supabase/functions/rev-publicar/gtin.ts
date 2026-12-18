@@ -67,3 +67,12 @@ export function conGtin<T extends Record<string, unknown>>(payload: T, codigo: s
     attributes: [...attrs.filter((a) => a.id !== "GTIN" && a.id !== "EMPTY_GTIN_REASON"), { id: "GTIN", value_name: codigo }],
   };
 }
+
+/** Código de barras que carga el revendedor: 8, 12, 13 o 14 dígitos con el dígito de control bien (GTIN). */
+export function codigoBarrasValido(codigo: string): boolean {
+  if (!/^(\d{8}|\d{12,14})$/.test(codigo)) return false;
+  const d = codigo.split("").map(Number), ctrl = d.pop()!;
+  let s = 0;
+  for (let i = d.length - 1, w = 3; i >= 0; i--, w = w === 3 ? 1 : 3) s += d[i] * w;
+  return (10 - (s % 10)) % 10 === ctrl;
+}

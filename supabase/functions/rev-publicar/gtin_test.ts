@@ -49,3 +49,14 @@ Deno.test("conGtin reemplaza EMPTY_GTIN_REASON y GTIN viejo", () => {
   const p = { attributes: [{ id: "BRAND", value_name: "X" }, { id: "EMPTY_GTIN_REASON", value_name: SIN_GTIN }, { id: "GTIN", value_name: "1" }] };
   assertEquals(conGtin(p, "7790000000003").attributes, [{ id: "BRAND", value_name: "X" }, { id: "GTIN", value_name: "7790000000003" }]);
 });
+
+import { codigoBarrasValido } from "./gtin.ts";
+Deno.test("código del revendedor: EAN-13, EAN-8, UPC-12 y GTIN-14 con control", () => {
+  assert(codigoBarrasValido("4006381333931"));   // EAN-13
+  assert(codigoBarrasValido("96385074"));        // EAN-8
+  assert(codigoBarrasValido("036000291452"));    // UPC-A
+  assert(codigoBarrasValido("10012345678902"));  // GTIN-14
+  assert(!codigoBarrasValido("4006381333932"));
+  assert(!codigoBarrasValido("779-123"));
+  assert(!codigoBarrasValido(""));
+});
