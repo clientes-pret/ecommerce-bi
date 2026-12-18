@@ -76,7 +76,7 @@ $('#app').innerHTML = `<div class="cabecera"><div><h1>Precios mínimos</h1><p>El
     <select id="provP" aria-label="Proveedor"><option value="">Todos los proveedores</option></select>
     <select id="conP" aria-label="Con o sin mínimo"><option value="con">Con mínimo</option><option value="sin">Sin mínimo</option><option value="">Todos</option></select>
   </div></div>
-  <p class="muted small" style="margin:0 24px 12px">Escribí el mínimo y tocá <b>Guardar</b> (o Enter). Para sacarlo, borralo y guardá.</p>
+  <p class="muted small" style="margin:0 24px 12px">Escribí el mínimo y tocá <b>Guardar</b> (o Enter). Para sacarlo, borralo y guardá. El precio sugerido es el de Tienda Nube, pero nunca menos que el mínimo + 10 %.</p>
   <div class="scroll"><table class="apilar" style="min-width:960px"><thead><tr><th scope="col" style="width:52px"></th><th scope="col">Producto</th><th scope="col">Proveedor</th><th scope="col" class="r">Precio sugerido</th><th scope="col" class="r">Precio mínimo</th><th scope="col" class="r">Lo incumplen</th><th scope="col">Último cambio</th></tr></thead><tbody id="tbP"></tbody></table></div>
   <div class="row between pager" id="pgP" style="padding:12px 24px;flex-wrap:wrap"><span class="muted small" data-info></span><div class="row"><button class="btn sm" data-ant>← Anterior</button><button class="btn sm" data-sig>Siguiente →</button></div></div>
 </section>
@@ -167,7 +167,7 @@ function pintarProductos() {
       <td class="ft">${p.foto ? `<img class="foto" loading="lazy" src="${esc(p.foto)}" alt="">` : '<div class="foto"></div>'}</td>
       <th scope="row" class="tit" style="font-weight:500"><b>${esc(p.titulo || p.sku)}</b><div class="muted small">${esc(p.sku)}</div></th>
       <td data-label="Proveedor">${esc(p.proveedor || '—')}</td>
-      <td class="r num" data-label="Precio sugerido">${p.precio_sugerido != null ? peso0(p.precio_sugerido) : '—'}</td>
+      <td class="r num" data-label="Precio sugerido">${p.precio_sugerido != null ? peso0(p.precio_sugerido) : '—'}${p.precio_tn != null && Number(p.precio_sugerido) > Number(p.precio_tn) + 0.5 ? `<div class="small muted">mínimo + 10 %<br>Tienda Nube ${peso0(p.precio_tn)}</div>` : ''}</td>
       <td data-label="Precio mínimo"><div class="minimo"><input type="text" inputmode="numeric" data-min value="${p.precio_minimo != null ? esc(num.format(Number(p.precio_minimo))) : ''}" placeholder="Sin mínimo" aria-label="Precio mínimo de ${esc(p.sku)}"><button class="btn sm primary" data-guardar hidden>Guardar</button></div><div class="small" data-msg style="text-align:right"></div></td>
       <td class="r num" data-label="Lo incumplen">${n ? `<a href="#" data-ver="${esc(p.sku)}" class="bad-t" style="font-weight:600">${num.format(n)} ${n === 1 ? 'publicación' : 'publicaciones'}</a>` : p.precio_minimo != null ? '<span class="muted">nadie</span>' : '—'}</td>
       <td data-label="Último cambio" class="small muted">${p.minimo_at ? `${fecha(p.minimo_at)}<div>${esc(String(p.minimo_por || '').split('@')[0])}</div>` : ''}</td></tr>`;

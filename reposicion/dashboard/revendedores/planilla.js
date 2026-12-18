@@ -39,7 +39,7 @@ const INSTRUCCIONES = [
   ['3. SKU: ponelo SIEMPRE en el campo "SKU" / "Código de vendedor" de la publicación (seller_custom_field). Así el sistema reconoce el producto'],
   ['   y mantiene el stock al día en tu publicación. Sin SKU no se sincroniza el stock.'],
   ['4. Fotos: son links públicos. Si la planilla de ML pide fotos por link, pegalos; si no, bajalas y subilas.'],
-  ['5. Precio: la columna "Precio de venta sugerido" es el precio de lista de Pret a Home. Podés cambiarlo, pero en los productos con'],
+  ['5. Precio: la columna "Precio de venta sugerido" es el precio de lista de Pret a Home (nunca menos que el mínimo + 10 %). Podés cambiarlo, pero en los productos con'],
   ['   "Precio mínimo permitido" no publiques por debajo: si lo hacés, se le avisa a Pret a Home.'],
   ['6. "Precio mayorista" es lo que le pagás a Pret a Home por unidad vendida. "Diferencia estimada" es el precio sugerido menos el mayorista,'],
   ['   ANTES de la comisión de Mercado Libre, envío e impuestos.'],
