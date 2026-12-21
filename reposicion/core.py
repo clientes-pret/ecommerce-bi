@@ -341,27 +341,45 @@ def ml_ensure_token(key, cfg):
     _ml_tokens[key] = token
     return token
 
+class LecturaIncompleta(RuntimeError):
+    """Mercado Libre no entregó todo lo pedido. Quien la reciba NO tiene que tomar lo que falta como stock 0."""
+
+
+# Último motivo de falla de ml_get, para poder decir en el log POR QUÉ falló (antes devolvía None y nada más).
+class _UltimoError(threading.local):
+    motivo = None
+
+
+ML_ULTIMO_ERROR = _UltimoError()
+
+# Pedidos seguidos sin respuesta (cada uno con sus reintentos) a partir de los cuales se da por caído a Mercado Libre.
+ML_CORTE_SEGUIDOS = 8
+
+
 def ml_get(url, token, params=None, retries=5):
+    """JSON de la respuesta, o None si no se pudo (el motivo queda en ML_ULTIMO_ERROR.motivo).
+
+    Espera antes de reintentar ante CUALQUIER error pasajero. Hasta el 21/12/2026 solo esperaba con 429 y 500: con
+    502/503/504/403 gastaba los 5 intentos seguidos, sin pausa, y desde el 15/12 se perdía un tercio del catálogo."""
     headers = {"Authorization": f"Bearer {token}"}
+    ML_ULTIMO_ERROR.motivo = None
     for attempt in range(retries):
         try:
             r = requests.get(url, headers=headers, params=params, timeout=20)
             if r.status_code == 200:
                 return r.json()
-            if r.status_code == 429:
-                time.sleep(5 * (attempt + 1))
-                continue
-            if r.status_code == 500:
-                time.sleep(3 * (attempt + 1))
-                continue
-            if r.status_code == 401:
-                return None
+            ML_ULTIMO_ERROR.motivo = f"HTTP {r.status_code}"
+            if r.status_code in (400, 401, 404):
+                return None  # no es pasajero: reintentar da lo mismo
+            espera = 5 if r.status_code == 429 else 3
         except requests.exceptions.Timeout:
-            time.sleep(3 * (attempt + 1))
-            continue
-        except Exception:
-            time.sleep(2)
-            continue
+            ML_ULTIMO_ERROR.motivo = "sin respuesta (timeout)"
+            espera = 3
+        except Exception as e:
+            ML_ULTIMO_ERROR.motivo = type(e).__name__
+            espera = 2
+        if attempt < retries - 1:
+            time.sleep(espera * (attempt + 1))
     return None
 
 def tn_headers(cfg):
@@ -653,8 +671,22 @@ def ml_get_all_items(key, cfg):
     afuera del cálculo de Full a cualquier catálogo más grande que eso."""
     token   = ml_ensure_token(key, cfg)
     user_id = cfg["user_id"]
+    return ml_catalogo_completo(token, user_id)
+
+# Parte del catálogo que puede faltar sin descartar la lectura (alguna publicación puntual que ML no entrega).
+MAX_SIN_LEER = 0.005
+
+
+def ml_catalogo_completo(token, user_id, no_leidas=None):
+    """Detalle de TODAS las publicaciones activas. Si falta más de MAX_SIN_LEER levanta LecturaIncompleta: es
+    preferible quedarse con el dato anterior a marcar en 0 lo que no se pudo leer. Las pocas que falten por debajo
+    de ese límite quedan en la lista `no_leidas`."""
     item_ids = ml_scroll_item_ids(token, user_id)
-    return ml_items_by_ids(token, item_ids)
+    no_leidas = [] if no_leidas is None else no_leidas
+    details = ml_items_by_ids(token, item_ids, no_leidas)
+    if len(no_leidas) > len(item_ids) * MAX_SIN_LEER:
+        raise LecturaIncompleta(f"faltó leer {len(no_leidas)} de {len(item_ids)} publicaciones")
+    return details
 
 def ml_item_sku(body):
     sku = str(body.get("seller_custom_field") or body.get("seller_sku") or "").strip()
@@ -769,13 +801,24 @@ def ml_inventory_quantities(token, inventory_ids):
     contra 0 real)."""
     quantities = {}
     no_disponible = defaultdict(int)
+    fallas, seguidos = defaultdict(int), 0
     for inv_id in inventory_ids:
         data = ml_get(f"https://api.mercadolibre.com/inventories/{inv_id}/stock/fulfillment", token)
         if data is not None:
+            seguidos = 0
             quantities[inv_id] = data.get("available_quantity", 0) or 0
             for d in data.get("not_available_detail") or []:
                 no_disponible[str(d.get("status"))] += d.get("quantity") or 0
+        else:
+            fallas[ML_ULTIMO_ERROR.motivo] += 1
+            seguidos = 0 if ML_ULTIMO_ERROR.motivo == "HTTP 404" else seguidos + 1
+            if seguidos >= ML_CORTE_SEGUIDOS:
+                raise LecturaIncompleta(f"los depósitos Full no responden {dict(fallas)}")
+            continue
         time.sleep(0.1)
+    if fallas:
+        tnlog(f"  ⚠ {sum(fallas.values())} de {len(inventory_ids)} depósitos Full sin leer {dict(fallas)}: "
+              "queda el dato de la publicación")
     # Solo informativo (todavía no se resta de la sugerencia): para saber qué informa ML de lo que no está disponible.
     tnlog("  Full no disponible según ML, en unidades: "
           + (", ".join(f"{k}={v}" for k, v in sorted(no_disponible.items())) or "sin detalle"))
@@ -1620,29 +1663,65 @@ def ml_scroll_item_ids(token, user_id):
             break
         time.sleep(0.3)
 
+    if total is None or len(item_ids) < total * (1 - MAX_SIN_LEER):
+        raise LecturaIncompleta(f"el listado de publicaciones se cortó en {len(item_ids)} de {total} "
+                                f"({ML_ULTIMO_ERROR.motivo})")
     tnlog(f"  ✓ {len(item_ids)} IDs recuperados (scroll)")
     return list(dict.fromkeys(item_ids))
 
 
-def ml_items_by_ids(token, item_ids):
+def ml_items_by_ids(token, item_ids, no_leidas=None):
     """Detalle completo (/items, batches de 20) para una lista de item_ids ya
     conocida — misma lógica de batching que la segunda mitad de
     ml_get_all_items(), separada para poder combinarla con ml_scroll_item_ids().
 
     include_attributes=all es necesario para que las variaciones Full traigan
     su SELLER_SKU en variation.attributes — sin este parámetro la API omite
-    ese campo y ml_stock_by_sku() no puede resolver el SKU de esas unidades."""
-    details = {}
-    for i in range(0, len(item_ids), 20):
-        batch_ids = item_ids[i:i + 20]
-        data = ml_get("https://api.mercadolibre.com/items", token,
-                      params={"ids": ",".join(batch_ids), "include_attributes": "all"})
-        if data:
-            for entry in data:
-                if entry.get("code") == 200:
-                    body = entry["body"]
-                    details[body["id"]] = body
-        time.sleep(0.3)
+    ese campo y ml_stock_by_sku() no puede resolver el SKU de esas unidades.
+
+    Lo que falla se reintenta en tandas más chicas. Lo que aun así no se pudo leer se agrega a la lista `no_leidas`
+    (si se pasa): esas publicaciones NO tienen stock 0, no se sabe cuánto tienen."""
+    details, motivos = {}, defaultdict(int)
+
+    def leer(ids, tam):
+        """Guarda en details lo que llega; devuelve (ids que fallaron por algo pasajero, si ML está caído)."""
+        fallaron, seguidos = [], 0
+        for i in range(0, len(ids), tam):
+            lote = ids[i:i + tam]
+            data = ml_get("https://api.mercadolibre.com/items", token,
+                          params={"ids": ",".join(lote), "include_attributes": "all"})
+            if data is None:
+                motivos[ML_ULTIMO_ERROR.motivo] += 1
+                fallaron += lote
+                seguidos += 1
+                if seguidos >= ML_CORTE_SEGUIDOS:
+                    return fallaron + ids[i + tam:], True
+            else:
+                seguidos = 0
+                resueltos = set()
+                for entry in data:
+                    body, code = entry.get("body") or {}, entry.get("code")
+                    if code == 200:
+                        details[body["id"]] = body
+                    # Borrada o ajena: no hay nada para reintentar.
+                    if code in (200, 400, 401, 403, 404) and body.get("id"):
+                        resueltos.add(body["id"])
+                    elif code == 404:
+                        resueltos.update(x for x in lote if x in str(body))
+                fallaron += [x for x in lote if x not in resueltos]
+            time.sleep(0.3)
+        return fallaron, False
+
+    item_ids = list(item_ids)
+    pendientes, caido = leer(item_ids, 20)
+    if pendientes and not caido:
+        tnlog(f"  ⚠ {len(pendientes)} publicaciones sin leer {dict(motivos)}: se reintentan de a 5")
+        time.sleep(20)
+        pendientes, caido = leer(pendientes, 5)
+    if no_leidas is not None:
+        no_leidas.extend(pendientes)
+    if pendientes:
+        tnlog(f"  ⚠ {len(pendientes)} de {len(item_ids)} publicaciones quedaron sin leer {dict(motivos)}")
     return details
 
 

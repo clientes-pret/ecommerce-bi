@@ -95,7 +95,8 @@ def fetch_stock(config):
             nuevos += 1
         core.tnlog(f"  ✓ {nuevos} SKUs exclusivos de TN Lavan sumados al depósito")
 
-    full, item_details_by_channel = fetch_full(config)
+    # Si Mercado Libre no entrega Full completo, el resto del relevamiento sigue con el último Full bueno.
+    full, item_details_by_channel = fetch_full(config, usar_anterior=True)
     for sku, v in full.items():
         stock[sku]["full_pret"] += v["full_pret"]
         stock[sku]["full_lavan"] += v["full_lavan"]
@@ -103,9 +104,31 @@ def fetch_stock(config):
     return stock, item_details_by_channel
 
 
-def fetch_full(config):
+def full_anterior(config):
+    """{sku: {'full_pret', 'full_lavan'}} de la última lectura completa de Full (repo_full_vivo, cada hora)."""
+    return {r["sku"]: r for r in db.select(config, "repo_full_vivo", params={
+        "select": "sku,full_pret,full_lavan,actualizado_at", "order": "sku.asc"})}
+
+
+def conservar_no_leidas(config, stock, destino, no_leidas):
+    """Las publicaciones que Mercado Libre no entregó no están en 0: sus SKUs conservan el dato anterior."""
+    if not no_leidas:
+        return
+    skus = {r["sku"] for r in db.select(config, "repo_items_ml_cache", params={
+        "select": "item_id,sku", "item_id": f"in.({','.join(no_leidas)})", "order": "item_id.asc"}) if r["sku"]}
+    anterior = full_anterior(config)
+    for sku in skus:
+        previo = (anterior.get(sku) or {}).get(destino) or 0
+        if previo > stock[sku][destino]:
+            stock[sku][destino] = previo
+
+
+def fetch_full(config, usar_anterior=False):
     """Stock Full de ML Pret y ML Lavan, separados: ({sku: {'full_pret', 'full_lavan'}},
-    {canal: item_details}). Lo usan este job y reposicion/jobs/full_stock.py (cada hora)."""
+    {canal: item_details}). Lo usan este job y reposicion/jobs/full_stock.py (cada hora).
+
+    Si una cuenta no se pudo leer completa levanta core.LecturaIncompleta o, con `usar_anterior`, usa para esa
+    cuenta la última lectura completa. Nunca devuelve en 0 lo que no se leyó."""
     channels = config["channels"]
     stock = defaultdict(lambda: {"full_pret": 0, "full_lavan": 0})
     item_details_by_channel = {}
@@ -117,13 +140,24 @@ def fetch_full(config):
             continue
         core.tnlog(f"→ {cfg['label']}: bajando stock Full (scroll)...")
         token = core.ml_ensure_token(chan_key, cfg)
-        item_ids = core.ml_scroll_item_ids(token, cfg["user_id"])
-        details = core.ml_items_by_ids(token, item_ids)
-        core.ml_refresh_full_quantities(token, details)
+        no_leidas = []
+        try:
+            details = core.ml_catalogo_completo(token, cfg["user_id"], no_leidas)
+            core.ml_refresh_full_quantities(token, details)
+        except core.LecturaIncompleta as e:
+            if not usar_anterior:
+                raise
+            anterior = full_anterior(config)
+            for sku, v in anterior.items():
+                stock[sku][destino] = v[destino] or 0
+            fecha = max((v["actualizado_at"] for v in anterior.values()), default="sin datos")
+            core.tnlog(f"  ⚠ {cfg['label']}: {e}. Se usa el Full de la última lectura completa ({fecha})")
+            continue
         item_details_by_channel[chan_key] = details
         stock_full, _stock_nofull = core.ml_stock_by_sku(details)
         for sku, qty in stock_full.items():
             stock[sku][destino] += qty
+        conservar_no_leidas(config, stock, destino, no_leidas)
         core.tnlog(f"  ✓ {cfg['label']}: {len(stock_full)} SKUs con stock Full")
 
     return stock, item_details_by_channel

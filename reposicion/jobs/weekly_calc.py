@@ -33,8 +33,12 @@ def _fetch_catalog(channels):
     items ML — precio, costo, stock, nombre), no órdenes. Las ventas se arman
     aparte desde repo_ventas_items (ver fetch_all_hybrid) en vez de re-pedir
     60 días de órdenes en vivo en cada corrida — build_rows() no cambia,
-    solo cambia de dónde sale results[canal]["sales"/"orders"]."""
+    solo cambia de dónde sale results[canal]["sales"/"orders"].
+
+    Si el catálogo de una cuenta de Mercado Libre no se pudo leer entero se corta la corrida: calcular igual ponía
+    el Full de lo que faltaba en 0 y sugería reponerlo. El tablero sigue mostrando el último cálculo bueno."""
     results = {}
+    errores_ml = []
 
     def worker_tn(key, cfg):
         try:
@@ -54,7 +58,7 @@ def _fetch_catalog(channels):
             core.tnlog(f"✓ {cfg['label']}: catálogo — {len(item_details)} items")
         except Exception as e:
             core.tnlog(f"✗ {cfg['label']}: ERROR catálogo — {e}")
-            results[key] = {"item_details": {}}
+            errores_ml.append(f"{cfg['label']}: {e}")
 
     threads = []
     for key, cfg in channels.items():
@@ -66,6 +70,8 @@ def _fetch_catalog(channels):
         t.start()
     for t in threads:
         t.join()
+    if errores_ml:
+        raise RuntimeError("No se calcula con un catálogo de Mercado Libre incompleto — " + "; ".join(errores_ml))
     return results
 
 
