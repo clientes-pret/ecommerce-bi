@@ -99,7 +99,9 @@ def _base():
     core._ml_tokens["ml_pret"] = "t"
     tablas = {"repo_full_vivo": [{"sku": "VIEJO", "full_pret": 50, "full_lavan": 0, "actualizado_at": "2026-12-21"}],
               "repo_items_ml_cache": [{"item_id": "MLA0", "sku": "VIEJO"}]}
-    daily_stock.db.select = lambda c, t, params=None: tablas[t]
+    daily_stock.db.select = lambda c, t, params=None: tablas.get(t, [])
+    daily_stock.db.upsert = lambda c, t, filas, on_conflict: tablas.__setitem__(t, filas)
+    return tablas
 
 
 def test_full_incompleto_conserva_lo_anterior():
@@ -116,6 +118,56 @@ def test_publicacion_suelta_sin_leer_conserva_su_stock():
     stock, _ = daily_stock.fetch_full(CONFIG)
     assert stock["VIEJO"]["full_pret"] == 50
     assert stock["SMLA500"]["full_pret"] == 7
+
+
+def _var(inv, sku, q):
+    return {"inventory_id": inv, "seller_custom_field": sku, "available_quantity": q}
+
+
+def test_pools_igual_que_el_stock_por_sku():
+    full = {"logistic_type": "fulfillment"}
+    d = {"a": {"id": "a", "shipping": full, "variations": [_var("I1", "S1", 5), _var("I2", "S2", 7), _var(None, "S3", 9)]},
+         "b": {"id": "b", "shipping": full, "seller_custom_field": "S1", "inventory_id": "I1", "available_quantity": 5},
+         "c": {"id": "c", "shipping": full, "seller_custom_field": "S1", "inventory_id": "I4", "available_quantity": 2},
+         "d": {"id": "d", "shipping": {"logistic_type": "cross_docking"}, "seller_custom_field": "S9", "inventory_id": "I9"}}
+    pools = core.ml_full_pools(d)
+    assert pools == {"I1": "S1", "I2": "S2", "I4": "S1"}
+    cant, suma = {"I1": 5, "I2": 7, "I4": 2}, {}
+    for i, s in pools.items():
+        suma[s] = suma.get(s, 0) + cant[i]
+    assert suma == dict(core.ml_stock_by_sku(d)[0])
+
+
+def test_liviana_no_lee_publicaciones():
+    tablas = _base()
+    _api(1000, lambda ids, i: None)
+    completo, _ = daily_stock.fetch_full(CONFIG)
+    assert len(tablas["repo_full_pools"]) == 1000
+
+    def solo_inventario(url, **k):
+        assert "/inventories/" in url, url
+        return Resp(200, {"available_quantity": 7})
+    requests.get = solo_inventario
+    assert dict(daily_stock.fetch_full_liviano(CONFIG)) == dict(completo)
+
+
+def test_diario_usa_depositos_si_no_hay_catalogo():
+    tablas = _base()
+    tablas["repo_full_pools"] = [{"inventory_id": "I1", "sku": "S1", "visto_at": "2"}, {"inventory_id": "I0", "sku": "S0", "visto_at": "1"}]
+    _api(300, lambda ids, i: 503)
+    stock, _ = daily_stock.fetch_full(CONFIG, usar_anterior=True)
+    assert {k: v["full_pret"] for k, v in stock.items()} == {"S1": 7}
+
+
+def test_liviana_sin_respuesta_no_da_cero():
+    tablas = _base()
+    assert _incompleta(lambda: daily_stock.fetch_full_liviano(CONFIG))  # sin depósitos guardados
+    tablas["repo_full_pools"] = [{"inventory_id": f"I{i}", "sku": "VIEJO" if i == 0 else f"S{i}", "visto_at": "1"} for i in range(100)]
+    requests.get = lambda url, **k: Resp(429) if "/I0/" in url else Resp(200, {"available_quantity": 4})
+    r = daily_stock.fetch_full_liviano(CONFIG)
+    assert r["VIEJO"]["full_pret"] == 50 and r["S5"]["full_pret"] == 4
+    requests.get = lambda url, **k: Resp(429)
+    assert _incompleta(lambda: daily_stock.fetch_full_liviano(CONFIG))
 
 
 def test_calculo_no_corre_con_catalogo_incompleto():

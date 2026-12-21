@@ -788,7 +788,25 @@ def _ml_full_inventory_ids(item_details):
                 ids.add(inv)
     return ids
 
-def ml_inventory_quantities(token, inventory_ids):
+def ml_full_pools(item_details):
+    """{inventory_id: sku} de los depósitos Full que cuenta ml_stock_by_sku(): mismos SKU y misma deduplicación.
+
+    Para cada pool arma una publicación con ese solo pool y le pregunta el SKU a ml_stock_by_sku(), así los dos
+    criterios no se pueden separar."""
+    pools = {}
+    for body in item_details.values():
+        for v in body.get("variations") or [None]:
+            inv = (v or body).get("inventory_id")
+            if not inv or inv in pools:
+                continue
+            uno = {**body, "variations": [{**v, "available_quantity": 1}]} if v else {**body, "available_quantity": 1}
+            full, _ = ml_stock_by_sku({"x": uno})
+            for sku in full:
+                pools[inv] = sku
+    return pools
+
+
+def ml_inventory_quantities(token, inventory_ids, sin_leer=None):
     """Cantidad real de cada pool Full vía /inventories/{id}/stock/fulfillment.
     No existe endpoint bulk — una llamada por inventory_id.
 
@@ -811,6 +829,8 @@ def ml_inventory_quantities(token, inventory_ids):
                 no_disponible[str(d.get("status"))] += d.get("quantity") or 0
         else:
             fallas[ML_ULTIMO_ERROR.motivo] += 1
+            if sin_leer is not None and ML_ULTIMO_ERROR.motivo != "HTTP 404":  # 404 = ese depósito ya no existe
+                sin_leer.append(inv_id)
             seguidos = 0 if ML_ULTIMO_ERROR.motivo == "HTTP 404" else seguidos + 1
             if seguidos >= ML_CORTE_SEGUIDOS:
                 raise LecturaIncompleta(f"los depósitos Full no responden {dict(fallas)}")

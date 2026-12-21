@@ -70,7 +70,7 @@ def ml(path, tok):
         except urllib.error.HTTPError as e:
             if e.code in (401, 404) or intento == 3:
                 raise
-            time.sleep(2 * (intento + 1))
+            time.sleep((5 if e.code == 429 else 2) * (intento + 1))
 
 
 def sku_de(attrs, scf=None):
@@ -135,13 +135,24 @@ def main(seco=False):
         scroll = r.get("scroll_id")
     ids = list(dict.fromkeys(ids))
     ahora = dt.datetime.now(dt.timezone.utc).isoformat()
-    items = []
+    items, seguidos = [], 0
     for i in range(0, len(ids), 20):
         lote = ids[i:i + 20]
         try:
             res = ml("/items?ids=" + ",".join(lote) + "&include_attributes=all&attributes=" + ATRIBUTOS, tok)
             items += [x["body"] for x in res if x.get("code") == 200]
-        except urllib.error.HTTPError:  # el multiget a veces da 403: de a una
+            seguidos = 0
+        except urllib.error.HTTPError as e:
+            # Si Mercado Libre está frenando consultas, insistir de a una (miles) lo empeora y traba también la lectura
+            # de stock Full (21/12/2026). Se corta: lo ya guardado queda y se completa en la próxima corrida.
+            seguidos += 1
+            if seguidos >= 5:
+                print(f"Mercado Libre rechaza las lecturas (HTTP {e.code}): se corta acá")
+                break
+            if e.code == 429:
+                time.sleep(30)
+                continue
+            # un 403 suelto del multiget: de a una
             for one in lote:
                 try:
                     items.append(ml(f"/items/{one}?include_attributes=all", tok))

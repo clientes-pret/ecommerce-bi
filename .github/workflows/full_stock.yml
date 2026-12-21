@@ -3,7 +3,9 @@ name: Reposición — stock Full cada hora
 # Sin "schedule" a propósito: lo dispara pg_cron de Supabase cada hora
 # (supabase/migrations/20261204150100_repo_stock_vivo_horarios.sql).
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      catalogo: { type: boolean, default: false, description: "Releer todo el catálogo" }
 
 concurrency:
   group: repo-full-stock
@@ -12,14 +14,14 @@ concurrency:
 jobs:
   full_stock:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - run: pip install -r reposicion/requirements.txt
-      - run: python3 -m reposicion.jobs.full_stock
+      - run: python3 -m reposicion.jobs.full_stock ${{ inputs.catalogo && '--catalogo' || '' }}
         env:
           CONFIG_JSON: ${{ secrets.CONFIG_JSON }}
           ML_PRET_CLIENT_SECRET: ${{ secrets.ML_PRET_CLIENT_SECRET }}

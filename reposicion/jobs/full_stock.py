@@ -3,7 +3,8 @@
 reposicion/jobs/full_stock.py — cada hora: stock Full de Mercado Libre a repo_full_vivo.
 
 Solo LEE de Mercado Libre. No toca la foto diaria (repo_stock_snapshot) ni el
-cálculo: la API del tablero usa este número cuando es más nuevo que ambos.
+cálculo. Pregunta solo el stock de los depósitos Full que vio la última lectura
+completa del catálogo (repo_full_pools): la API del tablero usa este número cuando es más nuevo que ambos.
 
 Uso local: python3 -m reposicion.jobs.full_stock
 """
@@ -15,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from reposicion import core, db
-from reposicion.jobs.daily_stock import fetch_full, previous_snapshot_by_sku
+from reposicion.jobs.daily_stock import fetch_full, fetch_full_liviano, previous_snapshot_by_sku
 
 # Si ML devuelve de golpe muchos menos SKUs con stock Full que la última foto, la
 # lectura vino incompleta: es preferible dejar el dato anterior a marcar todo en 0.
@@ -38,7 +39,8 @@ def lectura_completa(full, anterior_con_stock):
 def main():
     config = db.load_config()
     ahora = datetime.now(timezone.utc).isoformat()
-    full, _ = fetch_full(config)
+    # --catalogo relee todas las publicaciones y rehace la lista de depósitos Full (lo hace el job diario).
+    full = fetch_full(config)[0] if "--catalogo" in sys.argv else fetch_full_liviano(config)
 
     foto = previous_snapshot_by_sku(config, "9999-12-31")  # la foto más nueva, incluida la de hoy
     previas = db.select(config, "repo_full_vivo", params={"select": "sku,full_pret,full_lavan", "order": "sku.asc"})

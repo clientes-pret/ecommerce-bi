@@ -123,6 +123,52 @@ def conservar_no_leidas(config, stock, destino, no_leidas):
             stock[sku][destino] = previo
 
 
+def guardar_pools(config, canal, item_details):
+    """Recuerda qué depósitos Full hay y de qué SKU son, para que la lectura de cada hora no relea las publicaciones."""
+    ahora = datetime.now(timezone.utc).isoformat()
+    filas = [{"inventory_id": inv, "canal": canal, "sku": sku, "visto_at": ahora}
+             for inv, sku in sorted(core.ml_full_pools(item_details).items())]
+    if filas:
+        db.upsert(config, "repo_full_pools", filas, on_conflict="inventory_id")
+
+
+def full_por_pools(config, canal, token, destino):
+    """{sku: unidades en Full} preguntando solo el stock de cada depósito Full de la última lectura completa.
+    Levanta core.LecturaIncompleta si no hay depósitos guardados o si faltó leer más que lo tolerable."""
+    filas = db.select(config, "repo_full_pools", params={
+        "select": "inventory_id,sku,visto_at", "canal": f"eq.{canal}", "order": "inventory_id.asc"})
+    ultima = max((f["visto_at"] for f in filas), default=None)
+    pools = {f["inventory_id"]: f["sku"] for f in filas if f["visto_at"] == ultima}
+    if not pools:
+        raise core.LecturaIncompleta("todavía no hay depósitos Full guardados")
+    sin_leer = []
+    cantidades = core.ml_inventory_quantities(token, sorted(pools), sin_leer)
+    if len(sin_leer) > max(3, len(pools) * core.MAX_SIN_LEER):
+        raise core.LecturaIncompleta(f"faltó leer {len(sin_leer)} de {len(pools)} depósitos Full")
+    stock = defaultdict(int)
+    for inv, sku in pools.items():
+        stock[sku] += cantidades.get(inv, 0)
+    if sin_leer:  # lo que no contestó no está en 0: queda el dato anterior si es mayor
+        anterior = full_anterior(config)
+        for sku in {pools[i] for i in sin_leer}:
+            stock[sku] = max(stock[sku], (anterior.get(sku) or {}).get(destino) or 0)
+    return dict(stock)
+
+
+def fetch_full_liviano(config):
+    """Como fetch_full pero sin leer publicaciones (unas 700 consultas chicas en vez de todo el catálogo)."""
+    stock = defaultdict(lambda: {"full_pret": 0, "full_lavan": 0})
+    for canal, destino in (("ml_pret", "full_pret"), ("ml_lavan", "full_lavan")):
+        cfg = config["channels"].get(canal)
+        if not cfg or not cfg.get("enabled", True):
+            continue
+        porsku = full_por_pools(config, canal, core.ml_ensure_token(canal, cfg), destino)
+        for sku, qty in porsku.items():
+            stock[sku][destino] += qty
+        core.tnlog(f"  ✓ {cfg['label']}: stock Full leído por depósito")
+    return stock
+
+
 def fetch_full(config, usar_anterior=False):
     """Stock Full de ML Pret y ML Lavan, separados: ({sku: {'full_pret', 'full_lavan'}},
     {canal: item_details}). Lo usan este job y reposicion/jobs/full_stock.py (cada hora).
@@ -147,6 +193,13 @@ def fetch_full(config, usar_anterior=False):
         except core.LecturaIncompleta as e:
             if not usar_anterior:
                 raise
+            try:  # los depósitos Full se pueden leer aunque Mercado Libre no entregue las publicaciones
+                for sku, qty in full_por_pools(config, chan_key, token, destino).items():
+                    stock[sku][destino] = qty
+                core.tnlog(f"  ⚠ {cfg['label']}: {e}. Se leyó solo el stock de los depósitos Full conocidos")
+                continue
+            except core.LecturaIncompleta as e2:
+                core.tnlog(f"  ⚠ {cfg['label']}: {e2}")
             anterior = full_anterior(config)
             for sku, v in anterior.items():
                 stock[sku][destino] = v[destino] or 0
@@ -158,6 +211,7 @@ def fetch_full(config, usar_anterior=False):
         for sku, qty in stock_full.items():
             stock[sku][destino] += qty
         conservar_no_leidas(config, stock, destino, no_leidas)
+        guardar_pools(config, chan_key, details)
         core.tnlog(f"  ✓ {cfg['label']}: {len(stock_full)} SKUs con stock Full")
 
     return stock, item_details_by_channel
