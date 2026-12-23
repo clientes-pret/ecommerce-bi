@@ -18,7 +18,7 @@ class Resp:
 
 
 def _items(ids):
-    return [{"code": 200, "body": {"id": i, "seller_custom_field": "S" + i, "inventory_id": "INV" + i,
+    return [{"id": i, "status_code": 200, "body": {"id": i, "seller_custom_field": "S" + i, "inventory_id": "INV" + i,
                                    "available_quantity": 9, "shipping": {"logistic_type": "fulfillment"}}} for i in ids]
 
 
@@ -31,6 +31,7 @@ def _api(n, falla):
             return Resp(200, {"paging": {"total": n}, "results": ids, "scroll_id": "x"})
         if "/inventories/" in url:
             return Resp(200, {"available_quantity": 7})
+        assert url.endswith("/items/bulk"), url  # la consulta vieja /items?ids= ya no existe (410)
         clave = params["ids"]
         intentos[clave] = intentos.get(clave, 0) + 1
         mal = falla(clave.split(","), intentos[clave])
@@ -87,9 +88,38 @@ def test_listado_cortado_avisa():
 
 
 def test_borrada_no_se_reintenta():
-    requests.get = lambda *a, **k: Resp(200, [{"code": 404, "body": {"message": "Item with id MLA1 not found"}}])
+    requests.get = lambda *a, **k: Resp(200, [{"id": "MLA1", "status_code": 404}])
     faltan = []
     assert core.ml_items_by_ids("t", ["MLA1"], faltan) == {} and faltan == []
+
+
+def test_formato_viejo_tambien_se_entiende():
+    requests.get = lambda *a, **k: Resp(200, [{"code": 200, "body": {"id": "MLA1"}},
+                                              {"code": 404, "body": {"message": "Item with id MLA2 not found"}}])
+    faltan = []
+    assert list(core.ml_items_by_ids("t", ["MLA1", "MLA2"], faltan)) == ["MLA1"] and faltan == []
+
+
+def test_variante_full_sin_sku_se_relee_de_a_una():
+    full = {"logistic_type": "fulfillment"}
+    sin = {"id": "MLA1", "shipping": full, "variations": [{"id": 1, "inventory_id": "I1", "available_quantity": 3}]}
+    con = {**sin, "variations": [{"id": 1, "inventory_id": "I1", "available_quantity": 3,
+                                  "attributes": [{"id": "SELLER_SKU", "value_name": "S1"}]}]}
+    pedidas = []
+
+    def get(url, params=None, **k):
+        pedidas.append(url)
+        if url.endswith("/items/bulk"):
+            return Resp(200, [{"id": "MLA1", "status_code": 200, "body": sin}])
+        return Resp(200, con) if url.endswith("/items/MLA1") else Resp(404)
+    requests.get = get
+    d = core.ml_items_by_ids("t", ["MLA1"])
+    assert dict(core.ml_stock_by_sku(d)[0]) == {"S1": 3} and pedidas[-1].endswith("/items/MLA1")
+    requests.get = lambda url, **k: Resp(200, [{"id": "MLA1", "status_code": 200, "body": sin}]) \
+        if url.endswith("/bulk") else Resp(503)
+    faltan = []
+    core.ml_items_by_ids("t", ["MLA1"], faltan)
+    assert faltan == ["MLA1"]  # no se pudo releer: no se cuenta como 0
 
 
 CONFIG = {"channels": {"ml_pret": {"label": "P", "user_id": 1, "type": "ml"}}}

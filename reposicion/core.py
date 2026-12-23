@@ -369,7 +369,7 @@ def ml_get(url, token, params=None, retries=5):
             if r.status_code == 200:
                 return r.json()
             ML_ULTIMO_ERROR.motivo = f"HTTP {r.status_code}"
-            if r.status_code in (400, 401, 404):
+            if r.status_code in (400, 401, 404, 410):  # 410 = Mercado Libre retiró esa consulta
                 return None  # no es pasajero: reintentar da lo mismo
             espera = 5 if r.status_code == 429 else 3
         except requests.exceptions.Timeout:
@@ -1691,7 +1691,7 @@ def ml_scroll_item_ids(token, user_id):
 
 
 def ml_items_by_ids(token, item_ids, no_leidas=None):
-    """Detalle completo (/items, batches de 20) para una lista de item_ids ya
+    """Detalle completo (/items/bulk, batches de 20) para una lista de item_ids ya
     conocida — misma lógica de batching que la segunda mitad de
     ml_get_all_items(), separada para poder combinarla con ml_scroll_item_ids().
 
@@ -1700,7 +1700,11 @@ def ml_items_by_ids(token, item_ids, no_leidas=None):
     ese campo y ml_stock_by_sku() no puede resolver el SKU de esas unidades.
 
     Lo que falla se reintenta en tandas más chicas. Lo que aun así no se pudo leer se agrega a la lista `no_leidas`
-    (si se pasa): esas publicaciones NO tienen stock 0, no se sabe cuánto tienen."""
+    (si se pasa): esas publicaciones NO tienen stock 0, no se sabe cuánto tienen.
+
+    Desde el 21/12/2026 Mercado Libre rechaza la consulta vieja `/items?ids=` (primero 403/429, después 410) y hay
+    que usar `/items/bulk?ids=`, que contesta `status_code` en vez de `code`. Como no está probado que ese camino
+    respete include_attributes=all, las publicaciones Full con alguna variante sin SKU se releen de a una."""
     details, motivos = {}, defaultdict(int)
 
     def leer(ids, tam):
@@ -1708,7 +1712,7 @@ def ml_items_by_ids(token, item_ids, no_leidas=None):
         fallaron, seguidos = [], 0
         for i in range(0, len(ids), tam):
             lote = ids[i:i + tam]
-            data = ml_get("https://api.mercadolibre.com/items", token,
+            data = ml_get("https://api.mercadolibre.com/items/bulk", token,
                           params={"ids": ",".join(lote), "include_attributes": "all"})
             if data is None:
                 motivos[ML_ULTIMO_ERROR.motivo] += 1
@@ -1719,13 +1723,15 @@ def ml_items_by_ids(token, item_ids, no_leidas=None):
             else:
                 seguidos = 0
                 resueltos = set()
-                for entry in data:
-                    body, code = entry.get("body") or {}, entry.get("code")
-                    if code == 200:
+                for entry in data if isinstance(data, list) else []:
+                    body = entry.get("body") or {}
+                    code = entry.get("status_code", entry.get("code"))
+                    iid = body.get("id") or entry.get("id")
+                    if code == 200 and body.get("id"):
                         details[body["id"]] = body
                     # Borrada o ajena: no hay nada para reintentar.
-                    if code in (200, 400, 401, 403, 404) and body.get("id"):
-                        resueltos.add(body["id"])
+                    if code in (200, 400, 401, 403, 404, 410) and iid:
+                        resueltos.add(iid)
                     elif code == 404:
                         resueltos.update(x for x in lote if x in str(body))
                 fallaron += [x for x in lote if x not in resueltos]
@@ -1738,11 +1744,40 @@ def ml_items_by_ids(token, item_ids, no_leidas=None):
         tnlog(f"  ⚠ {len(pendientes)} publicaciones sin leer {dict(motivos)}: se reintentan de a 5")
         time.sleep(20)
         pendientes, caido = leer(pendientes, 5)
+    if not caido:
+        pendientes += _completar_skus_full(token, details)
     if no_leidas is not None:
         no_leidas.extend(pendientes)
     if pendientes:
         tnlog(f"  ⚠ {len(pendientes)} de {len(item_ids)} publicaciones quedaron sin leer {dict(motivos)}")
     return details
+
+
+def _variante_sin_sku(v):
+    if str(v.get("seller_sku") or v.get("seller_custom_field") or "").strip():
+        return False
+    return not any(a.get("id") == "SELLER_SKU" and str(a.get("value_name") or "").strip()
+                   for a in (v.get("attribute_combinations") or []) + (v.get("attributes") or []))
+
+
+def _completar_skus_full(token, details):
+    """Relee de a una las publicaciones Full con alguna variante sin SKU (sin el SKU esas unidades no se cuentan).
+    Devuelve las que no se pudieron releer, para tratarlas como no leídas (conservan su dato anterior)."""
+    faltan = [iid for iid, b in details.items()
+              if (b.get("shipping") or {}).get("logistic_type") == "fulfillment"
+              and any(_variante_sin_sku(v) for v in b.get("variations") or [])]
+    if not faltan:
+        return []
+    tnlog(f"  {len(faltan)} publicaciones Full con variantes sin SKU: se releen de a una")
+    fallaron = []
+    for iid in faltan:
+        b = ml_get(f"https://api.mercadolibre.com/items/{iid}", token, params={"include_attributes": "all"})
+        if b and b.get("id"):
+            details[iid] = b
+        else:
+            fallaron.append(iid)
+        time.sleep(0.1)
+    return fallaron
 
 
 def load_supplier_map(url=None):
