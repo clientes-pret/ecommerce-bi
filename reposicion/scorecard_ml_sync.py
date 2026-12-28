@@ -89,7 +89,9 @@ def traer_ordenes(key, cfg, desde, hasta):
                 "seller": cfg["user_id"], "sort": "date_asc", "offset": offset, "limit": 50,
                 "order.date_created.from": tramo.isoformat(timespec="milliseconds"),
                 "order.date_created.to": tope.isoformat(timespec="milliseconds")})
-            if not d or not d.get("results"):
+            if d is None:                                # sin respuesta NO es "sin ventas": pisaba los días con $0 (28/12/2026)
+                raise RuntimeError(f"Mercado Libre no entregó las órdenes ({core.ML_ULTIMO_ERROR.motivo})")
+            if not d.get("results"):
                 break
             for o in d["results"]:
                 if o["id"] not in vistas:

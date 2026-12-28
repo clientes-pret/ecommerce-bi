@@ -21,7 +21,7 @@ generar_reporte.py — los jobs de esta carpeta las mapean a las tablas
 repo_* de Supabase.
 """
 
-import csv, io, json, time, threading, traceback
+import csv, io, json, re, time, threading, traceback
 import requests
 from datetime import datetime, timedelta, timezone
 from collections import defaultdict
@@ -337,9 +337,60 @@ def ml_ensure_token(key, cfg):
             token = r.json()["access_token"]
             tnlog(f"✓ Token ML renovado para {cfg['label']}")
         else:
-            tnlog(f"⚠ No se pudo renovar token ML {cfg['label']}, usando el guardado")
+            tnlog(f"⚠ No se pudo renovar token ML {cfg['label']} (HTTP {r.status_code} {_motivo_oauth(r)})")
+            respaldo = _token_de_la_base(cfg)
+            if respaldo:
+                token = respaldo
+                tnlog(f"✓ {cfg['label']}: se usa la conexión de la misma cuenta guardada en la base")
+            else:
+                tnlog(f"⚠ {cfg['label']}: sin conexión de respaldo, usando el token guardado")
     _ml_tokens[key] = token
     return token
+
+
+def _motivo_oauth(r):
+    """Solo el código de error de Mercado Libre (ej. invalid_grant): el registro de Actions es público."""
+    try:
+        return re.sub(r"[^a-z_]", "", str(r.json().get("error") or ""))[:40]
+    except Exception:
+        return ""
+
+
+def _token_de_la_base(cfg):
+    """Permiso vigente de la MISMA cuenta de Mercado Libre en rev_revendedores (Pret y Laván están ahí, 'pausado'),
+    o None. Es la cadena de permisos que mantienen al día las funciones de revendedores: se conectó con la app de Pret,
+    por eso se renueva con las credenciales de ml_pret. ML cambia el permiso de renovación cada vez: el nuevo se guarda
+    enseguida. Respaldo agregado el 28/12/2026, cuando venció el permiso propio de Casa Lavan."""
+    from reposicion import db
+    ahora = datetime.now(timezone.utc)
+    vence = lambda f: datetime.fromisoformat(f["token_expires_at"].replace("Z", "+00:00"))
+    try:
+        config = db.load_config()
+        def leer():
+            return db.select_una(config, "rev_revendedores", {
+                "ml_user_id": f"eq.{cfg['user_id']}", "select": "id,access_token,refresh_token,token_expires_at"})
+        fila = leer()
+        if not fila or not fila.get("access_token") or not fila.get("token_expires_at"):
+            return None
+        if vence(fila) - ahora > timedelta(minutes=30):       # que alcance para una corrida entera
+            return fila["access_token"]
+        app = config["channels"]["ml_pret"]
+        r = requests.post("https://api.mercadolibre.com/oauth/token", data={
+            "grant_type": "refresh_token", "client_id": app["client_id"], "client_secret": app["client_secret"],
+            "refresh_token": fila["refresh_token"]}, timeout=15)
+        if r.status_code == 200:
+            t = r.json()
+            db.patch(config, "rev_revendedores", {"id": f"eq.{fila['id']}"}, {
+                "access_token": t["access_token"], "refresh_token": t["refresh_token"],
+                "token_expires_at": (ahora + timedelta(seconds=t.get("expires_in", 21600))).isoformat(),
+                "actualizado_at": ahora.isoformat()})
+            return t["access_token"]
+        fila = leer()                                         # otro proceso pudo renovarlo recién
+        return fila["access_token"] if vence(fila) > ahora else None
+    except Exception as e:
+        tnlog(f"⚠ {cfg.get('label')}: no se pudo leer la conexión de respaldo ({type(e).__name__})")
+        return None
+
 
 class LecturaIncompleta(RuntimeError):
     """Mercado Libre no entregó todo lo pedido. Quien la reciba NO tiene que tomar lo que falta como stock 0."""
