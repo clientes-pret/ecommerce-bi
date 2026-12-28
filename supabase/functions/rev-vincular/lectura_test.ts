@@ -1,6 +1,6 @@
 // Correr con: deno test supabase/functions/rev-vincular/
 import { assertEquals, assertRejects } from "jsr:@std/assert@1";
-import { EN_PARALELO, leerDetalles, type Pedidos } from "./lectura.ts";
+import { EN_PARALELO, leerDetalles, type Pedidos, rutaLote } from "./lectura.ts";
 
 const ids = (n: number) => Array.from({ length: n }, (_, i) => `MLA${i}`);
 type Resp = { status: number; body: unknown };
@@ -13,10 +13,10 @@ function falso(lote: (ids: string[], n: number) => number, una: (id: string, vez
     dormir: () => Promise.resolve(),
     get: async <T>(ruta: string) => {
       let r: Resp;
-      if (ruta.startsWith("/items?ids=")) {
-        const l = ruta.slice("/items?ids=".length).split("&")[0].split(",");
+      if (ruta.startsWith("/items/bulk?ids=")) {
+        const l = ruta.slice("/items/bulk?ids=".length).split("&")[0].split(",");
         const s = lote(l, ++registro.lotes);
-        r = { status: s, body: s === 200 ? l.map((id) => ({ code: 200, body: { id } })) : null };
+        r = { status: s, body: s === 200 ? l.map((id) => ({ status_code: 200, body: { id } })) : null };
       } else {
         const id = ruta.slice("/items/".length).split("?")[0];
         veces.set(id, (veces.get(id) ?? 0) + 1);
@@ -71,4 +71,16 @@ Deno.test("pasado el tiempo máximo corta con el motivo", async () => {
   const { p } = falso(() => 403);
   let reloj = 0;
   await assertRejects(() => leerDetalles(ids(100), "id", { ...p, ahora: () => ++reloj }, 20), Error, "no entran en una corrida");
+});
+
+Deno.test("los campos de la lectura de a varias van con el prefijo body.", () => {
+  assertEquals(rutaLote(["MLA1", "MLA2"], "id,status"), "/items/bulk?ids=MLA1,MLA2&attributes=status_code,body.id,body.status");
+});
+
+Deno.test("dentro de un lote, lo que ML contesta con error no se toma como leído", async () => {
+  const p: Pedidos = {
+    dormir: () => Promise.resolve(),
+    get: <T>() => Promise.resolve({ status: 200, body: [{ status_code: 200, body: { id: "MLA0" } }, { status_code: 404, body: { id: "MLA1" } }] as T }),
+  };
+  assertEquals((await leerDetalles(ids(2), "id", p)).map((i) => i.id), ["MLA0"]);
 });

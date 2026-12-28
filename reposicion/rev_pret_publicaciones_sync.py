@@ -24,7 +24,6 @@ ROOT = Path(__file__).resolve().parent.parent
 PRET = 1255615205
 ML = "https://api.mercadolibre.com"
 UA = "PretaHome-Revendedores/1.0"
-ATRIBUTOS = "id,status,title,price,permalink,sold_quantity,catalog_listing,catalog_product_id,seller_custom_field,attributes,variations,date_created"
 
 sys.path.insert(0, str(ROOT))
 from reposicion.db import load_config  # noqa: E402  (CONFIG_JSON en GitHub, config.json en la compu; con los secrets que pisan claves)
@@ -124,6 +123,29 @@ def filas_de_item(it, ahora):
     return out
 
 
+def variante_sin_sku(it):
+    return any(not sku_de(v.get("attributes"), v.get("seller_custom_field")) for v in it.get("variations") or [])
+
+
+def leer_lote(lote, tok, pedir=None):
+    """Detalle de hasta 20 publicaciones. La consulta vieja `/items?ids=` contesta 410 desde el 22/12/2026: va por
+    `/items/bulk?ids=`, que devuelve `status_code` en vez de `code`. Las que vienen con alguna variante sin SKU se releen
+    de a una (igual que core.ml_items_by_ids): sin el SKU esa variante desaparecería del catálogo."""
+    pedir = pedir or ml
+    leidas = []
+    for x in pedir("/items/bulk?ids=" + ",".join(lote) + "&include_attributes=all", tok):
+        it = x.get("body") or {}
+        if x.get("status_code", x.get("code")) != 200 or not it.get("id"):
+            continue
+        if variante_sin_sku(it):
+            try:
+                it = pedir(f"/items/{it['id']}?include_attributes=all", tok)
+            except urllib.error.HTTPError:
+                pass  # queda lo que trajo el lote
+        leidas.append(it)
+    return leidas
+
+
 def main(seco=False):
     tok = token_pret()
     ids, scroll = [], None
@@ -139,8 +161,7 @@ def main(seco=False):
     for i in range(0, len(ids), 20):
         lote = ids[i:i + 20]
         try:
-            res = ml("/items?ids=" + ",".join(lote) + "&include_attributes=all&attributes=" + ATRIBUTOS, tok)
-            items += [x["body"] for x in res if x.get("code") == 200]
+            items += leer_lote(lote, tok)
             seguidos = 0
         except urllib.error.HTTPError as e:
             # Si Mercado Libre está frenando consultas, insistir de a una (miles) lo empeora y traba también la lectura
@@ -173,11 +194,14 @@ def main(seco=False):
     for i in range(0, len(filas), 500):
         sb("POST", "rev_pret_publicaciones?on_conflict=ml_item_id,ml_variation_id", filas[i:i + 500],
            {"Prefer": "resolution=merge-duplicates,return=minimal"})
-    if ids and len(items) >= 0.95 * len(ids):
+    completa = len(items) >= 0.95 * len(ids)
+    if ids and completa:
         sb("DELETE", "rev_pret_publicaciones?visto_at=lt." + urllib.parse.quote(ahora), extra={"Prefer": "return=minimal"})
         print("guardado; se quitaron las que ya no están activas")
     else:
         print(f"guardado; NO se borra nada (se leyó {len(items)} de {len(ids)})")
+    if not completa:
+        sys.exit("lectura incompleta: la corrida se marca como fallida para que se note")  # del 22 al 28/12 falló en silencio
 
 
 if __name__ == "__main__":

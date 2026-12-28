@@ -1,6 +1,8 @@
 // supabase/functions/rev-vincular/lectura.ts
 //
 // Lectura del detalle de las publicaciones de un revendedor, sin dependencias de red (se le pasa cómo pedir y cómo esperar).
+// Desde el 22/12/2026 la consulta vieja de a varias (`/items?ids=`) contesta 410: va por `/items/bulk?ids=`, que devuelve
+// `status_code` en vez de `code` y, si se eligen campos, los pide con el prefijo `body.`.
 // ML permite pedir de a 20, pero desde los servidores de Supabase suele rechazarlo (403) y hay que pedirlas de a una.
 // De a una y en fila, una cuenta de 1.000 publicaciones tardaba más de 4 minutos y la función se cortaba antes de guardar
 // nada (del 1/12 al 3/12/2026 no se guardó ninguna vinculación): por eso se piden varias a la vez.
@@ -19,6 +21,15 @@ export interface Pedidos {
   ahora?: () => number;
 }
 
+interface RespuestaLote {
+  status_code?: number;
+  code?: number;
+  body?: ItemML | null;
+}
+
+export const rutaLote = (ids: string[], atributos: string) =>
+  `/items/bulk?ids=${ids.join(",")}&attributes=${["status_code", ...atributos.split(",").map((a) => `body.${a}`)].join(",")}`;
+
 export async function leerDetalles(ids: string[], atributos: string, p: Pedidos, limite = Infinity): Promise<ItemML[]> {
   const ahora = p.ahora ?? Date.now;
   const leidas = new Map<string, ItemML>();
@@ -36,10 +47,10 @@ export async function leerDetalles(ids: string[], atributos: string, p: Pedidos,
       continue;
     }
     controlarTiempo();
-    const r = await p.get<Array<{ code: number; body: ItemML }>>(`/items?ids=${lote.join(",")}&attributes=${atributos}`);
+    const r = await p.get<RespuestaLote[]>(rutaLote(lote, atributos));
     if (r.body) {
       rechazos = 0;
-      for (const x of r.body) if (x.code === 200 && x.body) leidas.set(x.body.id, x.body);
+      for (const x of r.body) if ((x.status_code ?? x.code ?? 200) === 200 && x.body?.id) leidas.set(x.body.id, x.body);
       await p.dormir(300);
     } else if (r.status === 403) {
       rechazos++;

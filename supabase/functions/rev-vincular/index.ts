@@ -26,6 +26,8 @@ const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPAB
 const MAX_PAGINAS = 300; // 30.000 publicaciones por revendedor (de a 100): tope de seguridad
 const TIEMPO_MAXIMO_MS = 330_000; // Supabase corta la función a los 400 s: antes de eso se guarda el motivo
 
+const CAMPOS = "id,status,date_created,price,seller_custom_field,user_product_id,variations,attributes";
+
 type Json = Record<string, unknown>;
 
 async function leerTodo<T>(tabla: string, columnas: string, orden: string, filtro?: (q: any) => any): Promise<T[]> {
@@ -159,7 +161,7 @@ async function hacerTanda(rev: Rev, catalogo: Mapa, anterior: Paso | null, limit
   if (paso.ids.length) {
     const items = await leerDetalles(
       paso.ids.slice(0, TANDA),
-      "id,status,date_created,price,seller_custom_field,user_product_id,variations,attributes",
+      CAMPOS,
       { get: <T>(ruta: string) => mlGet<T>(token, ruta), dormir },
       limite,
     );
@@ -178,6 +180,41 @@ async function hacerTanda(rev: Rev, catalogo: Mapa, anterior: Paso | null, limit
     paso.pendientes = paso.pendientes.slice(TANDA);
   }
   return paso;
+}
+
+/** Prueba que NO escribe nada (`?r=<id>&simular=1&desde=<n>`): lee una tanda y cuenta qué cambiaría, sobre todo cuántos
+ *  vínculos se perderían, y compara una muestra contra la lectura de a una. Para usar antes de confiar en un cambio de ML. */
+async function simular(rev: Rev, desde: number): Promise<Json> {
+  const token = await tokenValido(supabase, rev);
+  if (!token) return { ok: false, error: "sin credencial vigente" };
+  const lista = await idsDePublicaciones(token, rev.ml_user_id);
+  const ids = (lista?.ids ?? []).slice(desde, desde + TANDA);
+  const get = <T>(ruta: string) => mlGet<T>(token, ruta);
+  const items = await leerDetalles(ids, CAMPOS, { get, dormir }, Date.now() + 60_000);
+  const catalogo = new Map((await leerTodo<{ sku: string }>("rev_catalogo", "sku", "sku", (q) => q.eq("habilitado", true))).map((c) => [normSku(c.sku), c.sku]));
+  const { listas, pendientes } = separar(items.filter((it) => it.status !== "closed").flatMap(vinculosDeItem));
+  const existentes: PubExistente[] = [];
+  for (let i = 0; i < ids.length; i += 100) {
+    existentes.push(...await leerTodo<PubExistente>("rev_publicaciones", "id,ml_item_id,ml_variation_id,sku,vinculo,estado_ml,precio", "id",
+      (q) => q.eq("revendedor_id", rev.id).in("ml_item_id", ids.slice(i, i + 100))));
+  }
+  const plan = planificarVinculos(listas, catalogo, existentes, rev.sistema_mixto === true);
+  const antes = new Map(existentes.map((e) => [e.id, e]));
+  const cambianSku = plan.actualizar.filter((a) => antes.get(a.id)?.sku !== a.sku).map((a) => ({ item: antes.get(a.id)?.ml_item_id, antes: antes.get(a.id)?.sku, despues: a.sku }));
+  const conSku = new Set(existentes.filter((e) => e.sku).map((e) => `${e.ml_item_id}|${e.ml_variation_id ?? 0}`));
+  const distintos: string[] = [];
+  const muestra = items.filter((_, i) => i % Math.max(1, Math.floor(items.length / 15)) === 0);
+  for (const it of muestra) {
+    const u = await get<typeof it>(`/items/${it.id}?attributes=${CAMPOS}`);
+    if (JSON.stringify(u.body && vinculosDeItem(u.body)) !== JSON.stringify(vinculosDeItem(it))) distintos.push(it.id);
+  }
+  return {
+    ok: true, revendedor: rev.nickname, en_ml: lista?.ids.length, pedidas: ids.length, leidas: items.length,
+    nuevas: plan.nuevas.length, nuevas_con_sku: plan.nuevas.filter((n) => n.sku).map((n) => ({ item: n.ml_item_id, sku: n.sku, estado: n.estado_ml })),
+    actualizar: plan.actualizar.length, sin_cambios: plan.sin_cambios, cambian_sku: cambianSku,
+    pendientes: pendientes.length, pendientes_hoy_vinculadas: pendientes.filter((p) => conSku.has(`${p.ml_item_id}|${p.ml_variation_id ?? 0}`)).length,
+    muestra: muestra.length, distintos_de_a_una: distintos,
+  };
 }
 
 type Rev = Revendedor & { sistema_mixto?: boolean | null };
@@ -269,6 +306,7 @@ Deno.serve(async (req) => {
     if (pedido === null) return responder(await repartir(token, revs));
     const rev = revs.find((r) => String(r.id) === pedido);
     if (!rev) return responder({ ok: false, error: "revendedor inexistente o no activo" }, 404);
+    if (url.searchParams.get("simular")) return responder(await simular(rev, Number(url.searchParams.get("desde")) || 0));
     // Se contesta ya y se sigue de fondo: nadie queda esperando y no corre el límite de espera de la respuesta.
     // Sin cuerpo es el comienzo de la cuenta; con cuerpo, la continuación de la tanda anterior.
     const cuerpo = await req.text();
