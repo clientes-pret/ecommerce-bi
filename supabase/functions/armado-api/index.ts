@@ -28,6 +28,7 @@ import {
   detectarPaquete, esParaManana, fechaHoraAR, grupoDeEnvioTN, MENSAJERIAS, MIEMBROS, NOMBRE_MENSAJERIA, NOMBRE_POOL, poolDe,
   ZETA_TOKEN_SUFIJO, type Mensajeria, type Paquete, type Pool, type TipoPaquete,
 } from "./despacho.ts";
+import { leerPublicaciones, lineaDeOrden, mlSku } from "./publicaciones.ts";
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -291,15 +292,6 @@ async function mlGet(tienda: Tienda, path: string): Promise<{ status: number; bo
   return { status: 503, body: null };
 }
 
-function mlSku(cuerpo: Json): string {
-  const sku = String(cuerpo?.seller_custom_field ?? cuerpo?.seller_sku ?? "").trim();
-  if (sku) return sku;
-  for (const a of cuerpo?.attributes ?? []) {
-    if (a.id === "SELLER_SKU") return String(a.value_name ?? "").trim();
-  }
-  return "";
-}
-
 async function mlPedidoPorEnvio(envio: string, sender?: string): Promise<Pedido | null> {
   // Si el QR dice de qué cuenta es, se usa esa; si se escribió el número a mano, se prueban las dos.
   const tiendas = TIENDAS.filter((t) => CRED.ml?.[t] && (!sender || String(CRED.ml[t].user_id) === sender));
@@ -309,29 +301,32 @@ async function mlPedidoPorEnvio(envio: string, sender?: string): Promise<Pedido 
     const itemsRes = await mlGet(tienda, `/shipments/${envio}/items`);
     const lineas: Json[] = itemsRes.body ?? [];
 
-    // Datos de cada publicación (hasta 20 por llamada)
-    const ids = [...new Set(lineas.map((l) => String(l.item_id)))];
-    const publicaciones = new Map<string, Json>();
-    for (let i = 0; i < ids.length; i += 20) {
-      const r = await mlGet(tienda, `/items?ids=${ids.slice(i, i + 20).join(",")}&include_attributes=all`);
-      for (const x of r.body ?? []) if (x.code === 200) publicaciones.set(String(x.body.id), x.body);
-    }
+    // Ficha de cada publicación y las órdenes del envío, a la vez
+    const ordenIds = [...new Set(lineas.map((l) => l.order_id).filter(Boolean).map(String))];
+    const ordenPorId = new Map<string, Json>();
+    const [publicaciones] = await Promise.all([
+      leerPublicaciones((ruta) => mlGet(tienda, ruta), [...new Set(lineas.map((l) => String(l.item_id)))]),
+      ...ordenIds.map(async (id) => { ordenPorId.set(id, (await mlGet(tienda, `/orders/${id}`)).body); }),
+    ]);
 
     const items: Item[] = lineas.map((l) => {
       const pub = publicaciones.get(String(l.item_id));
       const variacion = (pub?.variations ?? []).find((v: Json) => String(v.id) === String(l.variation_id));
+      const deOrden = lineaDeOrden(ordenPorId.get(String(l.order_id)), l.item_id, l.variation_id);
       const fotoId = variacion?.picture_ids?.[0];
       const foto = (pub?.pictures ?? []).find((p: Json) => p.id === fotoId) ?? pub?.pictures?.[0];
       return {
-        sku: mlSku(variacion) || mlSku(pub),
+        sku: mlSku(variacion) || deOrden.sku || mlSku(pub),
         nombre: String(pub?.title ?? l.description ?? ""),
-        variante: (variacion?.attribute_combinations ?? []).map((a: Json) => String(a.value_name)),
+        variante: variacion ? (variacion.attribute_combinations ?? []).map((a: Json) => String(a.value_name)) : deOrden.variante,
         cantidad: Number(l.quantity) || 1,
         imagen: foto?.secure_url ?? foto?.url ?? null,
         grupo: `ml-${l.item_id}`,
       };
     });
 
+    // Queda en el registro para poder controlar la lectura (sin datos del comprador).
+    console.log(`envío ML ${tienda}: ${items.length} productos, ${items.filter((i) => !i.sku).length} sin SKU, ${items.filter((i) => !i.imagen).length} sin foto`);
     const avisos: Aviso[] = [];
     const estado = envioRes.body?.status;
     if (estado === "cancelled") {
@@ -340,11 +335,7 @@ async function mlPedidoPorEnvio(envio: string, sender?: string): Promise<Pedido 
       avisos.push({ nivel: "amarillo", texto: "Mercado Libre ya lo figura como enviado." });
     }
     // Se muestra el número de venta que imprime la etiqueta: el del carrito (pack) si lo hay, si no el de la orden.
-    const ordenIds = [...new Set(lineas.map((l) => String(l.order_id)).filter(Boolean))];
-    const ordenes = [...new Set(await Promise.all(ordenIds.map(async (id) => {
-      const o = await mlGet(tienda, `/orders/${id}`);
-      return String(o.body?.pack_id ?? id);
-    })))];
+    const ordenes = [...new Set(ordenIds.map((id) => String(ordenPorId.get(id)?.pack_id ?? id)))];
     return {
       canal: "ml",
       tienda,
@@ -674,12 +665,7 @@ async function pendientesML(tienda: Tienda): Promise<Linea[]> {
   }
 
   // Fotos: de la variación si tiene, si no la primera de la publicación
-  const ids = [...new Set(lineas.map((l) => l._item))];
-  const pubs = new Map<string, Json>();
-  for (let i = 0; i < ids.length; i += 20) {
-    const r = await mlGet(tienda, `/items?ids=${ids.slice(i, i + 20).join(",")}&attributes=id,pictures,variations`);
-    for (const x of r.body ?? []) if (x.code === 200) pubs.set(String(x.body.id), x.body);
-  }
+  const pubs = await leerPublicaciones((ruta) => mlGet(tienda, ruta), [...new Set(lineas.map((l) => l._item))], ["id", "pictures", "variations"]);
   return lineas.map(({ _item, _var, ...l }) => {
     const pub = pubs.get(_item);
     const v = (pub?.variations ?? []).find((x: Json) => String(x.id) === _var);
