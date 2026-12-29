@@ -101,7 +101,7 @@ $('#app').innerHTML = `
       </tr></thead>
       <tbody id="filas"></tbody>
     </table></div>
-    <p class="muted small nota">* Velocidad semanal = velocidad de depósito + velocidad de Full. Cada una se calcula con sus ventas del período divididas por la cantidad de días en que ese lugar tuvo stock (× 7). Los días sin stock no cuentan, así un producto que estuvo agotado no parece vender menos. Depósito = Tiendanube + Mercado Libre que no sale por Full.</p>
+    <p class="muted small nota">* Velocidad semanal = velocidad de depósito + velocidad de Full. Cada una se calcula con sus ventas del período divididas por la cantidad de días en que ese lugar tuvo stock (× 7). Los días sin stock no cuentan, así un producto que estuvo agotado no parece vender menos. Depósito = Tiendanube + Mercado Libre que no sale por Full + revendedores.</p>
     <div class="acciones">
       <button class="btn primary" id="xls" type="button">⬇ Descargar Excel</button>
       <button class="btn" id="pdf" type="button">⬇ Descargar PDF</button>
@@ -111,7 +111,7 @@ $('#app').innerHTML = `
     </div>
     <details class="ayuda" style="padding:6px 24px 10px"><summary>¿Cómo se calcula?</summary>
       <ul class="muted small">
-        <li><b>Ventas</b>: unidades vendidas en Tiendanube y Mercado Libre (Pret a Home y Casa Laván), sin canceladas, hasta ayer.</li>
+        <li><b>Ventas</b>: unidades vendidas en Tiendanube y Mercado Libre (Pret a Home y Casa Laván), más las de revendedores (registradas desde el 23/11/2026), sin canceladas, hasta ayer.</li>
         <li><b>Días con stock</b>: días del período en que había stock en el depósito y, aparte, en Full (o en que se vendió desde ahí).</li>
         <li><b>Velocidad semanal</b> = ventas de depósito ÷ días con stock en depósito × 7 + ventas Full ÷ días con stock en Full × 7. Una venta de Mercado Libre cuenta como Full si la publicación hoy es Full (mismo criterio que Reposición).</li>
         <li><b>Proyección</b> = velocidad por día × días a proyectar. <b>A fabricar</b> = proyección − stock de hoy (depósito + Full). Lo podés cambiar a mano (queda en amarillo).</li>
@@ -158,7 +158,7 @@ function pintarDias() {
 }
 // «Ventas últimos 60 días» / «Ventas (histórico)»: que quede claro de qué período son.
 const tituloVentas = () => (est.atras == null ? 'Ventas (histórico)' : `Ventas últimos ${est.atras} días`);
-const NOTA_VEL = '* Vel. semanal = vel. depósito + vel. Full. Cada una = sus ventas del período ÷ días en que ese lugar tuvo stock × 7. Los días sin stock no cuentan. Depósito = Tiendanube + Mercado Libre que no sale por Full.';
+const NOTA_VEL = '* Vel. semanal = vel. depósito + vel. Full. Cada una = sus ventas del período ÷ días en que ese lugar tuvo stock × 7. Los días sin stock no cuentan. Depósito = Tiendanube + Mercado Libre que no sale por Full + revendedores.';
 // Cambiar los días vuelve a calcular todo: lo corregido a mano se descarta (si no, quedaría un número de otra cuenta).
 const cambiarAtras = (v) => { est.atras = v; est.manual = {}; guardar(); pintarDias(); calcular(); };
 const cambiarProy = (v) => { est.proy = v; est.manual = {}; guardar(); pintarDias(); pintar(); };
@@ -199,7 +199,7 @@ function pintar() {
       return `<tr class="${marcado ? '' : 'apagada'}">
         <td><input type="checkbox" data-marca="${esc(f.sku)}" ${marcado ? 'checked' : ''} aria-label="Incluir en el reporte"></td>
         <td>${esc(f.nombre || '(sin nombre)')}<div class="sku">${esc(f.sku)}</div>${av.map((t) => `<span class="av">⚠ ${esc(t)}</span>`).join('')}</td>
-        <td class="r num">${nf(f.ventas)}</td>
+        <td class="r num">${nf(f.ventas)}${f.ventas_rev > 0 ? `<div class="sku">${nf(f.ventas_rev)} de revendedores</div>` : ''}</td>
         <td class="r num"><div class="sku">dep. <b>${nf(f.dias_stock_dep)}</b> de ${nf(f.dias_periodo)}</div><div class="sku">Full <b>${nf(f.dias_stock_full)}</b> de ${nf(f.dias_periodo)}</div></td>
         <td class="r num"><b>${nf(velSemana(f), 1)}</b><div class="sku">dep. ${nf(velSemanaDep(f), 1)}</div><div class="sku">Full ${nf(velSemanaFull(f), 1)}</div></td>
         <td class="r num">${nf(proyeccion(f, est.proy))}</td>
