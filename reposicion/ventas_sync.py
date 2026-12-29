@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 
 import requests
 
-from reposicion import core, db
+from reposicion import core, db, scorecard_tn_sync
 
 CANAL_TIPO = {"tn_pret": "tn", "tn_lavan": "tn", "ml_pret": "ml", "ml_lavan": "ml"}
 
@@ -272,3 +272,31 @@ def completar_envios(config, canal_key, dias=15, maximo=5000, tanda=400):
         if len(filas) < len(lote) / 2:  # Mercado Libre no está respondiendo: no insistir, queda para la próxima
             raise RuntimeError(f"{canal_key}: Mercado Libre no entregó el costo de {len(lote) - len(filas)} de {len(lote)} envíos")
     return hechos, sin_dato
+
+
+def envio_a_cargo_tn(orden, zonas):
+    """Lo que la tienda puso de su bolsillo en el envío de una orden de Tiendanube: el costo (mismas reglas que el
+    Scorecard) menos lo que pagó el cliente. None = no se sabe cuánto costó."""
+    costo, motivo = scorecard_tn_sync.costo_envio(orden, zonas)
+    if motivo:
+        return None
+    return round(max(0.0, costo - core._numero(orden.get("shipping_cost_customer"))), 2)
+
+
+def completar_envios_tn(config, canales=("tn_pret", "tn_lavan"), dias=15, hoy=None):
+    """Pone el envío a cargo de la tienda en las ventas de Tiendanube de los últimos `dias` (recalcula cada vez).
+    Las zonas salen de 75 días de órdenes de Pret, igual que en el Scorecard. Devuelve {canal: (órdenes, sin dato)}."""
+    hoy = hoy or datetime.now(scorecard_tn_sync.AR).date()
+    pret = scorecard_tn_sync.traer_ordenes(config["channels"]["tn_pret"],
+                                           hoy - timedelta(days=max(dias, scorecard_tn_sync.DIAS_ZONAS)), hoy)
+    zonas, res = scorecard_tn_sync.mapa_zonas(pret), {}
+    for canal in canales:
+        ordenes = pret if canal == "tn_pret" else scorecard_tn_sync.traer_ordenes(
+            config["channels"][canal], hoy - timedelta(days=dias), hoy)
+        pagas = [o for o in ordenes if o.get("status") != "cancelled" and o.get("payment_status") == "paid"]
+        filas = [{"order_id": str(o["id"]), "costo": envio_a_cargo_tn(o, zonas)} for o in pagas]
+        con = [f for f in filas if f["costo"] is not None]
+        for i in range(0, len(con), 1000):
+            db.rpc(config, "repo_ventas_poner_envio_tn", {"p_canal": canal, "p_ordenes": con[i:i + 1000]})
+        res[canal] = (len(con), len(filas) - len(con))
+    return res

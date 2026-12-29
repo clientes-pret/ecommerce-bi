@@ -38,6 +38,16 @@ def test_repetidas_promedian_precio():
     assert len(r) == 1 and r[0]["cantidad"] == 4 and r[0]["precio_unit"] == 70
 
 
+def test_envio_a_cargo_de_la_tienda_tn():
+    e = lambda **o: ventas_sync.envio_a_cargo_tn(o, {"1602": 4500.0})
+    assert e(shipping_option="Envío Nube - Correo", shipping_cost_owner="30902.40", shipping_cost_customer="0") == 30902.4
+    assert e(shipping_option="Envío Nube - Correo", shipping_cost_owner="9000", shipping_cost_customer="9000") == 0
+    assert e(shipping_option="Envío en el día - CABA", shipping_cost_customer="3250") == 0      # cobró más de lo que costó
+    assert e(shipping_option="Envío en el día - Gratis", shipping_address={"zipcode": "1602"}) == 4500
+    assert e(shipping_option="Envío en el día - Gratis", shipping_address={"zipcode": "9999"}) is None
+    assert e(shipping_option="PRET A HOME") == 0
+
+
 if __name__ == "__main__":
     for n, f in list(globals().items()):
         if n.startswith("test_"):

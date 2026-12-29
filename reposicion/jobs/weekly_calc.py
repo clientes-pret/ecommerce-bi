@@ -530,6 +530,10 @@ def main():
         except Exception as e:
             core.tnlog(f"⚠ Costo de envío sin completar ({canal}): {e}")
     try:
+        ventas_sync.completar_envios_tn(config)
+    except Exception as e:
+        core.tnlog(f"⚠ Costo de envío sin completar (Tiendanube): {e}")
+    try:
         core.tnlog(f"✓ Rentabilidad: {db.rpc(config, 'repo_calcular_rentabilidad', timeout=120)} SKUs")
     except Exception as e:
         core.tnlog(f"⚠ Rentabilidad sin actualizar: {e}")

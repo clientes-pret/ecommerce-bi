@@ -31,6 +31,14 @@ def main():
         except Exception as e:
             core.tnlog(f"✗ {canal}: {e}")
             fallas.append(canal)
+    tn = [c for c, t in ventas_sync.CANAL_TIPO.items() if t == "tn" and a.canal in ("todos", c)]
+    if tn:
+        try:
+            ventas_sync.completar_envios_tn(config, tn, dias=a.dias)
+            core.tnlog("✓ Tiendanube: envíos completados")
+        except Exception as e:
+            core.tnlog(f"✗ envíos de Tiendanube: {e}")
+            fallas.append("envíos de Tiendanube")
     db.rpc(config, "repo_calcular_rentabilidad", timeout=120)
     core.tnlog("✓ Rentabilidad recalculada")
     if fallas:

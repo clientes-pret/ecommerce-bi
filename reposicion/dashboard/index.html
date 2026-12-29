@@ -204,11 +204,11 @@
       <option value="50">Reponer 50 u. o más</option>
       <option value="100">Reponer 100 u. o más</option>
     </select>
-    <select id="filtroRentab" title="Lo que queda por cada $100 de costo, con el precio al que se vendió en los últimos 60 días">
+    <select id="filtroRentab" title="Lo que ganás por cada $100 de costo, según las ventas de los últimos 60 días. 0% = salir hecho">
       <option value="">Toda rentabilidad</option>
-      <option value="buena">🟢 Rentabilidad buena</option>
-      <option value="baja">🟡 Rentabilidad baja</option>
-      <option value="mala">🔴 Casi nada o a pérdida</option>
+      <option value="buena">🟢 Rentabilidad buena (15% o más)</option>
+      <option value="baja">🟡 Rentabilidad baja (0 a 15%)</option>
+      <option value="mala">🔴 A pérdida</option>
       <option value="remate">🏷 Vendido en remate</option>
     </select>
     <select id="ordenarPor">
@@ -262,7 +262,7 @@
         <th colspan="2" class="zona z-stock">Stock</th>
         <th rowspan="2" class="ordenable" data-orden="vel" title="Click para ordenar">Vel/Sem</th>
         <th colspan="2" class="zona z-reponer" id="thReponer">Reponer</th>
-        <th rowspan="2" class="ordenable" data-orden="rentab" title="Lo que queda por cada $100 de costo, con el precio al que se vendió en los últimos 60 días menos la comisión y el envío que cobra Mercado Libre. No descuenta impuestos, publicidad ni el envío de Tiendanube. Click para ordenar">Rentab.</th>
+        <th rowspan="2" class="ordenable" data-orden="rentab" title="Lo que ganás por cada $100 de costo, después de comisión, envío, impuestos y publicidad (ventas de los últimos 60 días). 0% = salir hecho. No descuenta gastos fijos. Click para ordenar">Rentab.</th>
         <th rowspan="2" class="ordenable" data-orden="estado" title="Click para ordenar (de más a menos grave)">Estado</th>
         <th rowspan="2" class="ordenable" data-orden="quiebre" title="Click para ordenar">Quiebre depósito</th>
       </tr>
@@ -361,9 +361,9 @@ function stockCeldaHTML(n) {
 }
 
 // ─── Rentabilidad (repo_rentabilidad, se calcula una vez por día) ───────────
-// Lo que queda por cada $100 de costo: precio realmente cobrado en 60 días menos comisión y envío de Mercado Libre, contra el costo.
-// NO descuenta impuestos ni publicidad (ni el envío de Tiendanube): por eso "mala" arranca bastante arriba de 0.
-const RENTAB_BUENA = 45, RENTAB_BAJA = 30; // cortes elegidos contra Foxie: 30 acá ≈ 0 después de impuestos
+// Lo que queda por cada $100 de costo, con el precio realmente cobrado en 60 días y después de comisión, envío, impuestos
+// y publicidad (promedio del canal). 0 = salir hecho. No descuenta gastos fijos ni la mensajería de Flex.
+const RENTAB_BUENA = 15, RENTAB_BAJA = 0;
 const RENTAB_POCAS = 5; // con menos ventas que esto el número se muestra, pero se avisa
 
 function rentabPct(p) {
@@ -371,19 +371,33 @@ function rentabPct(p) {
   return v === null || v === undefined ? null : Number(v);
 }
 
+// Con el número redondeado, para que el color coincida con lo que se lee.
+const rentabColor = (v) => Math.round(v) >= RENTAB_BUENA ? "buena" : Math.round(v) >= RENTAB_BAJA ? "baja" : "mala";
+
 function rentabNivel(p) {
   const v = rentabPct(p);
-  return v === null ? null : v >= RENTAB_BUENA ? "buena" : v >= RENTAB_BAJA ? "baja" : "mala";
+  return v === null ? null : rentabColor(v);
 }
 
 const pesos = (n) => "$" + Math.round(Number(n) || 0).toLocaleString("es-AR");
 const diaMes = (iso) => (iso ? fmtDate(iso).slice(0, 5) : "");
 
+const pesosSigno = (n) => (n < 0 ? "−" : "") + pesos(Math.abs(n));
+const rentabFrase = (v) => Math.round(v) < 0 ? `Por cada $100 de costo perdés $${Math.abs(Math.round(v))}` : `Por cada $100 de costo ganás $${Math.round(v)}`;
+
+// De a uno, por unidad: del precio cobrado a lo que queda.
+function rentabDesglose(r) {
+  const n = (x) => Number(x) || 0;
+  return [["Precio de venta", n(r.precio_unit)], ["Comisión", -n(r.comision_unit)], ["Envío", -n(r.envio_unit)],
+    ["Impuestos", -n(r.impuestos_unit)], ["Publicidad", -n(r.publicidad_unit)], ["Costo", -n(r.costo_unit)],
+    ["Queda", n(r.final_unit) - n(r.costo_unit)]];
+}
+
 function rentabCeldaHTML(p) {
   const r = p.rentabilidad, v = rentabPct(p);
   if (v === null) return `<span class="nada" title="${r ? "Falta el costo de este producto" : "Sin ventas en los últimos 60 días"}">—</span>`;
-  const t = `Por cada $100 de costo quedan $${Math.round(v)}&#10;Se vendió a ${pesos(r.precio_unit)} promedio · quedan ${pesos(r.neto_unit)} después de la comisión${Number(r.envio_unit) > 0 ? ` y ${pesos(r.envio_unit)} de envío` : ""} · costo ${pesos(r.costo_unit)}`
-    + `&#10;${fmtNum(r.unidades)} u. en 60 días${r.unidades < RENTAB_POCAS ? " (pocas ventas: tomalo como orientación)" : ""}&#10;Falta descontar impuestos, publicidad y el envío de Tiendanube`;
+  const t = `${rentabFrase(v)}&#10;&#10;${rentabDesglose(r).map(([que, n]) => `${que}: ${pesosSigno(n)}`).join("&#10;")}`
+    + `&#10;&#10;Promedio por unidad de ${fmtNum(r.unidades)} vendidas en 60 días${r.unidades < RENTAB_POCAS ? " (pocas ventas: tomalo como orientación)" : ""}`;
   return `<span class="rentab ${rentabNivel(p)}" title="${t}">${Math.round(v)}%</span>`;
 }
 
@@ -398,7 +412,7 @@ function rentabGrupoHTML(ps) {
   const v = rentabGrupo(ps);
   if (v === null) return '<span class="nada" title="Sin ventas o sin costo en los últimos 60 días">—</span>';
   const pcts = ps.map(rentabPct).filter((x) => x !== null).map(Math.round);
-  return `<span class="rentab ${v >= RENTAB_BUENA ? "buena" : v >= RENTAB_BAJA ? "baja" : "mala"}" title="Por cada $100 de costo quedan $${Math.round(v)}, sumando sus variantes&#10;Van de ${Math.min(...pcts)}% a ${Math.max(...pcts)}%&#10;Falta descontar impuestos, publicidad y el envío de Tiendanube">${Math.round(v)}%</span>`;
+  return `<span class="rentab ${rentabColor(v)}" title="${rentabFrase(v)}, sumando sus variantes&#10;Van de ${Math.min(...pcts)}% a ${Math.max(...pcts)}%">${Math.round(v)}%</span>`;
 }
 
 function remateTexto(p) {
@@ -988,8 +1002,9 @@ function renderDetalle(p) {
     <div class="detalle-item"><div class="label">Categoría</div><div class="valor">${p.categoria || "—"}</div></div>
     <div class="detalle-item"><div class="label">Canal dominante</div><div class="valor">${p.canal_dominante || "—"}</div></div>
     <div class="detalle-item" title="Lo que se cobró de verdad, con descuentos y sin envío"><div class="label">Facturado 60d</div><div class="valor">${r ? pesos(r.facturado) : "—"}</div></div>
-    <div class="detalle-item" title="Facturado menos comisión, envío de Mercado Libre y costo. Falta descontar impuestos, publicidad y el envío de Tiendanube"><div class="label">Ganancia 60d (antes de impuestos y publicidad)</div><div class="valor">${r && r.ganancia !== null ? pesos(r.ganancia) : "—"}</div></div>
-    <div class="detalle-item"><div class="label">Precio de venta · queda · costo</div><div class="valor">${r ? `${pesos(r.precio_unit)} · ${pesos(r.neto_unit)} · ${r.costo_unit ? pesos(r.costo_unit) : "sin costo"}` : "—"}</div></div>
+    <div class="detalle-item" title="Facturado menos comisión, envío, impuestos, publicidad y costo. Falta el IVA que se paga sobre esa ganancia y los gastos fijos"><div class="label">Ganancia 60d (antes de IVA)</div><div class="valor">${r && r.ganancia !== null ? pesos(r.ganancia) : "—"}</div></div>
+    <div class="detalle-item"><div class="label">Precio de venta · costo</div><div class="valor">${r ? `${pesos(r.precio_unit)} · ${r.costo_unit ? pesos(r.costo_unit) : "sin costo"}` : "—"}</div></div>
+    ${r && r.costo_unit ? `<div class="detalle-item" style="grid-column:1/-1"><div class="label">Cómo sale la rentabilidad (por unidad)</div><div class="valor">${rentabDesglose(r).map(([que, n]) => `<span style="white-space:nowrap">${que} <b>${pesosSigno(n)}</b></span>`).join(" · ")}</div></div>` : ""}
     ${r && r.remate ? `<div class="detalle-item"><div class="label">🏷 Vendido en remate</div><div class="valor">${remateTexto(p)}</div></div>` : ""}
     ${p.a_reponer_full_pret_sin_tope > p.a_reponer_full_pret ? `<div class="detalle-item" title="La sugerencia de Full se limita al ritmo de venta de calendario, para no proyectar un producto sin stock como si hubiera seguido vendiendo a su mejor ritmo"><div class="label">Full sin tope</div><div class="valor">${fmtNum(p.a_reponer_full_pret_sin_tope)} u. (se sugieren ${fmtNum(p.a_reponer_full_pret)})</div></div>` : ""}
     ${Object.entries(canal).map(([k, v]) => `<div class="detalle-item"><div class="label">${k}</div><div class="valor">${fmtNum(v)} uds</div></div>`).join("")}
