@@ -658,9 +658,17 @@ def parse_ml_sales(orders):
 # lógica de negocio de ventas sigue siendo exactamente la misma tanto si el
 # dato viene de la API en vivo como de la tabla persistida.
 
+def _numero(v):
+    try:
+        return float(v or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
 def tn_orders_to_lines(orders):
     """Aplana órdenes de Tiendanube a líneas {order_id, sku, cantidad, fecha,
-    creado_at} para persistir en repo_ventas_items."""
+    creado_at, precio_unit, comision_unit, pago} para persistir en
+    repo_ventas_items. Los descuentos de la orden (cupón, transferencia) se
+    reparten en proporción al precio de cada producto; el envío no cuenta."""
     lines = []
     for o in orders:
         order_id = str(o.get("id", ""))
@@ -670,6 +678,9 @@ def tn_orders_to_lines(orders):
             creado_at = datetime.fromisoformat(o.get("created_at", "").replace("Z", "+00:00"))
         except Exception:
             continue
+        subtotal, descuento = _numero(o.get("subtotal")), _numero(o.get("discount"))
+        factor = max(0.0, 1 - descuento / subtotal) if subtotal > 0 else 1.0
+        pago = "transferencia" if _numero(o.get("discount_gateway")) > 0 else "tarjeta"
         for item in o.get("products", []):
             sku = str(item.get("sku") or item.get("variant_id") or "")
             if not sku:
@@ -681,6 +692,9 @@ def tn_orders_to_lines(orders):
                 "cantidad": item.get("quantity", 1),
                 "fecha": creado_at.date().isoformat(),
                 "creado_at": creado_at.isoformat(),
+                "precio_unit": round(_numero(item.get("price")) * factor, 2) if item.get("price") is not None else None,
+                "comision_unit": None,
+                "pago": pago,
             })
     return lines
 
@@ -712,6 +726,9 @@ def ml_orders_to_lines(orders, item_details=None):
                 "cantidad": item.get("quantity", 1),
                 "fecha": creado_at.date().isoformat(),
                 "creado_at": creado_at.isoformat(),
+                "precio_unit": item.get("unit_price"),
+                "comision_unit": item.get("sale_fee"),
+                "pago": None,
             })
     return lines
 

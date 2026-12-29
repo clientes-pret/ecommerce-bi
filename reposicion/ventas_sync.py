@@ -36,7 +36,7 @@ def _tn_orders_updated_since(cfg, since_iso):
     while True:
         r = requests.get(f"{base}/orders", headers=core.tn_headers(cfg), params={
             "per_page": 200, "page": page, "updated_at_min": since_iso,
-            "fields": "id,created_at,status,payment_status,products",
+            "fields": "id,created_at,status,payment_status,products,subtotal,discount,discount_gateway",
         }, timeout=60)
         if r.status_code == 404 and page > 1:
             break  # TN responde 404 al pedir una página después de la última
@@ -122,7 +122,13 @@ def _dedupe_lineas(lines):
     for l in lines:
         clave = (l["order_id"], l["item_id"], l["sku"])
         if clave in por_clave:
-            por_clave[clave]["cantidad"] += l["cantidad"]
+            previa = por_clave[clave]
+            total = previa["cantidad"] + l["cantidad"]
+            for campo in ("precio_unit", "comision_unit"):  # precio promedio de las dos
+                a, b = previa.get(campo), l.get(campo)
+                if a is not None and b is not None and total:
+                    previa[campo] = round((float(a) * previa["cantidad"] + float(b) * l["cantidad"]) / total, 2)
+            previa["cantidad"] = total
         else:
             por_clave[clave] = dict(l)
     return list(por_clave.values())
@@ -209,3 +215,28 @@ def backfill(config, canal_key, days=365, item_details=None):
     _guardar_lineas(config, canal_key, lines, len(orders), notas=f"backfill {days}d")
     core.tnlog(f"✓ Backfill {canal_key}: {len(orders)} órdenes, {len(lines)} líneas")
     return lines
+
+
+def completar_precios(config, canal_key, dias=120, tanda_dias=5):
+    """Pone precio y comisión a ventas ya guardadas de los últimos `dias`. No agrega ventas ni cambia cantidades:
+    solo completa esas columnas (repo_ventas_poner_precio). Guarda por tandas, se puede volver a correr."""
+    cfg = config["channels"][canal_key]
+    ahora = datetime.now(timezone.utc)
+    desde, total = ahora - timedelta(days=dias), 0
+    while desde < ahora:
+        if CANAL_TIPO[canal_key] == "tn":
+            hasta = ahora
+            orders, _ = _tn_orders_updated_since(cfg, desde.strftime("%Y-%m-%dT%H:%M:%SZ"))
+            lines = core.tn_orders_to_lines(orders)
+        else:
+            hasta = min(ahora, desde + timedelta(days=tanda_dias))
+            orders, _ = _ml_orders_updated_since(canal_key, cfg, desde.strftime(_ML_FECHA), hasta.strftime(_ML_FECHA))
+            lines = core.ml_orders_to_lines(orders)
+        campos = ("order_id", "item_id", "sku", "precio_unit", "comision_unit", "pago")
+        lines = [{c: l[c] for c in campos} for l in _dedupe_lineas(lines) if l["precio_unit"] is not None]
+        for i in range(0, len(lines), 1000):
+            total += db.rpc(config, "repo_ventas_poner_precio", {"p_canal": canal_key, "p_lineas": lines[i:i + 1000]}) or 0
+        core.tnlog(f"  {canal_key}: precios hasta {hasta:%d/%m}")
+        desde = hasta
+    core.tnlog(f"✓ {canal_key}: precios completados")
+    return total

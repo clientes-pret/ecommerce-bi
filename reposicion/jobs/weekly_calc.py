@@ -523,6 +523,12 @@ def main():
 
     core.tnlog(f"✓ {len(calculos)} filas escritas en repo_calculo_semanal ({semana})")
 
+    # Dato informativo del tablero: si falla, lo de reposición ya quedó guardado.
+    try:
+        core.tnlog(f"✓ Rentabilidad: {db.rpc(config, 'repo_calcular_rentabilidad', timeout=120)} SKUs")
+    except Exception as e:
+        core.tnlog(f"⚠ Rentabilidad sin actualizar: {e}")
+
 
 if __name__ == "__main__":
     main()

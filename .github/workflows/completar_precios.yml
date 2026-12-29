@@ -1,0 +1,28 @@
+name: Reposición — completar precios de ventas (a mano)
+
+on:
+  workflow_dispatch:
+    inputs:
+      dias: { default: "120" }
+      canal: { default: "todos" }
+
+concurrency:
+  group: repo-completar-precios
+  cancel-in-progress: false
+
+jobs:
+  completar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r reposicion/requirements.txt
+      - run: python3 -m reposicion.jobs.completar_precios --dias ${{ inputs.dias }} --canal ${{ inputs.canal }}
+        env:
+          CONFIG_JSON: ${{ secrets.CONFIG_JSON }}
+          ML_PRET_CLIENT_SECRET: ${{ secrets.ML_PRET_CLIENT_SECRET }}
+          TN_PRET_TOKEN: ${{ secrets.TN_PRET_TOKEN }}
+          TN_LAVAN_TOKEN: ${{ secrets.TN_LAVAN_TOKEN }}
