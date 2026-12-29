@@ -695,6 +695,7 @@ def tn_orders_to_lines(orders):
                 "precio_unit": round(_numero(item.get("price")) * factor, 2) if item.get("price") is not None else None,
                 "comision_unit": None,
                 "pago": pago,
+                "envio_id": None,
             })
     return lines
 
@@ -729,6 +730,7 @@ def ml_orders_to_lines(orders, item_details=None):
                 "precio_unit": item.get("unit_price"),
                 "comision_unit": item.get("sale_fee"),
                 "pago": None,
+                "envio_id": str((o.get("shipping") or {}).get("id") or "") or None,
             })
     return lines
 

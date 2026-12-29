@@ -12,6 +12,7 @@ en vez de la ventana fija de 60 días) y persiste el resultado aplanado
 """
 
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import requests
@@ -232,7 +233,7 @@ def completar_precios(config, canal_key, dias=120, tanda_dias=5):
             hasta = min(ahora, desde + timedelta(days=tanda_dias))
             orders, _ = _ml_orders_updated_since(canal_key, cfg, desde.strftime(_ML_FECHA), hasta.strftime(_ML_FECHA))
             lines = core.ml_orders_to_lines(orders)
-        campos = ("order_id", "item_id", "sku", "precio_unit", "comision_unit", "pago")
+        campos = ("order_id", "item_id", "sku", "precio_unit", "comision_unit", "pago", "envio_id")
         lines = [{c: l[c] for c in campos} for l in _dedupe_lineas(lines) if l["precio_unit"] is not None]
         for i in range(0, len(lines), 1000):
             total += db.rpc(config, "repo_ventas_poner_precio", {"p_canal": canal_key, "p_lineas": lines[i:i + 1000]}) or 0
@@ -240,3 +241,34 @@ def completar_precios(config, canal_key, dias=120, tanda_dias=5):
         desde = hasta
     core.tnlog(f"✓ {canal_key}: precios completados")
     return total
+
+
+def costo_envio_vendedor(costos, user_id):
+    """Lo que Mercado Libre le cobra al vendedor por un envío (respuesta de /shipments/{id}/costs). None = sin dato."""
+    if not isinstance(costos, dict) or not isinstance(costos.get("senders"), list):
+        return None
+    propios = [s for s in costos["senders"] if str(s.get("user_id")) == str(user_id)] or costos["senders"]
+    return round(sum(float(s.get("cost") or 0) for s in propios), 2)
+
+
+def completar_envios(config, canal_key, dias=15, maximo=5000, tanda=400):
+    """Pone lo que Mercado Libre cobró de envío a las ventas que todavía no lo tienen, de la más nueva a la más vieja.
+    El costo es por envío: repo_ventas_poner_envio lo reparte entre los productos que viajaron juntos, según su precio.
+    Guarda por tandas, se puede cortar y volver a correr. Devuelve (envíos completados, envíos sin respuesta)."""
+    cfg = config["channels"][canal_key]
+    ids = db.rpc(config, "repo_envios_faltantes", {"p_canal": canal_key, "p_dias": dias, "p_max": maximo}) or []
+    hechos = sin_dato = 0
+    for i in range(0, len(ids), tanda):
+        token = core.ml_ensure_token(canal_key, cfg)
+        lote = ids[i:i + tanda]
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            res = list(ex.map(lambda e: costo_envio_vendedor(
+                core.ml_get(f"https://api.mercadolibre.com/shipments/{e}/costs", token, retries=3), cfg["user_id"]), lote))
+        filas = [{"envio_id": e, "costo": c} for e, c in zip(lote, res) if c is not None]
+        if filas:
+            db.rpc(config, "repo_ventas_poner_envio", {"p_canal": canal_key, "p_envios": filas})
+        hechos += len(filas)
+        sin_dato += len(lote) - len(filas)
+        if len(filas) < len(lote) / 2:  # Mercado Libre no está respondiendo: no insistir, queda para la próxima
+            raise RuntimeError(f"{canal_key}: Mercado Libre no entregó el costo de {len(lote) - len(filas)} de {len(lote)} envíos")
+    return hechos, sin_dato

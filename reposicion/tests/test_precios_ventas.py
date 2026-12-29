@@ -21,7 +21,15 @@ def test_ml_precio_y_comision():
     o = {"id": 9, "date_created": "2026-12-01T10:00:00.000-04:00",
          "order_items": [{"item": {"id": "MLA1", "seller_sku": "X"}, "quantity": 3, "unit_price": 1000, "sale_fee": 250}]}
     l = core.ml_orders_to_lines([o])[0]
-    assert (l["precio_unit"], l["comision_unit"], l["cantidad"]) == (1000, 250, 3)
+    assert (l["precio_unit"], l["comision_unit"], l["cantidad"], l["envio_id"]) == (1000, 250, 3, None)
+    assert core.ml_orders_to_lines([{**o, "shipping": {"id": 77}}])[0]["envio_id"] == "77"
+
+
+def test_costo_envio_del_vendedor():
+    c = ventas_sync.costo_envio_vendedor
+    assert c({"receiver": {"cost": 500}, "senders": [{"user_id": 1, "cost": 10890, "save": 10890}]}, "1") == 10890
+    assert c({"senders": [{"user_id": 1, "cost": 0}]}, 1) == 0
+    assert c(None, 1) is None and c({"message": "x"}, 1) is None
 
 
 def test_repetidas_promedian_precio():

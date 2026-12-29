@@ -5,9 +5,10 @@ on:
     inputs:
       dias: { default: "120" }
       canal: { default: "todos" }
+      solo_envios: { type: boolean, default: false }
 
 concurrency:
-  group: repo-completar-precios
+  group: repo-completar-precios-${{ inputs.canal }}
   cancel-in-progress: false
 
 jobs:
@@ -20,7 +21,7 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -r reposicion/requirements.txt
-      - run: python3 -m reposicion.jobs.completar_precios --dias ${{ inputs.dias }} --canal ${{ inputs.canal }}
+      - run: python3 -m reposicion.jobs.completar_precios --dias ${{ inputs.dias }} --canal ${{ inputs.canal }} ${{ inputs.solo_envios && '--solo-envios' || '' }}
         env:
           CONFIG_JSON: ${{ secrets.CONFIG_JSON }}
           ML_PRET_CLIENT_SECRET: ${{ secrets.ML_PRET_CLIENT_SECRET }}

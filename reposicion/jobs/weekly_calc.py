@@ -23,7 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from reposicion import core, db
+from reposicion import core, db, ventas_sync
 
 DEFAULT_DAYS = 60
 
@@ -524,6 +524,11 @@ def main():
     core.tnlog(f"✓ {len(calculos)} filas escritas en repo_calculo_semanal ({semana})")
 
     # Dato informativo del tablero: si falla, lo de reposición ya quedó guardado.
+    for canal in ("ml_pret", "ml_lavan"):
+        try:
+            ventas_sync.completar_envios(config, canal)
+        except Exception as e:
+            core.tnlog(f"⚠ Costo de envío sin completar ({canal}): {e}")
     try:
         core.tnlog(f"✓ Rentabilidad: {db.rpc(config, 'repo_calcular_rentabilidad', timeout=120)} SKUs")
     except Exception as e:
