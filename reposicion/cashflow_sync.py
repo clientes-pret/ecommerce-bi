@@ -457,11 +457,29 @@ def sync_pagonube_estimado(config, key, desde, ordenes):
                + (f" ({sin_tasa} sin tasa conocida, sin calcular)" if sin_tasa else ""))
 
 
+def ver_reportes(config, key):
+    """Muestra los últimos reportes que tiene MercadoPago (solo fechas y estados: el registro es público). No guarda."""
+    cfg = config["channels"][key]
+    token = core.ml_ensure_token(key, cfg)
+    r = requests.get(f"{MP}/v1/account/release_report/list", headers={"Authorization": f"Bearer {token}"}, timeout=60)
+    lista = r.json() if r.status_code == 200 else []
+    core.tnlog(f"  {cfg['label']}: respuesta {r.status_code}, {len(lista)} reportes; campos: {sorted(lista[0]) if lista else '-'}")
+    for x in sorted(lista, key=lambda x: str(x.get("date_created")), reverse=True)[:25]:
+        core.tnlog("    " + " · ".join(f"{c}={x.get(c)}" for c in (
+            "date_created", "begin_date", "end_date", "status", "created_from", "sub_type", "format"))
+            + f" · archivo={'sí' if x.get('file_name') else 'no'}")
+
+
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--ver-reportes", action="store_true", help="solo muestra los reportes que tiene MercadoPago")
     ap.add_argument("--desde", help="YYYY-MM-DD: carga histórica desde ese día (por defecto, los últimos 3 días)")
     args = ap.parse_args()
     config = db.load_config()
+    if args.ver_reportes:
+        for key in CUENTAS:
+            ver_reportes(config, key)
+        return
     hasta = _hoy()
     desde = date.fromisoformat(args.desde) if args.desde else hasta - timedelta(days=3)
     errores = []
