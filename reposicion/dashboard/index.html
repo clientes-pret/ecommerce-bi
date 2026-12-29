@@ -945,6 +945,7 @@ function renderDestinoCard(p, key) {
     <h4>${d.label}</h4>
     <div class="fila-mini"><span>Stock hoy</span><span>${fmtNum(d.stock(p))}</span></div>
     <div class="fila-mini"><span>Vendido 60d</span><span>${fmtNum(p[d.vendido])}</span></div>
+    ${d.destino === "deposito" && p.unid_revendedores > 0 ? `<div class="fila-mini"><span>De revendedores</span><span>${fmtNum(p.unid_revendedores)}</span></div>` : ""}
     <div class="fila-mini"><span>Vel. diaria/sem.</span><span>${fmtNum(p[d.velDiaria])} / ${fmtNum(p[d.velSemanal])}</span></div>
     <div class="fila-mini"><span>Días quiebre</span><span>${fmtNum(p[d.diasQuiebre])}</span></div>
     <div class="fila-mini"><span>Fecha quiebre</span><span>${quiebreDestinoHTML(p, d)}</span></div>
@@ -984,7 +985,7 @@ function renderDestinoCard(p, key) {
 
 function renderDetalle(p) {
   const r = p.rentabilidad;
-  const canal = { "ML Pret": p.unid_ml_pret, "ML Lavan": p.unid_ml_lavan, "TN Pret": p.unid_tn_pret, "TN Lavan": p.unid_tn_lavan };
+  const canal = { "ML Pret": p.unid_ml_pret, "ML Lavan": p.unid_ml_lavan, "TN Pret": p.unid_tn_pret, "TN Lavan": p.unid_tn_lavan, "Revendedores": p.unid_revendedores };
   const tr = document.createElement("tr");
   tr.className = "fila-detalle";
   const td = document.createElement("td");

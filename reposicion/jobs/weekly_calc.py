@@ -123,6 +123,25 @@ def _ventas_rows(config, canal, date_from_str):
     })
 
 
+def _ventas_revendedores(config, date_from_str):
+    """Ventas de los revendedores con la misma forma que las de Tiendanube. Salen del depósito
+    de Pret, así que cuentan como demanda de Depósito. Solo se excluyen las canceladas: una
+    venta en 'sin_stock' o 'error' es demanda real aunque no se haya podido descontar."""
+    rows = db.select(config, "rev_ordenes", params={
+        "select": "id,sku,cantidad,creado_at",
+        "creado_at": f"gte.{date_from_str}",
+        "estado": "neq.cancelada",
+        "order": "id.asc",  # orden fijo: ver nota en _ventas_rows
+    })
+    return _fake_tn_orders_from_rows([{**r, "order_id": r["id"]} for r in rows])
+
+
+def cargar_ventas_tn(resultado, orders):
+    resultado["orders"] = orders  # core.ventas_deposito_por_dia()
+    resultado["sales"], resultado["sales_first"], resultado["sales_second"] = core.parse_tn_sales(orders)
+    resultado["sales_recent"] = core.parse_tn_sales(_solo_recientes(orders, "created_at"))[0]
+
+
 def _resolver_items_cerrados(config, canal, cfg, rows, item_details):
     """Ventas de ML pueden referenciar publicaciones que ya no están activas
     hoy (pausadas/cerradas) y por lo tanto no aparecen en item_details (que
@@ -264,14 +283,12 @@ def fetch_all_hybrid(config):
         if canal not in results:
             continue
         rows = _ventas_rows(config, canal, core.DATE_FROM_STR)
-        fake_orders = _fake_tn_orders_from_rows(rows)
-        results[canal]["orders"] = fake_orders  # core.ventas_deposito_por_dia()
-        sales_total, sales_first, sales_second = core.parse_tn_sales(fake_orders)
-        results[canal]["sales"] = sales_total
-        results[canal]["sales_first"] = sales_first
-        results[canal]["sales_second"] = sales_second
-        results[canal]["sales_recent"] = core.parse_tn_sales(_solo_recientes(fake_orders, "created_at"))[0]
+        cargar_ventas_tn(results[canal], _fake_tn_orders_from_rows(rows))
         core.tnlog(f"  {canal}: {len(rows)} líneas de venta desde repo_ventas_items")
+
+    results["revendedores"] = {}
+    cargar_ventas_tn(results["revendedores"], _ventas_revendedores(config, core.DATE_FROM_STR))
+    core.tnlog(f"  revendedores: {len(results['revendedores']['orders'])} líneas de venta desde rev_ordenes")
 
     for canal in ("ml_pret", "ml_lavan"):
         if canal not in results:
@@ -377,6 +394,7 @@ def row_to_calculo(row, semana, coverage_days):
         "unid_ml_lavan":          row.get("Unid. ML Lavan"),
         "unid_tn_pret":           row.get("Unid. TN Pret"),
         "unid_tn_lavan":          row.get("Unid. TN Lavan"),
+        "unid_revendedores":      row.get("Unid. revendedores"),
         # Full Pret y Full Lavan son pools separados (ver core.py:full_metrics_marca)
         # — nunca combinar stock/velocidad/quiebre entre marcas.
         "vendido_full_pret":      row.get("Unid. Full Pret"),

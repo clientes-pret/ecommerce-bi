@@ -163,9 +163,9 @@ def contar_dias_con_stock(filas):
 
 def ventas_deposito_por_dia(results):
     """{sku: {fecha: unidades}} de las ventas que cuentan para depósito:
-    Tiendanube (las dos tiendas) y Mercado Libre no-Full."""
+    Tiendanube (las dos tiendas), revendedores y Mercado Libre no-Full."""
     ventas = defaultdict(lambda: defaultdict(int))
-    for canal in ("tn_pret", "tn_lavan"):
+    for canal in ("tn_pret", "tn_lavan", "revendedores"):
         for o in results.get(canal, {}).get("orders", []):
             dia = str(o.get("created_at", ""))[:10]
             for p in o.get("products", []):
@@ -1119,6 +1119,12 @@ def build_rows(results):
     ml_lavan_first   = results.get("ml_lavan", {}).get("sales_first", defaultdict(int))
     ml_lavan_second  = results.get("ml_lavan", {}).get("sales_second", defaultdict(int))
 
+    # Ventas de los revendedores: salen del mismo depósito, así que son demanda de Depósito
+    # (las arma weekly_calc desde rev_ordenes; sin la clave quedan en 0).
+    rev = results.get("revendedores", {})
+    rev_sales, rev_recent = rev.get("sales", {}), rev.get("sales_recent", {})
+    rev_first, rev_second = rev.get("sales_first", {}), rev.get("sales_second", {})
+
     ml_pret_items    = results.get("ml_pret", {}).get("item_details", {})
     ml_lavan_items   = results.get("ml_lavan", {}).get("item_details", {})
 
@@ -1379,15 +1385,17 @@ def build_rows(results):
             ml_1h = ml_pret_1h_sku.get(sku, 0) + ml_lavan_1h_sku.get(sku, 0)
             ml_2h = ml_pret_2h_sku.get(sku, 0) + ml_lavan_2h_sku.get(sku, 0)
 
-            total_sold = sold_tn_pret + sold_tn_lavan + sold_ml_pret + sold_ml_lavan + sold_full
-            total_1h   = tn_p_1h + tn_l_1h + ml_1h
-            total_2h   = tn_p_2h + tn_l_2h + ml_2h
+            sold_rev   = rev_sales.get(sku, 0)
+            total_sold = sold_tn_pret + sold_tn_lavan + sold_ml_pret + sold_ml_lavan + sold_rev + sold_full
+            total_1h   = tn_p_1h + tn_l_1h + ml_1h + rev_first.get(sku, 0)
+            total_2h   = tn_p_2h + tn_l_2h + ml_2h + rev_second.get(sku, 0)
 
             # Ventas de los últimos 7 días (mismo criterio de canales que total_sold).
             rec_full     = rec_full_by_sku.get(sku, 0)
             rec_deposito = (tn_pret_recent.get(sku, 0) + tn_pret_recent.get(str(variant.get("id", "")), 0)
                             + tn_lavan_recent.get(sku, 0)
-                            + ml_pret_rec_nofull.get(sku, 0) + ml_lavan_rec_nofull.get(sku, 0))
+                            + ml_pret_rec_nofull.get(sku, 0) + ml_lavan_rec_nofull.get(sku, 0)
+                            + rev_recent.get(sku, 0))
 
             # Depósito = todo menos Full (Full tiene su propio quiebre/reposición aparte,
             # ver full_metrics). Así "A reponer" no infla la sugerencia de compra con
@@ -1441,14 +1449,15 @@ def build_rows(results):
 
             margin_pct  = round((price - cost) / price * 100, 1) if price > 0 else 0
             margin_unit = round(price - cost, 2)
-            revenue_60  = round(total_sold * price, 2)
-            ganancia_60 = round(total_sold * margin_unit, 2)
+            # Sin revendedores: a ellos se les cobra el precio mayorista, no el de la tienda.
+            revenue_60  = round((total_sold - sold_rev) * price, 2)
+            ganancia_60 = round((total_sold - sold_rev) * margin_unit, 2)
             a_reponer   = units_to_order(stock, vel_dep_diaria) if vel_dep_diaria > 0 else 0
 
             canal_vals = {
                 "ML Pret": sold_ml_pret, "ML Lavan": sold_ml_lavan,
                 "TN Pret": sold_tn_pret, "TN Lavan": sold_tn_lavan,
-                "Full":    sold_full,
+                "Full":    sold_full, "Revendedores": sold_rev,
             }
             canal_dom = max(canal_vals, key=canal_vals.get) if total_sold > 0 else "—"
 
@@ -1471,6 +1480,7 @@ def build_rows(results):
                 "Unid. ML Lavan":         sold_ml_lavan,
                 "Unid. TN Pret":          sold_tn_pret,
                 "Unid. TN Lavan":         sold_tn_lavan,
+                "Unid. revendedores":     sold_rev,
                 "Unid. Full":             sold_full,
                 "Unid. depósito":         ventas_deposito,
                 "Total vendido":          total_sold,
@@ -1533,14 +1543,16 @@ def build_rows(results):
             ml_1h = ml_pret_1h_sku.get(sku, 0) + ml_lavan_1h_sku.get(sku, 0)
             ml_2h = ml_pret_2h_sku.get(sku, 0) + ml_lavan_2h_sku.get(sku, 0)
 
-            total_sold = sold_tn_lavan + sold_ml_pret + sold_ml_lavan + sold_full
-            total_1h   = tn_l_1h + ml_1h
-            total_2h   = tn_l_2h + ml_2h
+            sold_rev   = rev_sales.get(sku, 0)
+            total_sold = sold_tn_lavan + sold_ml_pret + sold_ml_lavan + sold_rev + sold_full
+            total_1h   = tn_l_1h + ml_1h + rev_first.get(sku, 0)
+            total_2h   = tn_l_2h + ml_2h + rev_second.get(sku, 0)
 
             # Ventas de los últimos 7 días (mismo criterio de canales que total_sold).
             rec_full     = rec_full_by_sku.get(sku, 0)
             rec_deposito = (tn_lavan_recent.get(sku, 0) + tn_lavan_recent.get(str(variant.get("id", "")), 0)
-                            + ml_pret_rec_nofull.get(sku, 0) + ml_lavan_rec_nofull.get(sku, 0))
+                            + ml_pret_rec_nofull.get(sku, 0) + ml_lavan_rec_nofull.get(sku, 0)
+                            + rev_recent.get(sku, 0))
 
             # Depósito = todo menos Full (Full tiene su propio quiebre/reposición aparte,
             # ver full_metrics). Así "A reponer" no infla la sugerencia de compra con
@@ -1594,14 +1606,15 @@ def build_rows(results):
 
             margin_pct  = round((price - cost) / price * 100, 1) if price > 0 else 0
             margin_unit = round(price - cost, 2)
-            revenue_60  = round(total_sold * price, 2)
-            ganancia_60 = round(total_sold * margin_unit, 2)
+            # Sin revendedores: a ellos se les cobra el precio mayorista, no el de la tienda.
+            revenue_60  = round((total_sold - sold_rev) * price, 2)
+            ganancia_60 = round((total_sold - sold_rev) * margin_unit, 2)
             a_reponer   = units_to_order(stock, vel_dep_diaria) if vel_dep_diaria > 0 else 0
 
             canal_vals = {
                 "ML Pret": sold_ml_pret, "ML Lavan": sold_ml_lavan,
                 "TN Pret": 0, "TN Lavan": sold_tn_lavan,
-                "Full":    sold_full,
+                "Full":    sold_full, "Revendedores": sold_rev,
             }
             canal_dom = max(canal_vals, key=canal_vals.get) if total_sold > 0 else "—"
 
@@ -1624,6 +1637,7 @@ def build_rows(results):
                 "Unid. ML Lavan":         sold_ml_lavan,
                 "Unid. TN Pret":          0,
                 "Unid. TN Lavan":         sold_tn_lavan,
+                "Unid. revendedores":     sold_rev,
                 "Unid. Full":             sold_full,
                 "Unid. depósito":         ventas_deposito,
                 "Total vendido":          total_sold,
