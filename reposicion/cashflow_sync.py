@@ -12,7 +12,11 @@ Y de Tiendanube, los cobros por medio de pago (cf_tn_medios): lo pagado con Merc
 MP, así el Cashflow no lo cuenta dos veces en el estimado de Tienda Nube. Pago Nube no tiene API pública: sus cobros
 se calculan desde las órdenes (sync_pagonube_estimado) hasta que se importa su reporte desde el Cashflow.
 
-Uso: python3 -m reposicion.cashflow_sync            (últimos 3 días + pendientes)
+MercadoPago a veces entrega el reporte horas después de pedido. Por eso cada corrida mira primero si llegó alguno de
+los pedidos anteriores (aplicar_reporte_tardio), y cada cuenta sigue desde su último día cargado: unos días sin
+reporte no dejan un hueco.
+
+Uso: python3 -m reposicion.cashflow_sync            (últimos 3 días, o desde el último cargado si es anterior)
      python3 -m reposicion.cashflow_sync --desde 2026-05-01   (carga histórica, un reporte por mes)
 """
 
@@ -169,10 +173,93 @@ def procesar_reporte(texto, cuenta, token):
     return lib, egr, sal
 
 
+def _instante(s):
+    return datetime.fromisoformat(s.replace("Z", "+00:00"))
+
+
+def _ultimo_cargado(config, cuenta):
+    """(día, momento) del último movimiento cargado desde un reporte, o (None, None)."""
+    f = db.select_una(config, "cf_saldos", {"select": "fecha,hora", "cuenta": f"eq.{cuenta}", "fuente": "eq.mp_reporte",
+                                            "order": "fecha.desc"})
+    if not f or not f.get("hora"):
+        return None, None
+    return date.fromisoformat(f["fecha"]), _instante(f["hora"])
+
+
+def reportes_tardios(lista, dia, momento):
+    """Reportes de la lista que sirven para seguir desde lo cargado, del que llega más lejos al que menos:
+    [(primer día, fin, archivo)]. Tienen que arrancar a las 00:00 de Argentina de un día ya cargado (si no, quedaría
+    un hueco), llegar más lejos que lo cargado (si no, pisarían un día completo con uno parcial) y haberse generado
+    después de su fin."""
+    res = []
+    for x in lista:
+        try:
+            ini, fin = _instante(x["begin_date"]).astimezone(AR), _instante(x["end_date"])
+            creado = datetime.fromisoformat(x["date_created"][:19]).replace(tzinfo=timezone.utc)   # viene en UTC
+            archivo = x["file_name"]
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+        if archivo and (ini.hour, ini.minute, ini.second) == (0, 0, 0) and ini.date() <= dia and momento < fin < creado:
+            res.append((ini.date(), fin, archivo))
+    return sorted(res, key=lambda r: (r[1], r[0]), reverse=True)
+
+
+def _aplicar(config, cfg, cuenta, token, texto, a, b):
+    """Reemplaza lo cargado de [a, b] por lo que trae el reporte."""
+    lib, egr, sal = procesar_reporte(texto, cuenta, token)
+    # Antes de borrar el tramo: el reporte tiene que arrancar el primer día y no pasarse del último.
+    lineas = texto.splitlines()
+    if len(lineas) < 2 or lineas[1][:10] != a.isoformat() or any(f["fecha"] > b.isoformat() for f in lib):
+        raise RuntimeError(f"El reporte {a}→{b} no cubre ese período, no se toca nada")
+    # Se reemplaza el tramo entero: si cambia la clasificación, no quedan filas viejas de otra categoría.
+    rango = {"cuenta": f"eq.{cuenta}", "and": f"(fecha.gte.{a},fecha.lte.{b})"}
+    db.delete(config, "cf_liberaciones", rango)
+    db.delete(config, "cf_mp_egresos", rango)
+    db.upsert(config, "cf_liberaciones", lib, "fecha,cuenta,categoria")
+    db.upsert(config, "cf_mp_egresos", egr, "cuenta,movimiento")
+    db.upsert(config, "cf_saldos", sal, "fecha,cuenta")
+    core.tnlog(f"  ✓ {cfg['label']} {a}→{b}: {len(lib)} filas, {len(egr)} egresos")
+
+
+def aplicar_reporte_tardio(config, cfg, cuenta, token):
+    """Carga el reporte más nuevo que MercadoPago haya entregado tarde. Devuelve (primer día, fin), o None."""
+    dia, momento = _ultimo_cargado(config, cuenta)
+    if not dia:
+        return None
+    H = {"Authorization": f"Bearer {token}"}
+    try:
+        r = requests.get(f"{MP}/v1/account/release_report/list", headers=H, timeout=60)
+        lista = r.json() if r.status_code == 200 else []
+    except (requests.exceptions.RequestException, ValueError):
+        return None
+    candidatos = reportes_tardios(lista, dia, momento)
+    core.tnlog(f"  {cfg['label']}: cargado hasta {dia}; {len(lista)} reportes en MercadoPago, {len(candidatos)} más nuevos")
+    for a, fin, archivo in candidatos[:5]:
+        b = fin.astimezone(AR).date()
+        try:
+            d = requests.get(f"{MP}/v1/account/release_report/{archivo}", headers=H, timeout=180)
+        except requests.exceptions.RequestException:
+            continue
+        if d.status_code != 200 or not d.text.startswith("DATE"):
+            continue
+        try:                                            # un error de la base no se tapa: corta y sale en el aviso
+            _aplicar(config, cfg, cuenta, token, d.text, a, b)
+        except RuntimeError as e:
+            core.tnlog(f"  ⚠ {cfg['label']} reporte tardío {a}→{b}: {e}")
+            continue
+        core.tnlog(f"  ✓ {cfg['label']}: se usó un reporte que había llegado tarde, hasta {fin.astimezone(AR):%Y-%m-%d %H:%M}")
+        return a, fin
+    return None
+
+
 def sync_reportes(config, key, desde, hasta):
     cfg = config["channels"][key]
     cuenta = CUENTAS[key]
     token = core.ml_ensure_token(key, cfg)
+    ultimo, _ = _ultimo_cargado(config, cuenta)
+    if ultimo:
+        desde = min(desde, ultimo)                      # el último día pudo quedar parcial: se vuelve a pedir
+    tardio = aplicar_reporte_tardio(config, cfg, cuenta, token)
     # Tramos de a un mes como máximo (la cuenta de Pret mueve ~1.500 filas por día).
     tramos, d = [], desde
     while d <= hasta:
@@ -182,27 +269,16 @@ def sync_reportes(config, key, desde, hasta):
     for a, b in tramos:
         try:
             texto = _pedir_reporte(token, a, b)
+            _aplicar(config, cfg, cuenta, token, texto, a, b)
         except RuntimeError as e:                       # un mes que falla no frena los siguientes; se reintenta mañana
+            # Mientras se esperaba este pudo llegar uno anterior. Si lo cargado llega a menos de un día, no es una falla.
+            if b == hasta:
+                tardio = aplicar_reporte_tardio(config, cfg, cuenta, token) or tardio
+                if tardio and tardio[0] <= a and datetime.now(timezone.utc) - tardio[1] < timedelta(hours=24):
+                    core.tnlog(f"  {cfg['label']}: el reporte de hoy no llegó ({e}); queda lo del reporte anterior")
+                    continue
             errores.append(str(e))
             core.tnlog(f"  ⚠ {cfg['label']} {a}→{b}: {e}")
-            continue
-        lib, egr, sal = procesar_reporte(texto, cuenta, token)
-        # Antes de borrar el tramo: el reporte tiene que arrancar el primer día y no pasarse del último.
-        lineas = texto.splitlines()
-        if len(lineas) < 2 or lineas[1][:10] != a.isoformat() or any(f["fecha"] > b.isoformat() for f in lib):
-            errores.append(f"El reporte {a}→{b} no cubre ese período")
-            core.tnlog(f"  ⚠ {cfg['label']} {a}→{b}: el reporte descargado no cubre el período, no se toca nada")
-            continue
-        # Se reemplaza el tramo entero: si cambia la clasificación, no quedan filas viejas de otra categoría.
-        rango = {"cuenta": f"eq.{cuenta}", "and": f"(fecha.gte.{a},fecha.lte.{b})"}
-        db.delete(config, "cf_liberaciones", rango)
-        db.delete(config, "cf_mp_egresos", rango)
-        db.upsert(config, "cf_liberaciones", lib, "fecha,cuenta,categoria")
-        db.upsert(config, "cf_mp_egresos", egr, "cuenta,movimiento")
-        db.upsert(config, "cf_saldos", sal, "fecha,cuenta")
-        ultimo = max(sal, key=lambda s: s["fecha"]) if sal else None
-        core.tnlog(f"  ✓ {cfg['label']} {a}→{b}: {len(lib)} filas, {len(egr)} egresos"
-                   + (f", saldo {ultimo['fecha']} ${ultimo['saldo']:,.2f}" if ultimo else ""))
     if errores:
         raise RuntimeError("; ".join(errores))
 
