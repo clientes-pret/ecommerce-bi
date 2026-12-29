@@ -20,13 +20,14 @@ def rep(ini, fin, archivo, creado=None):
 # ── Qué reportes sirven ──
 dia, momento = D(5), cero(D(5)) + timedelta(hours=18)
 fin = cero(D(1)) + timedelta(hours=9)
-elige = lambda *l: [x[2] for x in cf.reportes_tardios(list(l), dia, momento)]
+elige = lambda *l: [x[1] for x in cf.reportes_tardios(list(l), dia, momento)]
 assert elige(rep(cero(D(5)), fin, "ok")) == ["ok"]
 assert elige(rep(cero(D(7)), fin, "antes")) == ["antes"]                             # arranca antes: también sirve
 assert elige(rep(cero(D(4)), fin, "hueco")) == []                                    # dejaría un día sin cargar
-assert elige(rep(cero(D(5)), momento - timedelta(hours=3), "viejo")) == []           # pisaría con menos datos
+assert elige(rep(cero(D(5)), momento - timedelta(hours=3), "viejo")) == []           # generado antes de lo cargado
 assert elige(rep(cero(D(5)) + timedelta(hours=3), fin, "a mitad")) == []             # no arranca a las 00:00
-assert elige(rep(cero(D(5)), fin, "incompleto", fin - timedelta(hours=1))) == []     # generado antes de su fin
+# Como lo anota MercadoPago (29/12/2026): fin = cierre del día, aunque se haya generado antes.
+assert elige(rep(cero(D(5)), cero(D(0)) - timedelta(seconds=1), "dia abierto", fin)) == ["dia abierto"]
 assert elige({"begin_date": None}, {}, rep(cero(D(5)), fin, None)) == []             # filas raras no rompen
 assert elige(rep(cero(D(5)), fin - timedelta(days=1), "b"), rep(cero(D(5)), fin, "a")) == ["a", "b"]
 
@@ -39,7 +40,8 @@ def csv_(a, dias, cierra=True):
     f, saldo = [CAB, f"{a}T00:00:00.000-03:00;;;0;0;0;100;"], 100
     for d in dias:
         saldo += 10
-        f.append(f"{d}T10:00:00.000-03:00;1;payment;10;0;10;{saldo if cierra else 999};Mercado Libre")
+        t = d.astimezone(cf.AR) if isinstance(d, datetime) else cero(d) + timedelta(hours=20)
+        f.append(f"{t.isoformat(timespec='milliseconds')};1;payment;10;0;10;{saldo if cierra else 999};Mercado Libre")
     return "\n".join(f)
 
 
@@ -89,7 +91,7 @@ def correr(listas, archivos, desde=None, nuevo=None):
 
 tarde = rep(cero(D(5)), AHORA - timedelta(hours=5), "t.csv", AHORA - timedelta(hours=1))
 fin_t = (AHORA - timedelta(hours=5)).astimezone(cf.AR).date()
-dias_t = [d for d in (D(5), D(4), D(3), D(2), D(1)) if d <= fin_t]
+dias_t = [D(5), D(4), D(3), D(2), AHORA - timedelta(hours=5)]
 cuerpo = csv_(D(5), dias_t)
 
 b = correr([[]], {}, nuevo=csv_(D(5), [D(5), D(1)]))                                 # sin tardíos: sigue desde lo último cargado
@@ -120,5 +122,8 @@ assert len(b["cf_liberaciones"]) == 3 and b["error"]
 
 b = correr([[tarde], []], {"t.csv": cuerpo}, desde=D(12))                            # carga histórica: lo tardío no tapa la falla
 assert b["error"]
+
+b = correr([[tarde], []], {"t.csv": csv_(D(6), [D(6)])})                             # llega menos lejos que lo cargado: no se usa
+assert b["borrado"] == [] and b["error"]
 
 print("test_cashflow_reportes: ok")

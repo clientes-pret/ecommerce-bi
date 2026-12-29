@@ -187,10 +187,10 @@ def _ultimo_cargado(config, cuenta):
 
 
 def reportes_tardios(lista, dia, momento):
-    """Reportes de la lista que sirven para seguir desde lo cargado, del que llega más lejos al que menos:
-    [(primer día, fin, archivo)]. Tienen que arrancar a las 00:00 de Argentina de un día ya cargado (si no, quedaría
-    un hueco), llegar más lejos que lo cargado (si no, pisarían un día completo con uno parcial) y haberse generado
-    después de su fin."""
+    """Reportes de la lista que pueden servir para seguir desde lo cargado, del más nuevo al más viejo:
+    [(primer día, archivo)]. Tienen que arrancar a las 00:00 de Argentina de un día ya cargado (si no, quedaría un
+    hueco) y haberse generado después de lo último cargado. Hasta dónde llegan de verdad se mira en el archivo:
+    MercadoPago anota como fin el cierre del día aunque ese día no haya terminado."""
     res = []
     for x in lista:
         try:
@@ -199,9 +199,15 @@ def reportes_tardios(lista, dia, momento):
             archivo = x["file_name"]
         except (KeyError, TypeError, ValueError, AttributeError):
             continue
-        if archivo and (ini.hour, ini.minute, ini.second) == (0, 0, 0) and ini.date() <= dia and momento < fin < creado:
-            res.append((ini.date(), fin, archivo))
-    return sorted(res, key=lambda r: (r[1], r[0]), reverse=True)
+        if archivo and (ini.hour, ini.minute, ini.second) == (0, 0, 0) and ini.date() <= dia and momento < min(fin, creado):
+            res.append((creado, ini.date(), archivo))
+    return [(a, archivo) for _, a, archivo in sorted(res, reverse=True)]
+
+
+def _ultimo_movimiento(texto):
+    """Momento del último movimiento del CSV, o None."""
+    fechas = [l.split(";", 1)[0] for l in texto.splitlines()[1:]]
+    return max((_instante(f) for f in fechas if f), default=None)
 
 
 def _aplicar(config, cfg, cuenta, token, texto, a, b):
@@ -234,14 +240,17 @@ def aplicar_reporte_tardio(config, cfg, cuenta, token):
         return None
     candidatos = reportes_tardios(lista, dia, momento)
     core.tnlog(f"  {cfg['label']}: cargado hasta {dia}; {len(lista)} reportes en MercadoPago, {len(candidatos)} más nuevos")
-    for a, fin, archivo in candidatos[:5]:
-        b = fin.astimezone(AR).date()
+    for a, archivo in candidatos[:5]:
         try:
             d = requests.get(f"{MP}/v1/account/release_report/{archivo}", headers=H, timeout=180)
         except requests.exceptions.RequestException:
             continue
         if d.status_code != 200 or not d.text.startswith("DATE"):
             continue
+        fin = _ultimo_movimiento(d.text)
+        if not fin or fin <= momento:                   # no agrega nada: pisaría un día completo con uno parcial
+            continue
+        b = fin.astimezone(AR).date()
         try:                                            # un error de la base no se tapa: corta y sale en el aviso
             _aplicar(config, cfg, cuenta, token, d.text, a, b)
         except RuntimeError as e:
@@ -464,7 +473,7 @@ def ver_reportes(config, key):
     r = requests.get(f"{MP}/v1/account/release_report/list", headers={"Authorization": f"Bearer {token}"}, timeout=60)
     lista = r.json() if r.status_code == 200 else []
     core.tnlog(f"  {cfg['label']}: respuesta {r.status_code}, {len(lista)} reportes; campos: {sorted(lista[0]) if lista else '-'}")
-    for x in sorted(lista, key=lambda x: str(x.get("date_created")), reverse=True)[:25]:
+    for x in sorted(lista, key=lambda x: str(x.get("date_created")), reverse=True)[:8]:
         core.tnlog("    " + " · ".join(f"{c}={x.get(c)}" for c in (
             "date_created", "begin_date", "end_date", "status", "created_from", "sub_type", "format"))
             + f" · archivo={'sí' if x.get('file_name') else 'no'}")
