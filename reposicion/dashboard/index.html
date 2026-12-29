@@ -185,6 +185,15 @@
     </select>
     <select id="filtroProveedor"><option value="">Todos los proveedores</option></select>
     <select id="filtroCategoria"><option value="">Todas las categorías</option></select>
+    <select id="filtroCantidad" title="Según lo que pide reponer cada producto, sumando depósito y Full">
+      <option value="">Cualquier cantidad a reponer</option>
+      <option value="5">Reponer 5 u. o más</option>
+      <option value="10">Reponer 10 u. o más</option>
+      <option value="20">Reponer 20 u. o más</option>
+      <option value="30">Reponer 30 u. o más</option>
+      <option value="50">Reponer 50 u. o más</option>
+      <option value="100">Reponer 100 u. o más</option>
+    </select>
     <select id="ordenarPor">
       <option value="sugerido" selected>Ordenar: sugerido a reponer</option>
       <option value="ganancia">Ordenar: mayor ganancia 60d</option>
@@ -640,6 +649,14 @@ function alertasSeleccionadas() {
   return new Set(Array.from(document.querySelectorAll(".filtro-alerta:checked")).map((chk) => chk.value));
 }
 
+// Cuánto pide reponer un producto (depósito + Full). Solo sirve para filtrar y para el
+// contador: las sugerencias siguen separadas por canal.
+function unidadesAReponer(p) {
+  return Object.values(DESTINOS).reduce((s, d) => s + (p[d.aReponer] || 0), 0);
+}
+
+let unidadesSinFiltroCantidad = 0; // total de lo filtrado antes de aplicar la cantidad mínima
+
 function filasVisibles() {
   const vista = document.getElementById("filtroVista").value;
   const proveedor = document.getElementById("filtroProveedor").value;
@@ -686,6 +703,11 @@ function filasVisibles() {
       p.sku.toLowerCase().includes(busqueda) || (p.nombre || "").toLowerCase().includes(busqueda)
     );
   }
+  // Va último, para saber qué parte del total queda a la vista. Con una búsqueda no se
+  // aplica: buscar un SKU a propósito no debe devolver "no existe".
+  unidadesSinFiltroCantidad = rows.reduce((s, p) => s + unidadesAReponer(p), 0);
+  const minimo = busqueda ? 0 : Number(document.getElementById("filtroCantidad").value);
+  if (minimo) rows = rows.filter((p) => unidadesAReponer(p) >= minimo);
   if (ordenColumna) return ordenarPorColumna(rows, ordenColumna.clave, ordenColumna.dir);
   return rows.sort(ORDENADORES[ordenarPor] || ORDENADORES.sugerido);
 }
@@ -839,7 +861,9 @@ function renderPaginacion(totalFilas, totalPaginas) {
 
 function render() {
   const rows = filasVisibles();
-  document.getElementById("contador").textContent = `${rows.length} productos`;
+  const unidades = rows.reduce((s, p) => s + unidadesAReponer(p), 0);
+  const parte = unidades < unidadesSinFiltroCantidad ? ` (${Math.round((unidades / unidadesSinFiltroCantidad) * 100)}% del total)` : "";
+  document.getElementById("contador").textContent = `${fmtNum(rows.length)} productos · ${fmtNum(unidades)} u. a reponer${parte}`;
 
   const totalPaginas = Math.max(1, Math.ceil(rows.length / FILAS_POR_PAGINA));
   if (paginaActual > totalPaginas) paginaActual = totalPaginas;
@@ -1475,6 +1499,13 @@ if (MODO_ESTRELLA) {
 document.getElementById("filtroVista").addEventListener("change", cargar);
 document.getElementById("filtroProveedor").addEventListener("change", filtrar);
 document.getElementById("filtroCategoria").addEventListener("change", filtrar);
+document.getElementById("filtroCantidad").addEventListener("change", () => {
+  // Lo tildado que queda oculto se destilda: si no, "Armar pedido" lo incluiría sin que se vea.
+  const visibles = new Set(filasVisibles().map((p) => p.sku));
+  for (const sku of [...SELECTED]) if (!visibles.has(sku)) SELECTED.delete(sku);
+  filtrar();
+  actualizarBotonesMasivos();
+});
 document.getElementById("ordenarPor").addEventListener("change", () => {
   ordenColumna = null; // elegir un orden del selector suelta el orden por columna
   actualizarIndicadoresOrden();
@@ -1499,6 +1530,7 @@ document.getElementById("btnLimpiarFiltros").addEventListener("click", () => {
   document.getElementById("buscador").value = "";
   document.getElementById("filtroProveedor").value = "";
   document.getElementById("filtroCategoria").value = "";
+  document.getElementById("filtroCantidad").value = "";
   ordenColumna = null;
   document.getElementById("ordenarPor").value = "sugerido";
   actualizarIndicadoresOrden();
