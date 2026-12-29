@@ -115,6 +115,10 @@
   #tabla .pedir { display: inline-block; min-width: 40px; padding: 3px 9px; border-radius: 6px; background: #E6F1FB; color: #0C447C; font-weight: 700; }
   #tabla .nada { color: #A5A29A; }
   #tabla .badge.suave { white-space: nowrap; }
+  /* Fila que junta los colores/medidas de una misma publicación */
+  #tabla tr.fila-grupo td { background: #F7F5EF; font-weight: 600; }
+  #tabla tr.fila-grupo .sku { font-weight: 400; }
+  #tabla tr.en-grupo td:first-child { padding-left: 22px; }
 
   /* Encabezado: título y actualización arriba, filtros en un recuadro, acciones al tildar */
   .cabecera { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
@@ -185,7 +189,7 @@
     </select>
     <select id="filtroProveedor"><option value="">Todos los proveedores</option></select>
     <select id="filtroCategoria"><option value="">Todas las categorías</option></select>
-    <select id="filtroCantidad" title="Según lo que pide reponer cada producto, sumando depósito y Full">
+    <select id="filtroCantidad" title="Según lo que se pide reponer, sumando depósito y Full. Agrupado por publicación cuenta el total de la publicación; sin agrupar, el de cada SKU">
       <option value="">Cualquier cantidad a reponer</option>
       <option value="5">Reponer 5 u. o más</option>
       <option value="10">Reponer 10 u. o más</option>
@@ -212,6 +216,7 @@
         <label class="chip-estado" style="--c:#4A3F5C"><input type="checkbox" class="filtro-alerta" value="⚫ Sin stock +60 d" checked><i></i>Sin stock +60 d</label>
     </div>
     <div class="fila-filtros opciones">
+      <label class="chip-opcion" id="chipAgrupar" title="Una sola fila por publicación, con el total de sus colores y medidas. Click en la fila para verlos"><input type="checkbox" id="agruparPublicacion"> Agrupar por publicación</label>
       <label class="chip-opcion"><input type="checkbox" id="ocultarSolicitados" checked> Ocultar ya solicitados</label>
       <button class="secondary" id="btnExcluirEstrella" aria-pressed="false" title="Oculta del tablero los productos de los grupos estrella (los definidos en ⭐ Productos estrella)">⭐ Excluir productos estrella</button>
       <button class="limpiar" id="btnLimpiarFiltros" title="Vuelve buscador, proveedor, categoría, orden y vista a sus valores por defecto">✕ Limpiar filtros</button>
@@ -600,12 +605,12 @@ const COLUMNAS_ORDEN = {
   quiebre:    { etiqueta: "Quiebre depósito", tipo: "texto", dirInicial: "asc", valor: claveQuiebreDeposito },
 };
 
-function ordenarPorColumna(rows, clave, dir) {
+function ordenarPorColumna(rows, clave, dir, valor = COLUMNAS_ORDEN[clave].valor) {
   const col = COLUMNAS_ORDEN[clave];
   const signo = dir === "asc" ? 1 : -1;
   const vacio = (v) => v === null || v === undefined || v === "" || Number.isNaN(v);
   // Se calcula la clave una sola vez por fila (estadoGeneral no es barato).
-  const conClave = rows.map((p) => ({ p, v: col.valor(p) }));
+  const conClave = rows.map((p) => ({ p, v: valor(p) }));
   conClave.sort((a, b) => {
     const va = vacio(a.v), vb = vacio(b.v);
     if (va || vb) return va === vb ? a.p.sku.localeCompare(b.p.sku) : (va ? 1 : -1);
@@ -657,6 +662,93 @@ function unidadesAReponer(p) {
 
 let unidadesSinFiltroCantidad = 0; // total de lo filtrado antes de aplicar la cantidad mínima
 
+// ─── Agrupar por publicación ────────────────────────────────────────────────
+// Junta en una fila los SKU con el mismo nombre de publicación. Solo cambia cómo se ve la
+// tabla: cada canal se suma por separado (nunca depósito con Full) y al tildar el grupo se
+// tildan sus SKU, así que "Armar pedido" recibe lo mismo que tildándolos de a uno.
+const GRUPOS_TOCADOS = new Set(); // abiertos a mano; durante una búsqueda arrancan abiertos y acá quedan los cerrados
+
+const agrupando = () => !MODO_ESTRELLA && document.getElementById("agruparPublicacion").checked;
+const claveGrupo = (p) => (p.nombre || "").trim() || `sku:${p.sku}`;
+
+function grupoAbierto(g) {
+  return (document.getElementById("buscador").value.trim() !== "") !== GRUPOS_TOCADOS.has(g.clave);
+}
+
+function agruparFilas(rows) {
+  const mapa = new Map();
+  for (const p of rows) {
+    if (!mapa.has(claveGrupo(p))) mapa.set(claveGrupo(p), []);
+    mapa.get(claveGrupo(p)).push(p);
+  }
+  const suma = (ps, f) => ps.reduce((s, p) => s + (Number(f(p)) || 0), 0);
+  const grupos = [...mapa].map(([clave, ps]) => ({
+    clave, productos: ps, sku: ps[0].sku, nombre: ps[0].nombre,
+    a_reponer_deposito: suma(ps, (p) => p.a_reponer_deposito),
+    a_reponer_full_pret: suma(ps, (p) => p.a_reponer_full_pret),
+    stock_deposito_hoy: suma(ps, (p) => DESTINOS.deposito.stock(p)),
+    stock_full_pret_hoy: suma(ps, (p) => DESTINOS.full_pret.stock(p)),
+    ganancia_60d: suma(ps, (p) => p.ganancia_60d), revenue_60d: suma(ps, (p) => p.revenue_60d),
+  }));
+  if (!ordenColumna) return grupos.sort(ORDENADORES[document.getElementById("ordenarPor").value] || ORDENADORES.sugerido);
+  const { clave, dir } = ordenColumna;
+  const col = COLUMNAS_ORDEN[clave];
+  return ordenarPorColumna(grupos, clave, dir, (g) => {
+    const vs = g.productos.map(col.valor).filter((v) => v !== null && v !== undefined && v !== "");
+    if (!vs.length) return null;
+    if (clave === "estado") return Math.max(...vs);         // el más grave
+    if (col.tipo === "texto") return vs.reduce((a, b) => (b < a ? b : a)); // el primero (o la fecha más próxima)
+    return vs.reduce((s, v) => s + v, 0);
+  });
+}
+
+function filaGrupo(g, variantesTotales) {
+  const ps = g.productos, abierto = grupoAbierto(g);
+  const estados = ps.map(estadoGeneral);
+  const peor = estados.reduce((a, b) => (NIVEL_ESTADO[b] > NIVEL_ESTADO[a] ? b : a));
+  const enPeor = estados.filter((e) => e === peor).length;
+  const enCero = ps.filter((p) => DESTINOS.deposito.stock(p) === 0).length;
+  const quiebres = ps.map(claveQuiebreDeposito).filter(Boolean).sort();
+  const proveedores = [...new Set(ps.map((p) => p.proveedor))];
+  const tildados = ps.filter((p) => SELECTED.has(p.sku)).length;
+  const texto = (s) => String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+  const tr = document.createElement("tr");
+  tr.className = "fila-producto fila-grupo";
+  tr.style.setProperty("--franja", franjaEstado(peor));
+  tr.innerHTML = `
+    <td><input type="checkbox" class="chk-fila" title="Tildar los ${ps.length} de esta publicación" ${tildados === ps.length ? "checked" : ""}></td>
+    <td><span class="flecha ${abierto ? "abierta" : ""}">▸</span></td>
+    <td class="col-producto" title="${texto(g.nombre)}">
+      <span class="nombre">${texto(g.nombre)}</span>
+      <span class="sku">${ps.some((p) => (p.destinos_ya_solicitados || []).length) ? '<span class="punto-pedido" title="Alguno ya tiene un pedido abierto: abrí la fila para ver cuál"></span>' : ""}${ps.length < variantesTotales ? `${ps.length} de sus ${variantesTotales} variantes` : `${ps.length} variantes`}</span>
+    </td>
+    <td title="${texto(proveedores.join(", "))}">${proveedores.length === 1 ? texto(proveedores[0]) : `${proveedores.length} proveedores`}</td>
+    <td class="z-stock">${stockCeldaHTML(g.stock_deposito_hoy)}</td>
+    <td class="z-stock">${stockCeldaHTML(g.stock_full_pret_hoy)}</td>
+    <td>${fmtNum(ps.reduce((s, p) => s + velSemanalTotal(p), 0))}</td>
+    <td class="z-reponer">${reponerCeldaHTML(g.a_reponer_deposito)}</td>
+    <td class="z-reponer">${reponerCeldaHTML(g.a_reponer_full_pret)}</td>
+    <td><span class="badge suave" style="${estadoSuaveStyle(peor)}" title="El más grave de la publicación: ${enPeor} de ${ps.length} están así">${peor.replace(/^(🔴|🟡|🟢|⚫)\s*/u, "")} (${enPeor})</span></td>
+    <td>${enCero ? `<span style="color:var(--bad-t)">${enCero} de ${ps.length} en 0</span>` : quiebres.length ? `Desde ${fmtDate(quiebres[0])}` : "—"}</td>
+  `;
+  const chk = tr.querySelector(".chk-fila");
+  chk.indeterminate = tildados > 0 && tildados < ps.length;
+  chk.addEventListener("click", (e) => e.stopPropagation());
+  chk.addEventListener("change", () => {
+    for (const p of ps) if (chk.checked) SELECTED.add(p.sku); else SELECTED.delete(p.sku);
+    render();
+    actualizarBotonesMasivos();
+  });
+  tr.addEventListener("click", () => {
+    if (GRUPOS_TOCADOS.has(g.clave)) GRUPOS_TOCADOS.delete(g.clave); else GRUPOS_TOCADOS.add(g.clave);
+    render();
+  });
+  const separador = document.createElement("tr");
+  separador.className = "separador";
+  separador.innerHTML = '<td colspan="11"></td>';
+  return [separador, tr];
+}
+
 function filasVisibles() {
   const vista = document.getElementById("filtroVista").value;
   const proveedor = document.getElementById("filtroProveedor").value;
@@ -707,7 +799,12 @@ function filasVisibles() {
   // aplica: buscar un SKU a propósito no debe devolver "no existe".
   unidadesSinFiltroCantidad = rows.reduce((s, p) => s + unidadesAReponer(p), 0);
   const minimo = busqueda ? 0 : Number(document.getElementById("filtroCantidad").value);
-  if (minimo) rows = rows.filter((p) => unidadesAReponer(p) >= minimo);
+  if (minimo && agrupando()) {
+    // Una publicación con muchos colores que piden poco cada uno suma: cuenta su total.
+    const total = new Map();
+    for (const p of rows) total.set(claveGrupo(p), (total.get(claveGrupo(p)) || 0) + unidadesAReponer(p));
+    rows = rows.filter((p) => total.get(claveGrupo(p)) >= minimo);
+  } else if (minimo) rows = rows.filter((p) => unidadesAReponer(p) >= minimo);
   if (ordenColumna) return ordenarPorColumna(rows, ordenColumna.clave, ordenColumna.dir);
   return rows.sort(ORDENADORES[ordenarPor] || ORDENADORES.sugerido);
 }
@@ -863,13 +960,19 @@ function render() {
   const rows = filasVisibles();
   const unidades = rows.reduce((s, p) => s + unidadesAReponer(p), 0);
   const parte = unidades < unidadesSinFiltroCantidad ? ` (${Math.round((unidades / unidadesSinFiltroCantidad) * 100)}% del total)` : "";
-  document.getElementById("contador").textContent = `${fmtNum(rows.length)} productos · ${fmtNum(unidades)} u. a reponer${parte}`;
+  // Una publicación con un solo SKU a la vista va como fila común.
+  const grupos = agrupando() ? agruparFilas(rows) : null;
+  document.getElementById("contador").textContent = `${grupos ? `${fmtNum(grupos.length)} publicaciones · ` : ""}${fmtNum(rows.length)} productos · ${fmtNum(unidades)} u. a reponer${parte}`;
 
-  const totalPaginas = Math.max(1, Math.ceil(rows.length / FILAS_POR_PAGINA));
+  const totalPaginas = Math.max(1, Math.ceil((grupos || rows).length / FILAS_POR_PAGINA));
   if (paginaActual > totalPaginas) paginaActual = totalPaginas;
   if (paginaActual < 1) paginaActual = 1;
   const inicio = (paginaActual - 1) * FILAS_POR_PAGINA;
-  const rowsPagina = rows.slice(inicio, inicio + FILAS_POR_PAGINA);
+  const rowsPagina = (grupos || rows).slice(inicio, inicio + FILAS_POR_PAGINA)
+    .flatMap((g) => !grupos ? [g] : g.productos.length === 1 ? g.productos : [g, ...(grupoAbierto(g) ? g.productos : [])]);
+  const conHeader = new Set(rowsPagina.filter((x) => x.productos).map((g) => g.clave));
+  const variantes = new Map();
+  if (grupos) for (const p of PRODUCTOS) variantes.set(claveGrupo(p), (variantes.get(claveGrupo(p)) || 0) + 1);
 
   const tbody = document.getElementById("filas");
   tbody.innerHTML = "";
@@ -888,10 +991,11 @@ function render() {
   };
 
   for (const p of rowsPagina) {
+    if (p.productos) { tbody.append(...filaGrupo(p, variantes.get(p.clave))); continue; }
     const tr = document.createElement("tr");
     const abierta = EXPANDIDAS.has(p.sku);
     const alertaResumen = estadoGeneral(p);
-    tr.className = "fila-producto" + (abierta ? " abierta" : "");
+    tr.className = "fila-producto" + (abierta ? " abierta" : "") + (grupos && conHeader.has(claveGrupo(p)) ? " en-grupo" : "");
     tr.style.setProperty("--franja", franjaEstado(alertaResumen));
     tr.innerHTML = `
       <td><input type="checkbox" class="chk-fila" ${SELECTED.has(p.sku) ? "checked" : ""}></td>
@@ -914,6 +1018,7 @@ function render() {
     chkFila.addEventListener("click", (e) => e.stopPropagation());
     chkFila.addEventListener("change", () => {
       if (chkFila.checked) SELECTED.add(p.sku); else SELECTED.delete(p.sku);
+      if (grupos) render(); // el tilde de la publicación depende de sus SKU
       chkTodos.checked = rows.length > 0 && rows.every((x) => SELECTED.has(x.sku));
       actualizarBotonesMasivos();
     });
@@ -1499,12 +1604,20 @@ if (MODO_ESTRELLA) {
 document.getElementById("filtroVista").addEventListener("change", cargar);
 document.getElementById("filtroProveedor").addEventListener("change", filtrar);
 document.getElementById("filtroCategoria").addEventListener("change", filtrar);
-document.getElementById("filtroCantidad").addEventListener("change", () => {
+function filtrarYDestildarOcultos() {
   // Lo tildado que queda oculto se destilda: si no, "Armar pedido" lo incluiría sin que se vea.
   const visibles = new Set(filasVisibles().map((p) => p.sku));
   for (const sku of [...SELECTED]) if (!visibles.has(sku)) SELECTED.delete(sku);
   filtrar();
   actualizarBotonesMasivos();
+}
+document.getElementById("filtroCantidad").addEventListener("change", filtrarYDestildarOcultos);
+// Es una forma extra de ver el tablero: arranca apagada y se recuerda en este navegador. En ⭐ Productos estrella no se agrupa: ahí ya se mira de a un grupo.
+if (MODO_ESTRELLA) document.getElementById("chipAgrupar").style.display = "none";
+document.getElementById("agruparPublicacion").checked = localStorage.getItem("tablero_agrupar") === "si";
+document.getElementById("agruparPublicacion").addEventListener("change", (e) => {
+  localStorage.setItem("tablero_agrupar", e.target.checked ? "si" : "no");
+  filtrarYDestildarOcultos();
 });
 document.getElementById("ordenarPor").addEventListener("change", () => {
   ordenColumna = null; // elegir un orden del selector suelta el orden por columna
@@ -1522,7 +1635,7 @@ document.querySelectorAll("#tabla .ordenable").forEach((th) => {
 });
 document.getElementById("ocultarSolicitados").addEventListener("change", filtrar);
 document.getElementById("btnExcluirEstrella").addEventListener("click", alternarExcluirEstrella);
-document.getElementById("buscador").addEventListener("input", filtrar);
+document.getElementById("buscador").addEventListener("input", () => { GRUPOS_TOCADOS.clear(); filtrar(); });
 document.querySelectorAll(".filtro-alerta").forEach((chk) => { chk.addEventListener("change", filtrar); });
 document.getElementById("btnRefrescar").addEventListener("click", cargar);
 document.getElementById("btnVerCarrito").addEventListener("click", () => { window.location.href = "pedido.html"; });
