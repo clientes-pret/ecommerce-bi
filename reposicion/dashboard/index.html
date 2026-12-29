@@ -119,6 +119,12 @@
   #tabla tr.fila-grupo td { background: #F7F5EF; font-weight: 600; }
   #tabla tr.fila-grupo .sku { font-weight: 400; }
   #tabla tr.en-grupo td:first-child { padding-left: 22px; }
+  #tabla .rentab { display: inline-block; min-width: 46px; text-align: center; padding: 3px 8px; border-radius: 6px; font-weight: 700; cursor: help; }
+  #tabla .rentab.buena { background: #E2F1E7; color: #1B5E39; }
+  #tabla .rentab.baja { background: #FCEFD3; color: #6E4B00; }
+  #tabla .rentab.mala { background: #FCE3E1; color: #9B1C12; }
+  #tabla .etq-remate { display: inline-block; margin: 3px 4px 0 0; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; cursor: help; }
+  #tabla .etq-remate { background: #F3E8FB; color: #5B2A86; }
 
   /* Encabezado: título y actualización arriba, filtros en un recuadro, acciones al tildar */
   .cabecera { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
@@ -198,10 +204,17 @@
       <option value="50">Reponer 50 u. o más</option>
       <option value="100">Reponer 100 u. o más</option>
     </select>
+    <select id="filtroRentab" title="Lo que queda por cada $100 de costo, con el precio al que se vendió en los últimos 60 días">
+      <option value="">Toda rentabilidad</option>
+      <option value="buena">🟢 Rentabilidad buena</option>
+      <option value="baja">🟡 Rentabilidad baja</option>
+      <option value="mala">🔴 Casi nada o a pérdida</option>
+      <option value="remate">🏷 Vendido en remate</option>
+    </select>
     <select id="ordenarPor">
       <option value="sugerido" selected>Ordenar: sugerido a reponer</option>
       <option value="ganancia">Ordenar: mayor ganancia 60d</option>
-      <option value="revenue">Ordenar: mayor revenue 60d</option>
+      <option value="revenue">Ordenar: mayor facturación 60d</option>
       <option value="stock">Ordenar: mayor stock (depósito + Full)</option>
       <option value="__col" hidden>Ordenar: por columna</option>
     </select>
@@ -249,6 +262,7 @@
         <th colspan="2" class="zona z-stock">Stock</th>
         <th rowspan="2" class="ordenable" data-orden="vel" title="Click para ordenar">Vel/Sem</th>
         <th colspan="2" class="zona z-reponer" id="thReponer">Reponer</th>
+        <th rowspan="2" class="ordenable" data-orden="rentab" title="Lo que queda por cada $100 de costo, con el precio al que se vendió en los últimos 60 días menos la comisión y el envío que cobra Mercado Libre. No descuenta impuestos, publicidad ni el envío de Tiendanube. Click para ordenar">Rentab.</th>
         <th rowspan="2" class="ordenable" data-orden="estado" title="Click para ordenar (de más a menos grave)">Estado</th>
         <th rowspan="2" class="ordenable" data-orden="quiebre" title="Click para ordenar">Quiebre depósito</th>
       </tr>
@@ -344,6 +358,59 @@ function alertaClass(alerta) {
 // Celdas de la tabla: el stock en 0 salta en rojo y lo que hay que reponer, en un recuadro.
 function stockCeldaHTML(n) {
   return n === 0 ? '<span class="cero">0</span>' : fmtNum(n);
+}
+
+// ─── Rentabilidad (repo_rentabilidad, se calcula una vez por día) ───────────
+// Lo que queda por cada $100 de costo: precio realmente cobrado en 60 días menos comisión y envío de Mercado Libre, contra el costo.
+// NO descuenta impuestos ni publicidad (ni el envío de Tiendanube): por eso "mala" arranca bastante arriba de 0.
+const RENTAB_BUENA = 45, RENTAB_BAJA = 30; // cortes elegidos contra Foxie: 30 acá ≈ 0 después de impuestos
+const RENTAB_POCAS = 5; // con menos ventas que esto el número se muestra, pero se avisa
+
+function rentabPct(p) {
+  const v = p.rentabilidad ? p.rentabilidad.rentab_pct : null;
+  return v === null || v === undefined ? null : Number(v);
+}
+
+function rentabNivel(p) {
+  const v = rentabPct(p);
+  return v === null ? null : v >= RENTAB_BUENA ? "buena" : v >= RENTAB_BAJA ? "baja" : "mala";
+}
+
+const pesos = (n) => "$" + Math.round(Number(n) || 0).toLocaleString("es-AR");
+const diaMes = (iso) => (iso ? fmtDate(iso).slice(0, 5) : "");
+
+function rentabCeldaHTML(p) {
+  const r = p.rentabilidad, v = rentabPct(p);
+  if (v === null) return `<span class="nada" title="${r ? "Falta el costo de este producto" : "Sin ventas en los últimos 60 días"}">—</span>`;
+  const t = `Por cada $100 de costo quedan $${Math.round(v)}&#10;Se vendió a ${pesos(r.precio_unit)} promedio · quedan ${pesos(r.neto_unit)} después de la comisión${Number(r.envio_unit) > 0 ? ` y ${pesos(r.envio_unit)} de envío` : ""} · costo ${pesos(r.costo_unit)}`
+    + `&#10;${fmtNum(r.unidades)} u. en 60 días${r.unidades < RENTAB_POCAS ? " (pocas ventas: tomalo como orientación)" : ""}&#10;Falta descontar impuestos, publicidad y el envío de Tiendanube`;
+  return `<span class="rentab ${rentabNivel(p)}" title="${t}">${Math.round(v)}%</span>`;
+}
+
+// La de una publicación entera: ganancia de sus variantes sobre lo que costaron, no el promedio de los porcentajes.
+function rentabGrupo(ps) {
+  const con = ps.filter((p) => rentabPct(p) !== null);
+  const costo = con.reduce((s, p) => s + Number(p.rentabilidad.costo_unit) * Number(p.rentabilidad.unidades), 0);
+  return costo > 0 ? (con.reduce((s, p) => s + Number(p.rentabilidad.ganancia), 0) / costo) * 100 : null;
+}
+
+function rentabGrupoHTML(ps) {
+  const v = rentabGrupo(ps);
+  if (v === null) return '<span class="nada" title="Sin ventas o sin costo en los últimos 60 días">—</span>';
+  const pcts = ps.map(rentabPct).filter((x) => x !== null).map(Math.round);
+  return `<span class="rentab ${v >= RENTAB_BUENA ? "buena" : v >= RENTAB_BAJA ? "baja" : "mala"}" title="Por cada $100 de costo quedan $${Math.round(v)}, sumando sus variantes&#10;Van de ${Math.min(...pcts)}% a ${Math.max(...pcts)}%&#10;Falta descontar impuestos, publicidad y el envío de Tiendanube">${Math.round(v)}%</span>`;
+}
+
+function remateTexto(p) {
+  const r = p.rentabilidad;
+  const cuando = r.remate_desde === r.remate_hasta ? `el ${diaMes(r.remate_desde)}` : `entre el ${diaMes(r.remate_desde)} y el ${diaMes(r.remate_hasta)}`;
+  return `${fmtNum(r.remate_unidades)} de ${fmtNum(r.unidades)} u. se vendieron ${cuando} dejando ${fmtNum(r.remate_baja_pct)}% menos que lo habitual de este producto`;
+}
+
+function etiquetasProductoHTML(p) {
+  let h = "";
+  if (p.rentabilidad && p.rentabilidad.remate) h += `<span class="etq-remate" title="${remateTexto(p)}.&#10;La sugerencia de reponer cuenta esas ventas: revisala antes de pedir">🏷 Vendido en remate</span>`;
+  return h;
 }
 
 function reponerCeldaHTML(n) {
@@ -545,6 +612,10 @@ function renderProveedores() {
   }
 }
 
+// Con el precio realmente cobrado (repo_rentabilidad). ganancia_60d/revenue_60d usan el precio de hoy de la tienda.
+const gananciaReal = (p) => Number(p.rentabilidad?.ganancia) || 0;
+const facturadoReal = (p) => Number(p.rentabilidad?.facturado) || 0;
+
 const ORDENADORES = {
   sugerido: (a, b) => {
     // Full Lavan queda afuera del ordenamiento — ver nota en DESTINOS más arriba.
@@ -552,8 +623,8 @@ const ORDENADORES = {
     const maxB = Math.max(b.a_reponer_deposito || 0, b.a_reponer_full_pret || 0);
     return maxB - maxA;
   },
-  ganancia: (a, b) => (b.ganancia_60d || 0) - (a.ganancia_60d || 0),
-  revenue: (a, b) => (b.revenue_60d || 0) - (a.revenue_60d || 0),
+  ganancia: (a, b) => gananciaReal(b) - gananciaReal(a),
+  revenue: (a, b) => facturadoReal(b) - facturadoReal(a),
   // Pedido del usuario (2026-10-07): ver primero lo que más mercadería tiene
   // parada. La suma depósito + Full es solo la CLAVE DE ORDEN — las columnas
   // y las sugerencias siguen separadas por canal (ver "Decisiones de diseño").
@@ -601,6 +672,7 @@ const COLUMNAS_ORDEN = {
   vel:        { etiqueta: "Vel/Sem", tipo: "numero", dirInicial: "desc", valor: (p) => velSemanalTotal(p) },
   rep_dep:    { etiqueta: "Reponer depósito", tipo: "numero", dirInicial: "desc", valor: (p) => p.a_reponer_deposito },
   rep_full:   { etiqueta: "Reponer Full", tipo: "numero", dirInicial: "desc", valor: (p) => p.a_reponer_full_pret },
+  rentab:     { etiqueta: "Rentabilidad", tipo: "numero", dirInicial: "asc", valor: (p) => rentabPct(p) },
   estado:     { etiqueta: "Estado", tipo: "numero", dirInicial: "desc", valor: (p) => NIVEL_ESTADO[estadoGeneral(p)] },
   quiebre:    { etiqueta: "Quiebre depósito", tipo: "texto", dirInicial: "asc", valor: claveQuiebreDeposito },
 };
@@ -689,6 +761,7 @@ function agruparFilas(rows) {
     stock_deposito_hoy: suma(ps, (p) => DESTINOS.deposito.stock(p)),
     stock_full_pret_hoy: suma(ps, (p) => DESTINOS.full_pret.stock(p)),
     ganancia_60d: suma(ps, (p) => p.ganancia_60d), revenue_60d: suma(ps, (p) => p.revenue_60d),
+    rentabilidad: { ganancia: suma(ps, gananciaReal), facturado: suma(ps, facturadoReal) },
   }));
   if (!ordenColumna) return grupos.sort(ORDENADORES[document.getElementById("ordenarPor").value] || ORDENADORES.sugerido);
   const { clave, dir } = ordenColumna;
@@ -698,6 +771,7 @@ function agruparFilas(rows) {
     if (!vs.length) return null;
     if (clave === "estado") return Math.max(...vs);         // el más grave
     if (col.tipo === "texto") return vs.reduce((a, b) => (b < a ? b : a)); // el primero (o la fecha más próxima)
+    if (clave === "rentab") return rentabGrupo(g.productos); // un porcentaje no se suma
     return vs.reduce((s, v) => s + v, 0);
   });
 }
@@ -728,6 +802,7 @@ function filaGrupo(g, variantesTotales) {
     <td>${fmtNum(ps.reduce((s, p) => s + velSemanalTotal(p), 0))}</td>
     <td class="z-reponer">${reponerCeldaHTML(g.a_reponer_deposito)}</td>
     <td class="z-reponer">${reponerCeldaHTML(g.a_reponer_full_pret)}</td>
+    <td class="z-stock">${rentabGrupoHTML(ps)}</td>
     <td><span class="badge suave" style="${estadoSuaveStyle(peor)}" title="El más grave de la publicación: ${enPeor} de ${ps.length} están así">${peor.replace(/^(🔴|🟡|🟢|⚫)\s*/u, "")} (${enPeor})</span></td>
     <td>${enCero ? `<span style="color:var(--bad-t)">${enCero} de ${ps.length} en 0</span>` : quiebres.length ? `Desde ${fmtDate(quiebres[0])}` : "—"}</td>
   `;
@@ -745,7 +820,7 @@ function filaGrupo(g, variantesTotales) {
   });
   const separador = document.createElement("tr");
   separador.className = "separador";
-  separador.innerHTML = '<td colspan="11"></td>';
+  separador.innerHTML = '<td colspan="12"></td>';
   return [separador, tr];
 }
 
@@ -790,6 +865,9 @@ function filasVisibles() {
   if (ocultarSolicitados && vista !== "fuera_temporada") {
     rows = rows.filter((p) => (p.destinos_ya_solicitados || []).length === 0);
   }
+  const rentab = document.getElementById("filtroRentab").value;
+  if (rentab === "remate") rows = rows.filter((p) => p.rentabilidad && p.rentabilidad.remate);
+  else if (rentab) rows = rows.filter((p) => rentabNivel(p) === rentab);
   if (busqueda) {
     rows = rows.filter((p) =>
       p.sku.toLowerCase().includes(busqueda) || (p.nombre || "").toLowerCase().includes(busqueda)
@@ -891,11 +969,12 @@ function renderDestinoCard(p, key) {
 }
 
 function renderDetalle(p) {
+  const r = p.rentabilidad;
   const canal = { "ML Pret": p.unid_ml_pret, "ML Lavan": p.unid_ml_lavan, "TN Pret": p.unid_tn_pret, "TN Lavan": p.unid_tn_lavan };
   const tr = document.createElement("tr");
   tr.className = "fila-detalle";
   const td = document.createElement("td");
-  td.colSpan = 11;
+  td.colSpan = 12;
 
   const destinos = document.createElement("div");
   destinos.className = "destinos";
@@ -908,8 +987,10 @@ function renderDetalle(p) {
     <div class="detalle-item"><div class="label">Sobrestock</div><div class="valor">${p.sobrestock_categoria || "—"}</div></div>
     <div class="detalle-item"><div class="label">Categoría</div><div class="valor">${p.categoria || "—"}</div></div>
     <div class="detalle-item"><div class="label">Canal dominante</div><div class="valor">${p.canal_dominante || "—"}</div></div>
-    <div class="detalle-item"><div class="label">Revenue 60d</div><div class="valor">$${fmtNum(p.revenue_60d)}</div></div>
-    <div class="detalle-item"><div class="label">Ganancia 60d</div><div class="valor">$${fmtNum(p.ganancia_60d)}</div></div>
+    <div class="detalle-item" title="Lo que se cobró de verdad, con descuentos y sin envío"><div class="label">Facturado 60d</div><div class="valor">${r ? pesos(r.facturado) : "—"}</div></div>
+    <div class="detalle-item" title="Facturado menos comisión, envío de Mercado Libre y costo. Falta descontar impuestos, publicidad y el envío de Tiendanube"><div class="label">Ganancia 60d (antes de impuestos y publicidad)</div><div class="valor">${r && r.ganancia !== null ? pesos(r.ganancia) : "—"}</div></div>
+    <div class="detalle-item"><div class="label">Precio de venta · queda · costo</div><div class="valor">${r ? `${pesos(r.precio_unit)} · ${pesos(r.neto_unit)} · ${r.costo_unit ? pesos(r.costo_unit) : "sin costo"}` : "—"}</div></div>
+    ${r && r.remate ? `<div class="detalle-item"><div class="label">🏷 Vendido en remate</div><div class="valor">${remateTexto(p)}</div></div>` : ""}
     ${p.a_reponer_full_pret_sin_tope > p.a_reponer_full_pret ? `<div class="detalle-item" title="La sugerencia de Full se limita al ritmo de venta de calendario, para no proyectar un producto sin stock como si hubiera seguido vendiendo a su mejor ritmo"><div class="label">Full sin tope</div><div class="valor">${fmtNum(p.a_reponer_full_pret_sin_tope)} u. (se sugieren ${fmtNum(p.a_reponer_full_pret)})</div></div>` : ""}
     ${Object.entries(canal).map(([k, v]) => `<div class="detalle-item"><div class="label">${k}</div><div class="valor">${fmtNum(v)} uds</div></div>`).join("")}
   `;
@@ -1003,6 +1084,7 @@ function render() {
       <td class="col-producto" title="${(p.nombre || "").replace(/"/g, "&quot;")}">
         <span class="nombre">${p.fuera_de_temporada ? '<span title="Fuera de temporada">🍂 </span>' : ""}${p.nombre || "<span class=muted>(sin nombre)</span>"}</span>
         <span class="sku">${puntoPedidoHTML(p)}<span class="sku-copiar" title="Click para copiar el SKU">${p.sku}<span class="ico">⧉ copiar</span></span></span>
+        ${etiquetasProductoHTML(p)}
       </td>
       <td></td>
       <td class="z-stock">${stockCeldaHTML(DESTINOS.deposito.stock(p))}</td>
@@ -1010,6 +1092,7 @@ function render() {
       <td>${fmtNum(velSemanalTotal(p))}</td>
       <td class="z-reponer">${reponerCeldaHTML(p.a_reponer_deposito)}</td>
       <td class="z-reponer">${reponerCeldaHTML(p.a_reponer_full_pret)}</td>
+      <td class="z-stock">${rentabCeldaHTML(p)}</td>
       <td><span class="badge suave" style="${estadoSuaveStyle(alertaResumen)}" title="${((peorEvaluacion(p) || {}).detalle || "").replace(/"/g, "&quot;")}">${(alertaResumen || "—").replace(/^(🔴|🟡|🟢|⚫)\s*/u, "")}</span></td>
       <td>${quiebreDestinoHTML(p, DESTINOS.deposito)}</td>
     `;
@@ -1619,6 +1702,7 @@ document.getElementById("agruparPublicacion").addEventListener("change", (e) => 
   localStorage.setItem("tablero_agrupar", e.target.checked ? "si" : "no");
   filtrarYDestildarOcultos();
 });
+document.getElementById("filtroRentab").addEventListener("change", filtrar);
 document.getElementById("ordenarPor").addEventListener("change", () => {
   ordenColumna = null; // elegir un orden del selector suelta el orden por columna
   actualizarIndicadoresOrden();
@@ -1644,6 +1728,7 @@ document.getElementById("btnLimpiarFiltros").addEventListener("click", () => {
   document.getElementById("filtroProveedor").value = "";
   document.getElementById("filtroCategoria").value = "";
   document.getElementById("filtroCantidad").value = "";
+  document.getElementById("filtroRentab").value = "";
   ordenColumna = null;
   document.getElementById("ordenarPor").value = "sugerido";
   actualizarIndicadoresOrden();

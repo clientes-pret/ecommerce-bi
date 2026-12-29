@@ -196,7 +196,7 @@ async function getProductos(url: URL) {
   // Las 4 consultas son independientes entre sí — antes `productos` se
   // esperaba sola y recién después arrancaban las otras tres en paralelo,
   // sumando el tiempo de ambas etapas en vez de superponerlas.
-  const [productos, calculos, snapshots, abiertos, depositoVivo, fullVivo] = await Promise.all([
+  const [productos, calculos, snapshots, abiertos, depositoVivo, fullVivo, rentabilidad] = await Promise.all([
     selectAll("repo_productos", (q) =>
       soloDescontinuados ? q.eq("descontinuado", true) : q.eq("descontinuado", false)
     ),
@@ -205,6 +205,7 @@ async function getProductos(url: URL) {
     pedidosAbiertosPorSku(),
     vivoPorSku<Deposito>("repo_stock_vivo"),
     vivoPorSku<Full>("repo_full_vivo"),
+    vivoPorSku<Record<string, unknown>>("repo_rentabilidad"), // si falla, el tablero sigue sin esa columna
   ]);
   const hoy = hoyArgentina();
 
@@ -224,6 +225,7 @@ async function getProductos(url: URL) {
       stock_actualizado_at: snap.captured_at ?? null,
       destinos_ya_solicitados: Array.from(new Set((abiertos.get(p.sku as string) ?? []).map((x) => x.destino))),
       pedidos_abiertos: abiertos.get(p.sku as string) ?? [],
+      rentabilidad: rentabilidad.get(normSku(p.sku)) ?? null,
     };
     return aplicarVivo(fila, depositoVivo.get(normSku(p.sku)), fullVivo.get(normSku(p.sku)), hoy) as typeof fila;
   });
