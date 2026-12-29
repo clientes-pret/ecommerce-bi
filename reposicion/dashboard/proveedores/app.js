@@ -233,7 +233,7 @@ export function navReposicion(perfil, activa) {
     '<div class="links">' + it('../inicio.html', '← Inicio', 'portada') + it('../hoy.html', 'Qué hacer hoy', 'hoy') +
     grupo('tablero', 'Tablero', [['../index.html', 'Todos los productos', 'tablero'], ['../index.html?vista=estrella', 'Productos estrella', 'estrella']]) +
     grupo('pedidos', 'Pedidos', [['../pedido.html', carrito ? `Carrito (${carrito})` : 'Carrito', 'pedido'], ['../historial_pedidos.html', 'Pedidos hechos', 'pedidos'], ['pendientes.html', 'Faltante por proveedor', 'pendientes'], ['fechas.html', 'Fechas de entrega', 'fechas']]) +
-    grupo('stock', 'Stock', [['ingresos.html', 'Ingresos recibidos', 'ingresos'], ['stock.html', 'Análisis de stock', 'stock'], ['../analisis_stock.html', 'Stock por categoría', 'analisis'], ['../historial_quiebres.html', 'Quiebres', 'quiebres']]) +
+    grupo('stock', 'Stock', [['llegadas.html', 'Recepción', 'llegadas'], ['ingresos.html', 'Ingresos recibidos', 'ingresos'], ['stock.html', 'Análisis de stock', 'stock'], ['../analisis_stock.html', 'Stock por categoría', 'analisis'], ['../historial_quiebres.html', 'Quiebres', 'quiebres']]) +
     it('../armado.html', 'Armado de pedidos', 'armado') +
     '<span class="sp"></span></div>' +
     `<div class="usuario"><span>${esc(perfil.nombre)}</span><a href="#" id="salir">Salir</a></div>`;

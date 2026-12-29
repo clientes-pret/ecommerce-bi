@@ -24,7 +24,7 @@ export const esTotal = (p) => p?.rol === 'dueno' || p?.rol === 'admin';
 export const puede = (p, sistema) => !!p && (esTotal(p) || (!!sistema && !!p.sistemas?.includes(sistema)));
 
 // Páginas de proveedores/ que son de Reposición; las demás de esa carpeta son de Gestión.
-const DE_REPOSICION = ['pendientes', 'fechas', 'confirmar', 'ingresos', 'stock'];
+const DE_REPOSICION = ['pendientes', 'fechas', 'confirmar', 'llegadas', 'ingresos', 'stock'];
 
 // Sistema al que pertenece una página (por su ruta). null = solo dueño y administradores.
 export function sistemaDePagina(ruta) {

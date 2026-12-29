@@ -1,5 +1,5 @@
 // Pasar productos a otro proveedor. Lo usan "Faltante por proveedor" y "Fechas de entrega".
-import { sb, $, esc } from './app.js?v=20261204n';
+import { sb, $, esc } from './app.js?v=20261229r';
 
 const num = (n) => Number(n || 0).toLocaleString('es-AR');
 const nombreDe = (f) => [f.nombre, f.color].filter(Boolean).join(' · ');

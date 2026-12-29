@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <link rel="icon" type="image/png" sizes="32x32" href="../assets/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="../assets/icon-192.png">
+  <link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Recepción de mercadería · Reposición</title>
+  <meta name="theme-color" content="#F5F4F0">
+  <link rel="stylesheet" href="estilo.css?v=13">
+  <style>
+    .barra { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 16px; }
+    .barra input[type=search] { flex: 1 1 200px; max-width: 320px; }
+    .barra label { display: inline-flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; min-height: 44px; cursor: pointer; }
+    .ing h2 { margin: 0; } .ing .quien { font-size: 13px; color: var(--muted); margin-top: 4px; }
+    .ing .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .ing table { min-width: 720px; }
+    .nota-fila { font-size: 12px; color: var(--muted); }
+    .ing td .mas { color: var(--warn); font-weight: 600; } .ing td .menos { color: var(--bad); font-weight: 600; }
+    .ing .pie { padding: 10px 24px 14px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .ing .pie[hidden] { display: none; }
+    .ing details { padding: 12px 24px 10px; font-size: 14px; } .ing summary { cursor: pointer; font-weight: 600; min-height: 32px; }
+    .ing details ul { margin: 8px 0 0; padding-left: 18px; } .ing details li { margin: 3px 0; }
+    @media (max-width: 760px) { .ing .pie, .ing details { padding-left: 16px; padding-right: 16px; } }
+  </style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<script type="module">
+import { sb, $, $$, esc, guard, navReposicion, qs, fecha, hoy } from './app.js?v=20261229r';
+import { comparar, ALERTAS } from './recepcion-calc.js';
+const perfil = await guard();
+navReposicion(perfil, 'llegadas');
+
+const num = (v) => Number(v || 0).toLocaleString('es-AR');
+const pl = (n, uno, varios) => `${num(n)} ${n === 1 ? uno : varios}`;
+const TEXTO = {
+  no_pedido: ['bad', 'No estaba pedido'], de_mas: ['warn', 'Llegó de más'], de_menos: ['bad', 'Llegó de menos'],
+  sin_sku: ['warn', 'Producto nuevo, sin SKU'], bultos: ['', 'Pedido en bultos'], completado: ['ok', 'Completado después'],
+  dif_chica: ['', 'Diferencia chica'], ok: ['ok', 'Coincide'],
+};
+const ORDEN = [...ALERTAS, 'completado', 'bultos', 'dif_chica', 'ok'];
+const FILAS = 12; // las que se ven sin desplegar
+const vista = { dias: 30, tipo: '', q: '', abiertos: new Set() };
+let todos = [];
+
+async function cargar() {
+  const { data, error } = await sb.rpc('repo_recepcion_app');
+  if (error) throw error;
+  todos = comparar(data);
+}
+
+const diaAR = (ts) => new Date(ts).toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
+const horaAR = (ts) => new Date(ts).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Argentina/Buenos_Aires' });
+const enPeriodo = (i) => !vista.dias || (Date.parse(hoy()) - Date.parse(diaAR(i.creado_at))) / 864e5 < vista.dias;
+
+function pantalla() {
+  $('#app').innerHTML = `<div class="cabecera"><div><h1>Recepción de mercadería</h1><p>Lo que se cuenta en la app de Ingreso, comparado con lo que estaba pedido ese día.</p></div></div>
+  <div class="centro-comando compacto" id="kpis"></div>
+  <div class="barra">
+    <div class="seg" role="group" aria-label="Período">${[[7, '7 días'], [30, '30 días'], [0, 'Todo']].map(([v, t]) => `<button type="button" data-dias="${v}" aria-pressed="${vista.dias === v}">${t}</button>`).join('')}</div>
+    <select id="fTipo" aria-label="Qué mostrar" style="width:auto">${[['', 'Todo lo que entró'], ['alertas', 'Solo alertas'], ...ALERTAS.map((a) => [a, TEXTO[a][1]])].map(([v, t]) => `<option value="${v}" ${v === vista.tipo ? 'selected' : ''}>${t}</option>`).join('')}</select>
+    <input type="search" id="fQ" placeholder="Producto, SKU u OC…" aria-label="Buscar" value="${esc(vista.q)}">
+  </div>
+  <div id="lista"></div>
+  <p class="muted small">Alerta cuando la diferencia es de 20 % o más y de al menos 2 unidades; las más chicas se muestran sin alertar. Acá no se marca nada como recibido: la entrega de un pedido se carga en <a href="pendientes.html">Faltante por proveedor</a>.</p>`;
+  $$('[data-dias]').forEach((b) => (b.onclick = () => { vista.dias = Number(b.dataset.dias); pantalla(); }));
+  $('#fTipo').onchange = (e) => { vista.tipo = e.target.value; lista(); };
+  let t; $('#fQ').oninput = (e) => { clearTimeout(t); t = setTimeout(() => { vista.q = e.target.value; lista(); }, 200); };
+  kpis(); lista();
+}
+
+function kpis() {
+  const is = todos.filter(enPeriodo), suma = (a) => is.reduce((s, i) => s + i.alertas[a], 0);
+  const u = is.reduce((s, i) => s + i.unidades, 0), sinSku = suma('sin_sku');
+  const tarjeta = (t, n, sub, alerta) => `<div class="cc-card ${alerta && n ? 'alerta' : ''}"><div class="cc-label">${t}</div><div class="cc-valor">${num(n)}</div><div class="cc-sub">${sub}</div></div>`;
+  $('#kpis').innerHTML = tarjeta('Ingresos', is.length, pl(u, 'unidad contada', 'unidades contadas'))
+    + tarjeta('No estaba pedido', suma('no_pedido'), 'productos', true)
+    + tarjeta('Llegó de más', suma('de_mas'), 'productos', true)
+    + tarjeta('Llegó de menos', suma('de_menos'), 'productos', true)
+    + (sinSku ? tarjeta('Producto nuevo, sin SKU', sinSku, 'no se pueden comparar', true) : '');
+}
+
+function coincide(f) {
+  if (vista.tipo === 'alertas' ? !ALERTAS.includes(f.estado) : vista.tipo && f.estado !== vista.tipo) return false;
+  const q = vista.q.trim().toLowerCase();
+  return !q || `${f.clave || ''} ${f.nombre} ${f.variante || ''} ${f.ocs.map((o) => 'oc ' + o.oc).join(' ')}`.toLowerCase().includes(q);
+}
+
+function fila(f) {
+  const [cls, txt] = TEXTO[f.estado];
+  const notas = [];
+  if (f.estado === 'no_pedido' && f.despues.length) notas.push(`Se pidió después: OC ${f.despues.join(', ')}`);
+  if (f.estado === 'de_mas' && !f.esperado) notas.push('Ya había llegado todo lo pedido');
+  for (const i of f.items) {
+    if (i.estado === 'pendiente_alta') notas.push('Falta crearlo en Ecomm-App');
+    if (i.estado === 'error' || i.estado === 'a_revisar') notas.push(`No se sumó al stock${i.detalle ? ': ' + i.detalle : ''}`);
+    if (i.estado === 'a_cargar') notas.push('Todavía no se sumó al stock');
+  }
+  const dif = !f.dif ? '' : `<span class="${ALERTAS.includes(f.estado) ? (f.dif > 0 ? 'mas' : 'menos') : 'muted'}">${f.dif > 0 ? '+' : '−'}${num(Math.abs(f.dif))}</span>`;
+  return `<tr><td><div class="prod">${esc([f.nombre, f.variante].filter(Boolean).join(' · '))}</div><div class="nota-fila">${esc([f.clave || 'Sin SKU', f.proveedor].filter(Boolean).join(' · '))}</div>${[...new Set(notas)].map((n) => `<div class="nota-fila warn-t">${esc(n)}</div>`).join('')}</td>
+    <td class="r num">${num(f.cantidad)}</td><td class="r num">${f.esperado == null ? '—' : num(f.esperado)}</td><td class="r num">${dif}</td>
+    <td>${f.ocs.map((o) => `<div class="nota-fila">OC ${o.oc} · ${esc(o.proveedor)}<br>${fecha(diaAR(o.desde))}</div>`).join('') || '—'}</td>
+    <td><span class="chip ${cls}">${txt}</span></td></tr>`;
+}
+
+function tarjeta(i, filas) {
+  const abierto = vista.abiertos.has(i.id) || !!vista.q.trim();
+  const orden = [...filas].sort((a, b) => ORDEN.indexOf(a.estado) - ORDEN.indexOf(b.estado) || a.nombre.localeCompare(b.nombre, 'es') || (a.clave || '').localeCompare(b.clave || ''));
+  const chips = ALERTAS.filter((a) => i.alertas[a]).map((a) => `<span class="chip ${TEXTO[a][0]}">${TEXTO[a][1]}: ${num(i.alertas[a])}</span>`).join('') || '<span class="chip ok">Sin alertas</span>';
+  const porOc = i.faltan.reduce((m, f) => { (m[f.oc] ||= []).push(f); return m; }, {});
+  return `<section class="card tabla ing"><div class="cab"><div><h2>${fecha(diaAR(i.creado_at))} · ${horaAR(i.creado_at)} h</h2>
+      <div class="quien">Cargó ${esc(i.quien)} · ${i.proveedor ? esc(i.proveedor) : 'sin proveedor anotado'} · ${pl(i.filas.length, 'producto', 'productos')} · ${pl(i.unidades, 'unidad', 'unidades')}</div></div>
+      <div class="chips">${chips}${i.fotos?.length ? `<button type="button" class="btn sm" data-fotos="${i.id}">Ver remito (${i.fotos.length})</button>` : ''}</div></div>
+    <div class="pie" id="fotos-${i.id}" hidden></div>
+    <div class="scroll"><table><thead><tr><th scope="col">Producto</th><th scope="col" class="r">Entró</th><th scope="col" class="r">Se esperaba</th><th scope="col" class="r">Diferencia</th><th scope="col">Pedido</th><th scope="col">Resultado</th></tr></thead>
+      <tbody>${(abierto ? orden : orden.slice(0, FILAS)).map(fila).join('')}</tbody></table></div>
+    ${!abierto && orden.length > FILAS ? `<div class="pie"><button type="button" class="btn sm" data-mas="${i.id}">Ver los ${orden.length} productos</button></div>` : ''}
+    ${vista.tipo || vista.q.trim() ? '' : Object.entries(porOc).map(([oc, fs]) => `<details><summary>De la OC ${oc} todavía no llegó: ${pl(fs.length, 'producto', 'productos')}, ${pl(fs.reduce((s, f) => s + f.unidades, 0), 'unidad', 'unidades')}</summary><ul>${fs.map((f) => `<li>${esc(f.nombre || f.clave)} <span class="muted">${esc(f.clave)}</span> — ${num(f.unidades)}</li>`).join('')}</ul></details>`).join('')}
+  </section>`;
+}
+
+function lista() {
+  const vis = todos.filter(enPeriodo).map((i) => [i, i.filas.filter(coincide)]).filter(([, fs]) => fs.length);
+  $('#lista').innerHTML = vis.map(([i, fs]) => tarjeta(i, fs)).join('') || `<section class="card"><p class="muted" style="margin:0">${todos.length ? 'No hay ingresos con ese filtro.' : 'Todavía no se cargó ningún ingreso en la app.'}</p></section>`;
+  $$('[data-mas]').forEach((b) => (b.onclick = () => { vista.abiertos.add(Number(b.dataset.mas)); lista(); }));
+  $$('[data-fotos]').forEach((b) => (b.onclick = () => fotos(Number(b.dataset.fotos), b)));
+}
+
+async function fotos(id, b) {
+  const caja = $(`#fotos-${id}`);
+  if (!caja.hidden) { caja.hidden = true; return; }
+  b.disabled = true;
+  const { data, error } = await sb.storage.from('ingreso-fotos').createSignedUrls(todos.find((i) => i.id === id).fotos, 3600);
+  b.disabled = false; caja.hidden = false;
+  const us = (data || []).filter((x) => x.signedUrl);
+  caja.innerHTML = error || !us.length ? '<span class="err">No se pudieron abrir las fotos.</span>'
+    : us.map((x, n) => `<a href="${esc(x.signedUrl)}" target="_blank" rel="noopener"><img src="${esc(x.signedUrl)}" alt="Remito, hoja ${n + 1}" style="height:140px;border-radius:8px;border:1px solid var(--line)"></a>`).join('');
+}
+
+$('#app').innerHTML = '<p class="muted"><span class="spin"></span> Cargando ingresos…</p>';
+try {
+  await cargar();
+  vista.q = qs('q') || '';
+  pantalla();
+} catch (e) { $('#app').innerHTML = `<p class="err">No pude cargar los ingresos: ${esc(e.message)}</p>`; }
+</script>
+</body>
+</html>

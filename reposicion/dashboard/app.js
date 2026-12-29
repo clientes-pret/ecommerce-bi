@@ -333,6 +333,7 @@ const NAV_MENU = [
     { href: "proveedores/fechas.html", label: "Fechas de entrega", key: "fechas" },
   ] },
   { id: "stock", label: "Stock", items: [
+    { href: "proveedores/llegadas.html", label: "Recepción", key: "llegadas" },
     { href: "proveedores/ingresos.html", label: "Ingresos recibidos", key: "ingresos" },
     { href: "proveedores/stock.html", label: "Análisis de stock", key: "stock" },
     { href: "analisis_stock.html", label: "Stock por categoría", key: "analisis" },
