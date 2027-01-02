@@ -27,7 +27,7 @@ export function vivoTN(o: {
   return {
     orden: { status: o.status === "cancelled" ? "cancelled" : (o.status ?? null), pack_id: null, comprador: o.customer?.name ?? null },
     envio: {
-      status: o.status === "cancelled" ? "cancelled" : salio ? "shipped" : "ready_to_ship", substatus: null, logistic_type: "tiendanube",
+      status: o.status === "cancelled" ? "cancelled" : o.shipping_status === "delivered" ? "delivered" : salio ? "shipped" : "ready_to_ship", substatus: null, logistic_type: "tiendanube",
       tracking: o.shipping_tracking_number || null, metodo: o.shipping_option || null,
     },
     envio_leido: true,

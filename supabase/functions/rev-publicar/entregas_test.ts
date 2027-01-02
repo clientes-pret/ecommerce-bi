@@ -45,3 +45,10 @@ Deno.test("ventas de Tienda Nube: número #, comprador y si ya salió", () => {
   const dos = armarPaquetes([fila({ ml_order_id: 1042 }), fila({ canal: "tn", tn_numero: 1042, ml_order_id: 1600000002 })], new Map());
   assertEquals(dos.length, 2);
 });
+
+Deno.test("Tienda Nube: entregada se distingue de despachada, y para Entregas las dos ya salieron", () => {
+  const entregada = vivoTN({ status: "closed", shipping_status: "delivered" });
+  assertEquals(entregada?.envio?.status, "delivered");
+  assertEquals(vivoTN({ status: "open", shipping_status: "fulfilled" })?.envio?.status, "shipped");
+  assertEquals(claseEntrega(fila({ canal: "tn" }), entregada), "salio");
+});

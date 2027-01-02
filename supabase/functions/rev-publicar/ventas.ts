@@ -4,6 +4,7 @@
 // (MLA) y SKU, el estado de la orden y del envío leídos en vivo de Mercado Libre, y la etiqueta de envío en PDF.
 //   - Revendedor: ve solo las suyas.
 //   - Admin/dueño del panel: ve las de todos (y puede filtrar por revendedor). La etiqueta la imprime quien despacha.
+// Las ventas de Tienda Nube (canal "tn", 2/1/2027) se leen de la tienda del revendedor y nunca ofrecen etiqueta.
 // Solo LEE en Mercado Libre, con el acceso de cada revendedor. Pedir la etiqueta hace que ML la marque como impresa
 // (pasa de "lista para imprimir" a "impresa"): es lo mismo que imprimirla desde Mercado Libre.
 
@@ -11,6 +12,7 @@ import { COLUMNAS_REVENDEDOR, ML_API, mlGet, type Revendedor, tokenValido, USER_
 import { supabase } from "./nucleo.ts";
 import { etiquetaDisponible, periodo } from "./logic.ts";
 import { leerPaginado } from "../_shared/paginar.ts";
+import { leerVivoTN } from "./tn_vivo.ts";
 
 /** soloVentas: equipo con el sistema «Revendedores: solo ventas» — ve todas las ventas y etiquetas, nada más. */
 export interface Quien { rev: Revendedor | null; admin: boolean; soloVentas?: boolean }
@@ -23,6 +25,7 @@ interface FilaOrden {
   id: number; revendedor_id: number; ml_order_id: number; ml_item_id: string | null; sku: string; cantidad: number;
   precio_unitario: number | null; estado: string; despachada: boolean | null; reposicion: string | null; devolucion: unknown; creado_at: string;
   descontado_at: string | null; repuesto_at: string | null; detalle: string | null;
+  canal: string | null; tn_numero: number | null; tn_store_id: number | null;
 }
 interface OrdenML { id: number; status?: string; date_created?: string; pack_id?: number | null; shipping?: { id?: number | null } | null; buyer?: { nickname?: string } | null }
 interface FechaML { date?: string | null }
@@ -67,7 +70,7 @@ export async function listarVentas(q: Quien, b: Record<string, unknown>) {
   if (!per) throw new Error("El período no es válido (máximo un año, y la fecha de inicio antes que la de fin).");
   const consulta = (desde: number, hasta: number) => {
     const c = supabase.from("rev_ordenes")
-      .select("id,revendedor_id,ml_order_id,ml_item_id,sku,cantidad,precio_unitario,estado,despachada,reposicion,devolucion,descontado_at,repuesto_at,detalle,creado_at")
+      .select("id,revendedor_id,ml_order_id,ml_item_id,sku,cantidad,precio_unitario,estado,despachada,reposicion,devolucion,descontado_at,repuesto_at,detalle,creado_at,canal,tn_numero,tn_store_id")
       .gte("creado_at", `${per.desde}T00:00:00-03:00`).lte("creado_at", `${per.hasta}T23:59:59.999-03:00`)
       .order("creado_at", { ascending: false }).order("id").range(desde, hasta);
     if (!q.admin) return c.eq("revendedor_id", q.rev!.id);
@@ -92,10 +95,10 @@ export async function listarVentas(q: Quien, b: Record<string, unknown>) {
     for (const t of (ti ?? []) as { sku: string; titulo: string }[]) titulos.set(t.sku, t.titulo);
   }
 
-  // Una venta = una orden de ML (puede tener varias líneas/SKU).
-  const ordenes = new Map<number, { ml_order_id: number; revendedor_id: number; fecha: string; estado: string; despachada: boolean | null; reposicion: string | null; devolucion: unknown; descontado_at: string | null; repuesto_at: string | null; detalle: string | null; lineas: Record<string, unknown>[] }>();
+  // Una venta = una orden de ML o de Tienda Nube (puede tener varias líneas/SKU).
+  const ordenes = new Map<number, { canal: "ml" | "tn"; tn_numero: number | null; tn_store_id: number | null; ml_order_id: number; revendedor_id: number; fecha: string; estado: string; despachada: boolean | null; reposicion: string | null; devolucion: unknown; descontado_at: string | null; repuesto_at: string | null; detalle: string | null; lineas: Record<string, unknown>[] }>();
   for (const f of filas) {
-    if (!ordenes.has(f.ml_order_id)) ordenes.set(f.ml_order_id, { ml_order_id: f.ml_order_id, revendedor_id: f.revendedor_id, fecha: f.creado_at, estado: f.estado, despachada: f.despachada, reposicion: f.reposicion, devolucion: f.devolucion, descontado_at: f.descontado_at, repuesto_at: f.repuesto_at, detalle: f.detalle, lineas: [] });
+    if (!ordenes.has(f.ml_order_id)) ordenes.set(f.ml_order_id, { canal: f.canal === "tn" ? "tn" : "ml", tn_numero: f.tn_numero, tn_store_id: f.tn_store_id, ml_order_id: f.ml_order_id, revendedor_id: f.revendedor_id, fecha: f.creado_at, estado: f.estado, despachada: f.despachada, reposicion: f.reposicion, devolucion: f.devolucion, descontado_at: f.descontado_at, repuesto_at: f.repuesto_at, detalle: f.detalle, lineas: [] });
     ordenes.get(f.ml_order_id)!.lineas.push({ sku: f.sku, ml_item_id: f.ml_item_id, cantidad: f.cantidad, precio_unitario: f.precio_unitario, titulo: titulos.get(f.sku) ?? null });
   }
 
@@ -106,7 +109,10 @@ export async function listarVentas(q: Quien, b: Record<string, unknown>) {
     return tokens.get(id);
   };
   const lista = [...ordenes.values()];
-  const vivo = await enLotes(lista.slice(0, MAX_ORDENES_EN_VIVO), 8, async (o) => {
+  const recientes = lista.slice(0, MAX_ORDENES_EN_VIVO);
+  const vivoTN = await leerVivoTN(recientes.filter((o) => o.canal === "tn"));
+  const vivo = await enLotes(recientes, 8, async (o) => {
+    if (o.canal === "tn") return null; // su número no existe en Mercado Libre
     const tok = await tokenDe(o.revendedor_id);
     if (!tok) return null;
     const ord = (await mlGet<OrdenML>(tok, `/orders/${o.ml_order_id}`)).body;
@@ -120,11 +126,18 @@ export async function listarVentas(q: Quien, b: Record<string, unknown>) {
   return {
     ventas: lista.map((o, i) => {
       const v = vivo[i] ?? null;
-      return {
+      const base = {
         ...o,
         revendedor: revs.get(o.revendedor_id)?.nickname ?? null,
         descuento_manual: manual.has(o.revendedor_id),
         sistema_mixto: mixtos.has(o.revendedor_id),
+      };
+      if (o.canal === "tn") {
+        const t = vivoTN.get(o.ml_order_id) ?? null;
+        return { ...base, en_vivo: !!t, orden_ml: t?.orden ?? null, envio: t?.envio ?? null, etiqueta: false };
+      }
+      return {
+        ...base,
         en_vivo: !!v,
         orden_ml: v?.ord ? { status: v.ord.status, pack_id: v.ord.pack_id ?? null, comprador: v.ord.buyer?.nickname ?? null } : null,
         envio: v?.env ? { id: v.env.id, status: v.env.status, substatus: v.env.substatus ?? null, logistic_type: v.env.logistic_type ?? null, tracking: v.env.tracking_number ?? null, fechas: fechasEnvio(v.env, v.limite) } : null,
@@ -144,12 +157,13 @@ export async function etiquetas(q: Quien, b: Record<string, unknown>): Promise<R
   const ids = Array.isArray(b.ordenes) ? [...new Set(b.ordenes.map(Number).filter(Number.isFinite))] : [];
   if (!ids.length) return { error: "Elegí al menos una venta." };
   if (ids.length > MAX_ETIQUETAS) return { error: `Son ${ids.length}; el máximo por vez es ${MAX_ETIQUETAS}.` };
-  let consulta = supabase.from("rev_ordenes").select("ml_order_id,revendedor_id").in("ml_order_id", ids);
+  let consulta = supabase.from("rev_ordenes").select("ml_order_id,revendedor_id,canal").in("ml_order_id", ids);
   if (!q.admin) consulta = consulta.eq("revendedor_id", q.rev!.id);
   const { data } = await consulta;
   const delRev = new Set(((data ?? []) as { revendedor_id: number }[]).map((r) => r.revendedor_id));
   const encontradas = new Set(((data ?? []) as { ml_order_id: number }[]).map((r) => Number(r.ml_order_id)));
   if (ids.some((i) => !encontradas.has(i))) return { error: "Alguna de las ventas elegidas no es tuya o no está registrada.", status: 403 };
+  if (((data ?? []) as { canal: string | null }[]).some((r) => r.canal === "tn")) return { error: "Las ventas de Tienda Nube no tienen etiqueta de Mercado Libre: se imprime desde la tienda.", status: 409 };
   if (delRev.size !== 1) return { error: "Elegí ventas de un solo revendedor por vez (cada cuenta de Mercado Libre imprime las suyas)." };
   const rev = (await revendedores([...delRev])).get([...delRev][0]) ?? null;
   const { data: mx, error: eMx } = await supabase.from("rev_revendedores").select("sistema_mixto").eq("id", [...delRev][0]).maybeSingle();
