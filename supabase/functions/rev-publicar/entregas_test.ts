@@ -31,11 +31,13 @@ Deno.test("un carrito es un solo paquete y se suma lo que hay que juntar", () =>
 });
 
 Deno.test("ventas de Tienda Nube: número #, comprador y si ya salió", () => {
-  const abierta = vivoTN({ status: "open", shipping_status: "unpacked", shipping_option: "Envío a domicilio", customer: { name: "Ana" } });
-  const salio = vivoTN({ status: "open", shipping_status: "fulfilled", shipping_tracking_number: "TN123" });
+  const abierta = vivoTN({ status: "open", shipping_status: "unpacked", fulfillments: [{ status: "UNPACKED", shipping: { option: { name: "Envío a domicilio" } } }], customer: { name: "Ana" } });
+  const salio = vivoTN({ status: "open", shipping_status: "fulfilled", fulfillments: [{ status: "DISPATCHED", tracking_info: { code: "TN123" } }] });
   const cancelada = vivoTN({ status: "cancelled", shipping_status: "unpacked" });
   const f = fila({ canal: "tn", tn_numero: 1042, ml_order_id: 1600000001, ml_item_id: null });
   assertEquals(claseEntrega(f, abierta), "pendiente");
+  assertEquals(salio?.envio?.tracking, "TN123");
+  assertEquals(vivoTN({ status: "open", shipping_status: "shipped", fulfillments: [{ status: "DELIVERED" }] })?.envio?.status, "delivered");
   assertEquals(claseEntrega(f, salio), "salio");
   assertEquals(claseEntrega(f, cancelada), "cancelada");
   assertEquals(claseEntrega(f, vivoTN(null)), "pendiente"); // sin datos: no se esconde

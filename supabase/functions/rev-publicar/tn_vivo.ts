@@ -5,6 +5,9 @@ import { supabase } from "./nucleo.ts";
 import { type EnVivo, vivoTN } from "./entregas_logic.ts";
 
 const TN_API = "https://api.tiendanube.com/2025-03";
+// Pedir un campo que no existe hace que Tienda Nube responda 500 (2/1/2027: shipping_option y shipping_tracking_number ya no
+// están en la orden; el envío viene en fulfillments). Probar cualquier campo nuevo antes de agregarlo.
+export const CAMPOS_TN = "status,shipping_status,customer,fulfillments";
 const TN_USER_AGENT = "PretAHomeRevendedores (info@pretahome.com)";
 
 /** Las que no se pudieron leer no están en el resultado. */
@@ -21,7 +24,7 @@ export async function leerVivoTN(filas: { ml_order_id: number; tn_store_id?: num
       const tok = tiendas.get(Number(f.tn_store_id));
       if (!tok) return;
       try {
-        const r = await fetch(`${TN_API}/${f.tn_store_id}/orders/${f.ml_order_id}?fields=status,shipping_status,shipping_option,shipping_tracking_number,customer`, {
+        const r = await fetch(`${TN_API}/${f.tn_store_id}/orders/${f.ml_order_id}?fields=${CAMPOS_TN}`, {
           headers: { Authentication: `bearer ${tok}`, "User-Agent": TN_USER_AGENT },
         });
         if (r.ok) { const v = vivoTN(await r.json()); if (v) vivo.set(f.ml_order_id, v); }
