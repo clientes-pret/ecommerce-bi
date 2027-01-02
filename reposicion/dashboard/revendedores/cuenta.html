@@ -165,7 +165,7 @@ $('#tm').addEventListener('click', async (e) => {
   const m = meses.find((x) => x.mes === b.dataset.ocMes), txt = b.textContent, fin = finDeMes(m.mes);
   b.disabled = true; b.textContent = 'Armando…';
   try {
-    const { descargarOC } = await import('./oc-pdf.js?v=2');
+    const { descargarOC } = await import('./oc-pdf.js?v=3');
     await descargarOC({ revendedor: r.nickname, desde: `${m.mes}-01`, hasta: minD(fin, hoyAR), oc: m.oc, mes: m.nombre });
   } catch (err) { alert(err.message); }
   b.disabled = false; b.textContent = txt;
@@ -177,7 +177,7 @@ $('#app').addEventListener('click', async (e) => {
   const k = b.dataset.oc, d = b.dataset.d || k, h = b.dataset.h || sumarDias(k, 6), txt = b.textContent;
   b.disabled = true; b.textContent = 'Armando…';
   try {
-    const { descargarOC } = await import('./oc-pdf.js?v=2');
+    const { descargarOC } = await import('./oc-pdf.js?v=3');
     await descargarOC({ revendedor: r.nickname, desde: d, hasta: h, oc: lineasOC(ventasPer, k, semanaDe) });
   } catch (err) { alert(err.message); }
   b.disabled = false; b.textContent = txt;

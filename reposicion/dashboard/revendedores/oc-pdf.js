@@ -38,7 +38,7 @@ export async function descargarOC({ revendedor, desde, hasta, oc, mes = null }) 
   doc.setFont(undefined, 'bold'); doc.text('Comprador:', X0, 38); doc.setFont(undefined, 'normal'); doc.text(String(revendedor || ''), X0 + 22, 38);
   doc.text(`Emitida: ${new Date().toLocaleDateString('es-AR')}`, X1, 32, { align: 'right' });
   doc.setFontSize(8.5); doc.setTextColor(110);
-  doc.text(`Productos de las ventas confirmadas ${mes ? 'del mes' : 'de esa semana'}, a precio mayorista.`, X0, 45);
+  doc.text(`Productos de las ventas confirmadas ${mes ? 'del mes' : 'de esa semana'}, a precio mayorista. Precios con IVA incluido.`, X0, 45);
   doc.setTextColor(0);
 
   const encabezado = (y) => {
@@ -79,6 +79,7 @@ export async function descargarOC({ revendedor, desde, hasta, oc, mes = null }) 
   doc.setFontSize(12); doc.setFont(undefined, 'bold');
   doc.text('Total', col.precio, y + 2, { align: 'right' }); doc.text(pesos(oc.total), col.sub - 1, y + 2, { align: 'right' });
   doc.setFont(undefined, 'normal');
+  doc.setFontSize(8.5); doc.setTextColor(110); doc.text('IVA incluido', col.sub - 1, y + 7, { align: 'right' }); doc.setTextColor(0);
   if (oc.sinPrecio.length) {
     doc.setFontSize(8.5); doc.setTextColor(150, 80, 0);
     doc.text(`${oc.sinPrecio.length === 1 ? 'Un producto no tiene' : `${oc.sinPrecio.length} productos no tienen`} precio mayorista todavía: no ${oc.sinPrecio.length === 1 ? 'suma' : 'suman'} al total.`, X0, y + 10);
