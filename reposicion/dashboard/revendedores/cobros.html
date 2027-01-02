@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <link rel="icon" type="image/png" sizes="32x32" href="../assets/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="../assets/icon-192.png">
+  <link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cobros · Administración de revendedores</title>
+  <meta name="theme-color" content="#F5F4F0">
+  <link rel="stylesheet" href="../proveedores/estilo.css?v=12">
+  <style>
+    .mes { display: inline-flex; align-items: center; gap: 6px; }
+    .mes select { width: auto; min-width: 190px; font-weight: 600; }
+    .mes .btn { min-width: 44px; padding: 10px 12px; }
+    .acc { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+    .acc .btn { white-space: nowrap; }
+    @media (max-width: 760px) { .acc { justify-content: flex-start; } .mes { width: 100%; } .mes select { flex: 1; min-width: 0; } }
+  </style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<script type="module">
+// Cobros (2/1/2027, pedido del usuario): la orden de compra de cada mes de todos los revendedores y los pagos, en un solo lugar.
+import { sb, $, esc, peso0, num, fecha, hoy, parseMonto, guardRev, navRev, leerRpc, diaAR } from './app.js';
+import { finDeMes, nombreMes } from './cuenta-lib.js?v=2';
+import { armarCuenta, mesesDisponibles, mesInicial, situacion } from './cobros-lib.js';
+
+const sesion = await guardRev(['admin']);
+navRev(sesion, 'cobros');
+$('#app').innerHTML = '<p class="muted"><span class="spin"></span> Cargando los cobros…</p>';
+
+const mesVenta = (ts) => diaAR(ts).slice(0, 7), hoyAR = diaAR(Date.now()), mesActual = hoyAR.slice(0, 7);
+let cuentas = [], pagos = [], mes = null;
+
+// Las ventas se leen de a un revendedor, igual que en su «Mi cuenta»: así la OC da siempre el mismo número.
+async function cargar() {
+  const [res, pag] = await Promise.all([leerRpc('rev_cuenta_resumen'), leerRpc('rev_pagos_listar')]);
+  const con = res.filter((r) => Number(r.ordenes) || pag.some((p) => p.revendedor_id === r.revendedor_id));
+  const ventas = await Promise.all(con.map((r) => leerRpc('rev_ventas', { p_revendedor: r.revendedor_id })));
+  pagos = pag;
+  cuentas = con.map((r, i) => armarCuenta({ id: r.revendedor_id, nombre: r.nickname || `ID ${r.revendedor_id}`, saldo: Number(r.saldo) }, ventas[i], pag.filter((p) => p.revendedor_id === r.revendedor_id), mesVenta));
+}
+try { await cargar(); } catch (e) { $('#app').innerHTML = `<p class="err">No pude cargar los cobros: ${esc(e.message)}</p>`; throw e; }
+
+const meses = mesesDisponibles(cuentas, mesActual);
+mes = mesInicial(meses, mesActual);
+const opciones = cuentas.map((c) => `<option value="${c.id}">${esc(c.nombre)}</option>`).join('');
+
+$('#app').innerHTML = `<div class="cabecera"><div><h1>Cobros</h1><p>La orden de compra de cada mes para facturar y los pagos de los revendedores</p></div>
+  <div class="mes"><button class="btn" id="mAnt" aria-label="Mes anterior">‹</button><select id="mSel" aria-label="Mes">${meses.map((m) => `<option value="${m}">${nombreMes(m)}${m === mesActual ? ' (en curso)' : ''}</option>`).join('')}</select><button class="btn" id="mSig" aria-label="Mes siguiente">›</button></div></div>
+<div id="tarjetas"></div>
+<section class="card tabla"><div class="cab"><div><h2 id="tTit"></h2><span class="muted" id="tSub"></span></div><button class="btn" id="todas"></button></div>
+  <div class="scroll"><table class="apilar" style="min-width:860px"><thead><tr><th scope="col">Revendedor</th><th scope="col" class="r">Unidades</th><th scope="col" class="r">Total de la OC</th><th scope="col">Cobro</th><th scope="col" class="r" title="Todo lo vendido hasta hoy menos todos los pagos">Te debe hoy</th><th scope="col"></th></tr></thead><tbody id="tb"></tbody></table></div></section>
+<section class="card" id="pago" style="scroll-margin-top:12px"><h2 style="margin-top:0">Registrar un pago recibido</h2>
+  <form id="fp"><div class="campos"><div><label for="pRev">Revendedor</label><select id="pRev" required><option value="">Elegí…</option>${opciones}</select></div><div><label for="pFecha">Fecha</label><input id="pFecha" type="date" value="${hoy()}" required></div><div><label for="pMonto">Monto ($)</label><input id="pMonto" inputmode="decimal" placeholder="0" required></div></div>
+  <div id="pAyuda" class="small muted" style="margin-top:8px"></div>
+  <label for="pNota">Nota (opcional)</label><input id="pNota" placeholder="Transferencia, OC Diciembre…">
+  <div class="pie"><span id="pMsg" class="small" role="status"></span><button class="btn primary">Registrar pago</button></div></form></section>
+<section class="card tabla"><div class="cab"><div><h2>Pagos registrados</h2><span class="muted">todos los meses, del más nuevo al más viejo</span></div></div>
+  <div class="scroll"><table class="apilar" style="min-width:620px"><thead><tr><th scope="col">Revendedor</th><th scope="col">Fecha</th><th scope="col" class="r">Monto</th><th scope="col">Nota</th><th scope="col"></th></tr></thead><tbody id="tp"></tbody></table></div></section>`;
+
+const CHIP = { cobrada: () => '<span class="chip ok">Cobrada</span>', parcial: (s) => `<span class="chip warn">Falta ${peso0(s.pendiente)}</span>`, pendiente: () => '<span class="chip bad">Sin cobrar</span>', 'sin-oc': () => '<span class="muted">—</span>' };
+const debe = (n) => (n < 0 ? `${peso0(-n)} a favor` : peso0(n));
+const card = (l, v, s, cls = '') => `<div class="cc-card ${cls}"><div class="cc-label">${l}</div><div class="cc-valor num">${v}</div><div class="cc-sub">${s}</div></div>`;
+let filas = [];
+
+function pintar() {
+  const nom = nombreMes(mes), corto = nom.split(' ')[0], enCurso = mes === mesActual;
+  filas = cuentas.map((c) => ({ c, s: situacion(c, mes) })).sort((a, b) => b.s.total - a.s.total || a.c.nombre.localeCompare(b.c.nombre));
+  const con = filas.filter((f) => f.s.oc), suma = (f) => filas.reduce((t, x) => t + f(x), 0), deuda = suma((x) => x.c.saldo), i = meses.indexOf(mes);
+  $('#mSel').value = mes; $('#mAnt').disabled = i >= meses.length - 1; $('#mSig').disabled = i <= 0;
+  $('#tarjetas').innerHTML = `<div class="centro-comando">
+    ${card(`Total OC ${nom}`, peso0(suma((x) => x.s.total)), `${con.length} ${con.length === 1 ? 'revendedor' : 'revendedores'} · IVA incluido${enCurso ? ' · hasta hoy' : ''}`)}
+    ${card(`Falta cobrar de ${corto}`, peso0(suma((x) => x.s.pendiente)), 'los pagos cubren primero lo más viejo')}
+    ${card('Te deben hoy en total', debe(deuda), 'todos los meses, menos todos los pagos', deuda > 0 ? 'destacada' : '')}</div>`;
+  $('#tTit').textContent = `Órdenes de compra de ${nom}`;
+  $('#tSub').textContent = enCurso ? 'mes en curso, hasta hoy: todavía puede cambiar' : 'ventas confirmadas, a precio mayorista con IVA incluido';
+  $('#todas').textContent = `⬇ Descargar todas (${con.length})`; $('#todas').hidden = con.length < 2;
+  $('#tb').innerHTML = filas.map(({ c, s }) => `<tr><th scope="row" class="tit"><a class="prov" href="cuenta.html?r=${c.id}" title="Ver su cuenta">${esc(c.nombre)}</a>${s.oc?.sinPrecio.length ? `<div class="small warn-t" style="font-weight:400">${s.oc.sinPrecio.length} ${s.oc.sinPrecio.length === 1 ? 'producto sin precio: no suma' : 'productos sin precio: no suman'}</div>` : ''}</th>
+    <td class="r num" data-label="Unidades">${s.oc ? num.format(s.oc.unidades) : '—'}</td><td class="r num" data-label="Total de la OC" style="font-weight:600">${s.oc ? peso0(s.total) : 'Sin ventas'}</td><td data-label="Cobro">${CHIP[s.estado](s)}</td><td class="r num" data-label="Te debe hoy">${debe(c.saldo)}</td>
+    <td class="full"><div class="acc">${s.oc ? `<button class="btn sm" data-oc="${c.id}">⬇ Descargar OC ${corto}</button>` : ''}<button class="btn sm" data-pagar="${c.id}">Registrar pago</button></div></td></tr>`).join('') || '<tr><td colspan="6" class="muted">Todavía no hay ventas.</td></tr>';
+  $('#tp').innerHTML = pagos.map((g) => `<tr><th scope="row" class="tit" style="font-weight:500">${esc(g.nickname)}</th><td data-label="Fecha">${fecha(g.fecha)}</td><td class="r num" data-label="Monto" style="font-weight:600">${peso0(g.monto)}</td><td data-label="Nota">${esc(g.nota || '—')}</td><td class="full"><div class="acc"><button class="btn sm danger" data-del="${g.id}">Borrar</button></div></td></tr>`).join('')
+    || '<tr><td colspan="5" class="muted">Todavía no hay pagos registrados.</td></tr>';
+  ayuda();
+}
+
+// Al elegir revendedor se ofrece lo que falta cobrar de la OC del mes; el monto nunca se completa solo.
+function ayuda() {
+  const f = filas.find((x) => String(x.c.id) === $('#pRev').value);
+  $('#pAyuda').innerHTML = !f ? '' : f.s.pendiente > 0
+    ? `Falta cobrar ${peso0(f.s.pendiente)} de la OC ${f.s.nombre}. <button type="button" class="btn sm" id="pUsar">Usar ese monto</button>`
+    : `No queda nada por cobrar de ${f.s.nombre}. En total debe ${debe(f.c.saldo)}.`;
+  const b = $('#pUsar');
+  if (b) b.onclick = () => { $('#pMonto').value = Math.round(f.s.pendiente); if (!$('#pNota').value) $('#pNota').value = `OC ${f.s.nombre}`; };
+}
+$('#pRev').onchange = ayuda;
+const ir = (m) => { if (m) { mes = m; pintar(); } };
+$('#mSel').onchange = () => ir($('#mSel').value);
+$('#mAnt').onclick = () => ir(meses[meses.indexOf(mes) + 1]);
+$('#mSig').onclick = () => ir(meses[meses.indexOf(mes) - 1]);
+
+async function bajar({ c, s }) {
+  const { descargarOC } = await import('./oc-pdf.js?v=3'), fin = finDeMes(s.mes);
+  await descargarOC({ revendedor: c.nombre, desde: `${s.mes}-01`, hasta: fin < hoyAR ? fin : hoyAR, oc: s.oc, mes: s.nombre });
+}
+async function conBoton(b, tarea) {
+  const txt = b.textContent; b.disabled = true; b.textContent = 'Armando…';
+  try { await tarea(); } catch (e) { alert(e.message); }
+  b.disabled = false; b.textContent = txt;
+}
+$('#todas').onclick = (e) => conBoton(e.currentTarget, async () => {
+  // Una pausa entre archivos: si salen todos juntos, el navegador se queda solo con algunos.
+  for (const f of filas.filter((x) => x.s.oc)) { await bajar(f); await new Promise((ok) => setTimeout(ok, 500)); }
+});
+$('#tb').onclick = (e) => {
+  const oc = e.target.closest('[data-oc]'), pg = e.target.closest('[data-pagar]');
+  if (oc) conBoton(oc, () => bajar(filas.find((f) => String(f.c.id) === oc.dataset.oc)));
+  if (pg) { $('#pRev').value = pg.dataset.pagar; $('#pMonto').value = ''; $('#pNota').value = ''; $('#pMsg').textContent = ''; ayuda(); $('#pago').scrollIntoView({ behavior: 'smooth' }); $('#pMonto').focus({ preventScroll: true }); }
+};
+
+const msg = (t, mal) => { $('#pMsg').className = 'small ' + (mal ? 'err' : 'ok-t'); $('#pMsg').textContent = t; };
+$('#fp').onsubmit = async (e) => {
+  e.preventDefault();
+  const monto = parseMonto($('#pMonto').value), b = $('#fp button.primary');
+  if (!(monto > 0)) return msg('Poné un monto mayor a cero.', true);
+  b.disabled = true;
+  const { error } = await sb.rpc('rev_registrar_pago', { p_revendedor: Number($('#pRev').value), p_fecha: $('#pFecha').value, p_monto: monto, p_nota: $('#pNota').value });
+  b.disabled = false;
+  if (error) return msg(error.message, true);
+  const quien = $('#pRev').selectedOptions[0].textContent;
+  $('#pMonto').value = ''; $('#pNota').value = '';
+  msg(`Pago de ${quien} registrado: ${peso0(monto)}.`);
+  try { await cargar(); pintar(); } catch { msg('El pago quedó registrado. Actualizá la página para ver el saldo nuevo.'); }
+};
+$('#tp').onclick = async (e) => {
+  const b = e.target.closest('[data-del]'); if (!b) return;
+  const g = pagos.find((p) => String(p.id) === b.dataset.del);
+  if (!confirm(`¿Borrar el pago de ${g.nickname} por ${peso0(g.monto)}? Cambia lo que debe.`)) return;
+  b.disabled = true;
+  const { error } = await sb.rpc('rev_borrar_pago', { p_id: g.id });
+  if (error) { b.disabled = false; return alert(error.message); }
+  try { await cargar(); pintar(); } catch { location.reload(); }
+};
+pintar();
+</script>
+</body>
+</html>

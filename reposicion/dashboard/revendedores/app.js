@@ -185,7 +185,7 @@ export function navRev(sesion, activa) {
     '<div class="links">' + (sesion.soloVentas
       ? it('../inicio.html', '← Inicio', 'portada') + it('ventas.html', 'Todas las ventas', 'ventas') + it('entregas.html', 'Entregas del día', 'entregas')
       : admin
-      ? it('../inicio.html', '← Inicio', 'portada') + it('dashboard.html', 'Dashboard', 'dashboard') + GRUPOS_ADMIN.map(grupo).join('')
+      ? it('../inicio.html', '← Inicio', 'portada') + it('dashboard.html', 'Dashboard', 'dashboard') + it('cobros.html', 'Cobros', 'cobros') + GRUPOS_ADMIN.map(grupo).join('')
       : GRUPOS_REV.map(grupo).join('') + it('ventas.html', 'Ventas', 'ventas') + it('cuenta.html', 'Mi cuenta', 'cuenta')) +
     '<span class="sp"></span></div>' +
     `<div class="usuario"><span>${esc(sesion.nombre)}</span><a href="#" id="salir">Salir</a></div>`;

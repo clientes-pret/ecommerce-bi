@@ -35,7 +35,7 @@
 <script type="module">
 // Dashboard del portal de ADMINISTRADOR de revendedores (19/11/2026): cómo va el proyecto. Datos de rev-publicar
 // /admin/resumen; las cuentas (semanas, totales, saldo) en admin-lib.js. En modo prueba las ventas son simuladas.
-import { sb, $, esc, peso0, num, hoy, parseMonto, guardRev, navRev, apiPublicar, leerRpc } from './app.js';
+import { $, esc, peso0, num, guardRev, navRev, apiPublicar, leerRpc } from './app.js';
 import { pintarVentas } from './ventas-consolidadas.js';
 import { agrupar, etiquetaSemana, saldo, semanaDe, totales, ultimasSemanas, diaAR } from './admin-lib.js';
 
@@ -114,11 +114,7 @@ ${prueba ? `<div class="card" style="background:var(--warn-bg)">${enVivo.length
     <tbody>${serie.slice().reverse().map((x) => `<tr><td>${etiquetaSemana(x.k)}</td><td class="r num">${x.ventas}</td><td class="r num">${x.unidades}</td><td class="r num">${peso0(x.costo)}</td><td class="r num">${x.nuestroCosto != null ? peso0(x.nuestroCosto) : '—'}</td><td class="r num">${pctG(x.cp)}</td><td class="r num">${pctG(x.mg)}</td></tr>`).join('')}</tbody></table></div></details>
 </section>
 <div id="ventasRev" style="scroll-margin-top:12px"></div>
-<section class="card"><h2 style="margin-top:0">Registrar un pago recibido</h2>
-  <form id="fp"><label for="pRev">Revendedor</label><select id="pRev" required>${revs.map((r) => `<option value="${r.id}">${esc(r.nickname || 'ID ' + r.id)}</option>`).join('')}</select>
-  <div class="campos"><div><label for="pFecha">Fecha</label><input id="pFecha" type="date" value="${hoy()}" required></div><div><label for="pMonto">Monto ($)</label><input id="pMonto" inputmode="decimal" placeholder="0" required></div></div>
-  <label for="pNota">Nota (opcional)</label><input id="pNota" placeholder="Transferencia, semana del…">
-  <div class="pie"><span id="pMsg" class="small"></span><button class="btn primary">Registrar pago</button></div></form></section>
+<section class="card"><div class="row between wrapRow"><div><h2 style="margin:0">Cobros</h2><span class="muted small">órdenes de compra de cada mes y pagos recibidos</span></div><a class="btn primary" href="cobros.html">Ir a Cobros →</a></div></section>
 <div class="apilado">
   <section class="card tabla"><div class="cab"><div><h2>Revendedores</h2><span class="muted">últimos 30 días</span></div><a class="btn sm" href="admin.html">Administrar →</a></div>
     <div class="scroll"><table class="rank"><thead><tr><th scope="col">Revendedor</th><th scope="col" class="r">Publicaciones</th><th scope="col" class="r">Ventas</th><th scope="col" class="r">Vendido</th><th scope="col" class="r">Te debe</th></tr></thead>
@@ -137,19 +133,10 @@ ${prueba ? `<div class="card" style="background:var(--warn-bg)">${enVivo.length
   }).join('')}<span>Ventas registradas en total: <b>${num.format(tTodo.ventas)}</b></span></div>
 </section>`;
 
-// Ventas por revendedor y pagos recibidos (estaban en Administración; 8/12/2026, pedido del usuario).
+// Ventas por revendedor (los pagos pasaron a cobros.html el 2/1/2027).
 const elegido = new URLSearchParams(location.search).get('r') || '';
 pintarVentas($('#ventasRev'), d, { revSel: elegido, gran: 'semana' });
-if (elegido) { $('#pRev').value = elegido; $('#ventasRev').scrollIntoView(); }
-$('#fp').onsubmit = async (e) => {
-  e.preventDefault();
-  const monto = parseMonto($('#pMonto').value);
-  if (!(monto > 0)) { $('#pMsg').className = 'small err'; $('#pMsg').textContent = 'Poné un monto mayor a cero.'; return; }
-  const { error } = await sb.rpc('rev_registrar_pago', { p_revendedor: Number($('#pRev').value), p_fecha: $('#pFecha').value, p_monto: monto, p_nota: $('#pNota').value });
-  $('#pMsg').className = 'small ' + (error ? 'err' : 'ok-t');
-  $('#pMsg').textContent = error ? error.message : 'Pago registrado.';
-  if (!error) setTimeout(() => location.reload(), 600);
-};
+if (elegido) $('#ventasRev').scrollIntoView();
 
 // Gráfico: facturación en barras (eje $ a la izquierda) y los dos márgenes en líneas (eje % a la derecha). Se dibuja
 // al ancho real de la pantalla, así las letras quedan siempre del mismo tamaño (antes el SVG se estiraba y los números
