@@ -25,3 +25,16 @@ Deno.test('lineasOC: agrupa por producto y precio, solo confirmadas de esa seman
   igual(r.lineas.map((l) => [l.sku, l.cantidad, l.precio, l.subtotal]), [['A', 1, 500, 500], ['B', 3, 1000, 3000], ['B', 1, 1200, 1200]]);
   igual([r.unidades, r.total, r.sinPrecio.length, r.sinPrecio[0].cantidad], [5, 4700, 1, 3]);
 });
+
+Deno.test("mesesOC: una orden por mes, del más nuevo al más viejo, con el total de las ventas confirmadas", async () => {
+  const { mesesOC, finDeMes } = await import("../../dashboard/revendedores/cuenta-lib.js");
+  const v = (creado_at, sku, cantidad, precio_mayorista, estado = "descontada") => ({ creado_at, sku, titulo: sku, cantidad, precio_mayorista, estado });
+  const m = mesesOC([
+    v("2026-11-30", "A", 1, 100), v("2026-12-01", "A", 2, 100), v("2026-12-31", "A", 1, 100), v("2026-12-15", "A", 1, 120),
+    v("2026-12-10", "B", 3, null), v("2026-12-10", "C", 9, 50, "cancelada"), v("2027-01-01", "C", 1, 50),
+  ], (d) => d.slice(0, 7));
+  if (m.map((x) => x.nombre).join() !== "Enero 2027,Diciembre 2026,Noviembre 2026") throw new Error("meses: " + m.map((x) => x.nombre));
+  const dic = m[1].oc;
+  if (dic.total !== 420 || dic.unidades !== 4 || dic.lineas.length !== 2 || dic.sinPrecio.length !== 1) throw new Error(JSON.stringify(dic));
+  if (finDeMes("2026-12") !== "2026-12-31" || finDeMes("2028-02") !== "2028-02-29") throw new Error("fin de mes");
+});

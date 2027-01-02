@@ -1,4 +1,4 @@
-// reposicion/dashboard/revendedores/oc-pdf.js — PDF de la orden de compra semanal de un revendedor («Mi cuenta»).
+// reposicion/dashboard/revendedores/oc-pdf.js — PDF de la orden de compra (de una semana o de un mes) de un revendedor («Mi cuenta»).
 // Carga jsPDF y el logo recién al descargar (la página no los necesita para mostrarse).
 
 const JSPDF = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
@@ -16,8 +16,8 @@ function cargarScript(src) {
 const pesos = (n) => '$ ' + new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 }).format(Math.round(n));
 const dma = (iso) => { const [a, m, d] = iso.slice(0, 10).split('-'); return `${d}/${m}/${a}`; };
 
-/** `oc` = lineasOC(...) de cuenta-lib.js; `desde`/`hasta` = lunes y domingo (YYYY-MM-DD). */
-export async function descargarOC({ revendedor, desde, hasta, oc }) {
+/** `oc` = lineasOC(...) de cuenta-lib.js; `desde`/`hasta` = primer y último día (YYYY-MM-DD). `mes` («Diciembre 2026») = orden mensual. */
+export async function descargarOC({ revendedor, desde, hasta, oc, mes = null }) {
   await cargarScript(JSPDF);
   await cargarScript(LOGO);
   // eslint-disable-next-line no-undef
@@ -29,16 +29,16 @@ export async function descargarOC({ revendedor, desde, hasta, oc }) {
 
   if (logo) doc.addImage(logo, 'PNG', X0, 10, 50, 8.63);
   doc.setFontSize(16); doc.setFont(undefined, 'bold');
-  doc.text('Orden de compra', X1, 16, { align: 'right' });
+  doc.text(mes ? `OC ${mes}` : 'Orden de compra', X1, 16, { align: 'right' });
   doc.setFontSize(10); doc.setFont(undefined, 'normal');
-  doc.text(`Semana del ${dma(desde)} al ${dma(hasta)}`, X1, 22, { align: 'right' });
+  doc.text(`${mes ? 'Del' : 'Semana del'} ${dma(desde)} al ${dma(hasta)}`, X1, 22, { align: 'right' });
 
   doc.setFontSize(10);
   doc.setFont(undefined, 'bold'); doc.text('Proveedor:', X0, 32); doc.setFont(undefined, 'normal'); doc.text('Pret a Home', X0 + 22, 32);
   doc.setFont(undefined, 'bold'); doc.text('Comprador:', X0, 38); doc.setFont(undefined, 'normal'); doc.text(String(revendedor || ''), X0 + 22, 38);
   doc.text(`Emitida: ${new Date().toLocaleDateString('es-AR')}`, X1, 32, { align: 'right' });
   doc.setFontSize(8.5); doc.setTextColor(110);
-  doc.text('Productos vendidos y confirmados en Mercado Libre esa semana, a precio mayorista.', X0, 45);
+  doc.text(`Productos de las ventas confirmadas ${mes ? 'del mes' : 'de esa semana'}, a precio mayorista.`, X0, 45);
   doc.setTextColor(0);
 
   const encabezado = (y) => {
@@ -81,11 +81,12 @@ export async function descargarOC({ revendedor, desde, hasta, oc }) {
   doc.setFont(undefined, 'normal');
   if (oc.sinPrecio.length) {
     doc.setFontSize(8.5); doc.setTextColor(150, 80, 0);
-    doc.text(`${oc.sinPrecio.length === 1 ? 'Un producto no tiene' : `${oc.sinPrecio.length} productos no tienen`} precio mayorista todavía: no suman al total.`, X0, y + 10);
+    doc.text(`${oc.sinPrecio.length === 1 ? 'Un producto no tiene' : `${oc.sinPrecio.length} productos no tienen`} precio mayorista todavía: no ${oc.sinPrecio.length === 1 ? 'suma' : 'suman'} al total.`, X0, y + 10);
     doc.setTextColor(0);
   }
   const paginas = doc.getNumberOfPages();
   for (let i = 1; i <= paginas; i++) { doc.setPage(i); doc.setFontSize(8); doc.setTextColor(140); doc.text(`Página ${i} de ${paginas}`, X1, 290, { align: 'right' }); doc.setTextColor(0); }
-  const nombre = `OC ${String(revendedor || '').replace(/[^\w-]+/g, '')} ${desde}.pdf`.replace(/\s+/g, ' ');
+  const quien = String(revendedor || '').replace(/[^\w-]+/g, '');
+  const nombre = (mes ? `OC ${mes} ${quien}.pdf` : `OC ${quien} ${desde}.pdf`).replace(/\s+/g, ' ');
   doc.save(nombre);
 }

@@ -31,7 +31,7 @@
 <div class="wrap" id="app"></div>
 <script type="module">
 import { sb, $, $$, esc, qs, peso0, fecha, fechaHora, num, guardRev, navRev, chipOrden, diaAR, lunesDe, sumarDias, leerRpc } from './app.js';
-import { lineasOC, resumirCuenta } from './cuenta-lib.js';
+import { lineasOC, resumirCuenta, mesesOC, finDeMes } from './cuenta-lib.js?v=2';
 
 const sesion = await guardRev();
 navRev(sesion, 'cuenta');
@@ -87,6 +87,8 @@ $('#app').innerHTML = `<div class="cabecera"><div><h1>${admin ? 'Cuenta de ' + e
   <span id="fechasPer" class="fechas-per" hidden><label>Desde <input type="date" id="perDesde" value="${per.desde}" max="${hoyAR}"></label><label>Hasta <input type="date" id="perHasta" value="${per.hasta}" max="${hoyAR}"></label></span></div>
 <div id="periodo"></div>
 <div id="tarjetas"></div>
+<section class="card tabla"><div class="cab"><div><h2>Orden de compra mensual</h2><span class="muted">Todos los productos del mes con su precio mayorista, para la factura · siempre el mes entero, sin importar el período elegido</span></div></div>
+  <div class="scroll"><table class="apilar" style="min-width:560px"><thead><tr><th scope="col">Mes</th><th scope="col" class="r">Unidades</th><th scope="col" class="r">Total</th><th scope="col"></th></tr></thead><tbody id="tm"></tbody></table></div></section>
 <section class="card tabla"><div class="cab"><div><h2>Liquidación semanal</h2><span class="muted">De lunes a domingo · solo órdenes confirmadas · «Orden de compra» descarga el PDF de esa semana (o de la parte que entra en el período)</span></div></div>
   <div class="scroll"><table class="apilar c3 liq" style="min-width:880px"><thead><tr><th scope="col">Semana</th><th scope="col" class="r">Órdenes</th><th scope="col" class="r">Unidades</th><th scope="col" class="r">Total vendido</th><th scope="col" class="r">Recibido de ML<div class="muted small" style="font-weight:400">estimado</div></th><th scope="col" class="r">Costo de productos</th><th scope="col" class="r" title="Pagos registrados en esa semana">Pagado</th><th scope="col" class="r" title="Costo acumulado menos pagado acumulado hasta el domingo de esa semana, desde la primera venta (no depende del período)">Adeudado al cierre</th><th scope="col"></th></tr></thead><tbody id="tl"></tbody></table></div></section>
 <section class="card tabla"><div class="cab"><div><h2>Ventas</h2><span class="muted" id="vCuenta"></span></div></div>
@@ -150,13 +152,32 @@ for (const id of ['perDesde', 'perHasta']) $('#' + id).addEventListener('change'
   per.desde = $('#perDesde').value || per.desde; per.hasta = $('#perHasta').value || per.hasta; pintar();
 });
 
+// Orden de compra de cada mes (pedido del usuario 2/1/2027: es la base de la factura). Sale de todas las ventas, no del período.
+const meses = mesesOC(ventas, (ts) => diaAR(ts).slice(0, 7));
+$('#tm').innerHTML = meses.map((m) => {
+  const enCurso = m.mes === hoyAR.slice(0, 7), faltan = m.oc.sinPrecio.length;
+  return `<tr><th scope="row" class="tit">${m.nombre}${enCurso ? '<div class="muted small" style="font-weight:400">mes en curso, hasta hoy</div>' : ''}${faltan ? `<div class="small" style="font-weight:400;color:var(--warn)">${faltan} ${faltan === 1 ? 'producto sin precio: no suma' : 'productos sin precio: no suman'}</div>` : ''}</th>
+    <td class="r num" data-label="Unidades">${num.format(m.oc.unidades)}</td><td class="r num" data-label="Total" style="font-weight:600">${peso0(m.oc.total)}</td>
+    <td class="full r"><button class="btn sm" data-oc-mes="${m.mes}">⬇ Descargar OC ${m.nombre.split(' ')[0]}</button></td></tr>`;
+}).join('') || '<tr><td colspan="4" class="muted">Todavía no hay ventas.</td></tr>';
+$('#tm').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-oc-mes]'); if (!b) return;
+  const m = meses.find((x) => x.mes === b.dataset.ocMes), txt = b.textContent, fin = finDeMes(m.mes);
+  b.disabled = true; b.textContent = 'Armando…';
+  try {
+    const { descargarOC } = await import('./oc-pdf.js?v=2');
+    await descargarOC({ revendedor: r.nickname, desde: `${m.mes}-01`, hasta: minD(fin, hoyAR), oc: m.oc, mes: m.nombre });
+  } catch (err) { alert(err.message); }
+  b.disabled = false; b.textContent = txt;
+});
+
 // Orden de compra de la semana en PDF: las mismas ventas que suman al «Costo de productos» de esa fila.
 $('#app').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-oc]'); if (!b) return;
   const k = b.dataset.oc, d = b.dataset.d || k, h = b.dataset.h || sumarDias(k, 6), txt = b.textContent;
   b.disabled = true; b.textContent = 'Armando…';
   try {
-    const { descargarOC } = await import('./oc-pdf.js');
+    const { descargarOC } = await import('./oc-pdf.js?v=2');
     await descargarOC({ revendedor: r.nickname, desde: d, hasta: h, oc: lineasOC(ventasPer, k, semanaDe) });
   } catch (err) { alert(err.message); }
   b.disabled = false; b.textContent = txt;

@@ -27,7 +27,20 @@ export function resumirCuenta(ventas, pagos, semanaVenta, semanaPago) {
   return { total: cerrar(total), semanas: [...semanas.values()].map(cerrar).sort((a, b) => (a.k < b.k ? 1 : -1)) };
 }
 
-/** Líneas de la orden de compra de una semana (lunes `k`): las mismas ventas que suman al costo de esa semana
+const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+/** '2026-12' → 'Diciembre 2026'. */
+export const nombreMes = (m) => `${MESES[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
+/** '2026-12' → '2026-12-31'. */
+export const finDeMes = (m) => `${m}-${String(new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0)).getUTCDate()).padStart(2, '0')}`;
+
+/** Meses con ventas confirmadas, del más nuevo al más viejo, con su orden de compra ya armada.
+ *  `mesVenta(creado_at)` devuelve YYYY-MM (hora de Argentina). */
+export function mesesOC(ventas, mesVenta) {
+  const meses = [...new Set(ventas.filter((v) => v.estado === 'descontada').map((v) => mesVenta(v.creado_at)))].sort().reverse();
+  return meses.map((mes) => ({ mes, nombre: nombreMes(mes), oc: lineasOC(ventas, mes, mesVenta) }));
+}
+
+/** Líneas de la orden de compra de una semana (lunes `k`) o de un mes (YYYY-MM): las mismas ventas que suman al costo de esa semana
  *  (confirmadas), agrupadas por producto y precio mayorista. Las que todavía no tienen precio quedan aparte
  *  (`sinPrecio`) y no suman al total. */
 export function lineasOC(ventas, k, semanaVenta) {
