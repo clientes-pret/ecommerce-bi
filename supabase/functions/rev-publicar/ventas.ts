@@ -110,7 +110,7 @@ export async function listarVentas(q: Quien, b: Record<string, unknown>) {
   };
   const lista = [...ordenes.values()];
   const recientes = lista.slice(0, MAX_ORDENES_EN_VIVO);
-  const vivoTN = await leerVivoTN(recientes.filter((o) => o.canal === "tn"));
+  const vivoTN = await leerVivoTN(lista.filter((o) => o.canal === "tn").slice(0, MAX_ORDENES_EN_VIVO)); // cupo propio: son pocas
   const vivo = await enLotes(recientes, 8, async (o) => {
     if (o.canal === "tn") return null; // su número no existe en Mercado Libre
     const tok = await tokenDe(o.revendedor_id);

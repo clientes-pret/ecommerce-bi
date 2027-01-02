@@ -7,7 +7,7 @@ import { type EnVivo, vivoTN } from "./entregas_logic.ts";
 const TN_API = "https://api.tiendanube.com/2025-03";
 // Pedir un campo que no existe hace que Tienda Nube responda 500 (2/1/2027: shipping_option y shipping_tracking_number ya no
 // están en la orden; el envío viene en fulfillments). Probar cualquier campo nuevo antes de agregarlo.
-export const CAMPOS_TN = "status,shipping_status,customer,fulfillments";
+export const CAMPOS_TN = "status,shipping_status,customer,contact_name,fulfillments";
 const TN_USER_AGENT = "PretAHomeRevendedores (info@pretahome.com)";
 
 /** Las que no se pudieron leer no están en el resultado. */

@@ -19,7 +19,7 @@ export interface EnVivo {
 /** Orden de Tienda Nube (GET /orders/{id} de la tienda del revendedor) traducida a lo que usa la pantalla. El envío
  *  queda como «salió» si Tienda Nube lo da por despachado, y si no, como listo para despachar. */
 export function vivoTN(o: {
-  status?: string | null; shipping_status?: string | null; customer?: { name?: string | null } | null;
+  status?: string | null; shipping_status?: string | null; customer?: { name?: string | null } | null; contact_name?: string | null;
   fulfillments?: { status?: string | null; shipping?: { option?: { name?: string | null } | null } | null; tracking_info?: { code?: string | null } | null }[] | null;
 } | null): EnVivo | null {
   if (!o) return null;
@@ -27,7 +27,7 @@ export function vivoTN(o: {
   const envios = o.fulfillments ?? [];
   const entregada = o.shipping_status === "delivered" || (envios.length > 0 && envios.every((f) => f.status === "DELIVERED"));
   return {
-    orden: { status: o.status === "cancelled" ? "cancelled" : (o.status ?? null), pack_id: null, comprador: o.customer?.name ?? null },
+    orden: { status: o.status === "cancelled" ? "cancelled" : (o.status ?? null), pack_id: null, comprador: o.customer?.name || o.contact_name || null },
     envio: {
       status: o.status === "cancelled" ? "cancelled" : entregada ? "delivered" : salio ? "shipped" : "ready_to_ship", substatus: null, logistic_type: "tiendanube",
       tracking: envios.map((f) => f.tracking_info?.code).find(Boolean) ?? null, metodo: envios.map((f) => f.shipping?.option?.name).find(Boolean) ?? null,
